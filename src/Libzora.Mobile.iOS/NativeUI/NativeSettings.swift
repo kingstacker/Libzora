@@ -273,7 +273,8 @@ struct NativeProfilePage: View {
                     let systemLabel = isZh ? L("跟随系统") : L("系统")
                     return [(0, systemLabel), (1, L("浅色")), (2, L("深色"))]
                 },
-                apply: { $0.themeMode = $1 }
+                apply: { $0.themeMode = $1 },
+                additionalSection: NativeColorfulModeSection(store: store)
             )
         } label: {
             profileRow(title: L("外观"), value: current)
@@ -294,7 +295,8 @@ struct NativeProfilePage: View {
                 options: { _ in [(0, L("京华老宋体（默认）")), (1, L("系统默认"))] },
                 optionFont: { id in NativeTheme.font(useSystem: id == 1) },
                 footer: { L("书库、导航栏与设置的显示字体；阅读正文可在阅读器排版设置中单独调整。") },
-                apply: { $0.uiFont = $1 }
+                apply: { $0.uiFont = $1 },
+                additionalSection: EmptyView()
             )
         } label: {
             profileRow(title: NativeLocalization.compact("appFont", fallback: L("界面字体")), value: current)
@@ -314,7 +316,8 @@ struct NativeProfilePage: View {
                 identifierPrefix: "profile.language",
                 current: { $0.uiLanguage },
                 options: { _ in [("auto", L("跟随系统"))] + NativeLocalization.supportedLanguages },
-                apply: { $0.uiLanguage = $1 }
+                apply: { $0.uiLanguage = $1 },
+                additionalSection: EmptyView()
             )
         } label: {
             profileRow(title: L("语言"), value: current)
@@ -471,7 +474,7 @@ private struct NativeProfileCardRowButtonStyle: ButtonStyle {
     }
 }
 
-private struct NativePreferenceOptionPage<Selection: Hashable>: View {
+private struct NativePreferenceOptionPage<Selection: Hashable, AdditionalSection: View>: View {
     @ObservedObject var store: NativeStore
     let title: () -> String
     let identifierPrefix: String
@@ -480,6 +483,7 @@ private struct NativePreferenceOptionPage<Selection: Hashable>: View {
     var optionFont: ((Selection) -> Font)? = nil
     var footer: (() -> String)? = nil
     let apply: (inout MobilePreferences, Selection) -> Void
+    let additionalSection: AdditionalSection
 
     var body: some View {
         let selectedValue = current(store.preferences)
@@ -519,9 +523,43 @@ private struct NativePreferenceOptionPage<Selection: Hashable>: View {
                         .foregroundStyle(NativeTheme.muted)
                 }
             }
+            additionalSection
         }
         .nativePageBar(title: title())
     }
+}
+
+private struct NativeColorfulModeSection: View {
+    @ObservedObject var store: NativeStore
+
+    var body: some View {
+        Section {
+            if store.memberPerksUnlocked {
+                settingToggle(L("炫彩模式"), identifier: "profile.theme.colorful", isOn: Binding(
+                    get: { store.isColorfulModeActive }, set: { store.setColorfulMode($0) }))
+            } else {
+                HStack(spacing: 8) {
+                    Text(L("炫彩模式")).font(NativeTheme.font())
+                    Spacer(minLength: 12)
+                    Label(L("会员专享"), systemImage: "lock")
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+                .frame(minHeight: 28)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("profile.theme.colorful.locked")
+            }
+        }
+    }
+}
+
+@MainActor
+private func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
+    HStack(spacing: 12) {
+        Text(title).font(NativeTheme.font()).accessibilityHidden(true)
+        Spacer(minLength: 12)
+        NativeSwitch(title: title, isOn: isOn, identifier: identifier).fixedSize()
+    }.frame(minHeight: 28).accessibilityElement(children: .contain)
 }
 
 /// Rare, consequential actions live one level down so the profile page stays a
@@ -530,9 +568,24 @@ struct NativeBackupPage: View {
     @ObservedObject var store: NativeStore
     @State private var busy = false
 
+    @State private var showingCloudReset = false
+    @State private var resetFeedback: (scope: NativeAccountScope, message: String)?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var keyFormID = UUID()
+
+    private var cloudResetScope: NativeAccountScope? {
+        guard let account = store.account,
+              !account.requiresDataRestart,
+              account.region == NativeOfficialCloudStorage.internationalRegion,
+              store.isAccountAvailable(for: account.region),
+              let scope = account.scope else { return nil }
+        return scope
+    }
+
     var body: some View {
         NativeForm {
-            NativeOfflineBackupKey(store: store)
+            NativeOfflineBackupKey(store: store, busy: $busy, showingCloudReset: showingCloudReset)
+                .id(keyFormID)
             Section {
                 Button { run(false) } label: {
                     HStack {
@@ -561,8 +614,45 @@ struct NativeBackupPage: View {
                         .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }
             }
+            if cloudResetScope != nil {
+                Section {
+                    Button(L("重置云端同步数据"), role: .destructive) { showingCloudReset = true }
+                        .disabled(busy || store.syncRun?.running == true)
+                        .accessibilityIdentifier("sync.reset.open")
+                } header: {
+                    Text(L("官方云同步"))
+                } footer: {
+                    Text(L("此操作无法撤回。本地书库不会删除，但云端独有的数据将无法恢复。"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                }
+            }
         }
         .nativePageBar(title: L("备份与恢复"))
+        .onChange(of: store.account?.scope) { _ in
+            resetFeedback = nil
+            keyFormID = UUID()
+            showingCloudReset = false
+        }
+        .onChange(of: scenePhase) { if $0 == .active { showResetFeedback() } }
+        .sheet(isPresented: $showingCloudReset, onDismiss: showResetFeedback) {
+            if let scope = cloudResetScope {
+                NativeCloudSyncResetSheet(store: store, isPresented: $showingCloudReset, scope: scope) { message in
+                    resetFeedback = (scope, message)
+                    // Recreate the local form only after a verified reset, clearing any key draft.
+                    keyFormID = UUID()
+                    store.syncSettingsCache = nil
+                    store.syncAccessRevision += 1
+                }
+            }
+        }
+    }
+
+    private func showResetFeedback() {
+        guard !showingCloudReset, scenePhase == .active, let feedback = resetFeedback else { return }
+        resetFeedback = nil
+        guard feedback.scope == cloudResetScope else { return }
+        store.showToast(feedback.message, success: true)
     }
 
     private func run(_ restore: Bool) {
@@ -621,21 +711,6 @@ struct NativeLibrarySettings: View {
                     var value = store.preferences; value.galleryMode = enabled
                     store.setPreferences(value)
                 }))
-                if store.memberPerksUnlocked {
-                    settingToggle(L("炫彩模式"), identifier: "library.settings.colorful", isOn: Binding(
-                        get: { store.isColorfulModeActive }, set: { store.setColorfulMode($0) }))
-                } else {
-                    HStack(spacing: 8) {
-                        Text(L("炫彩模式")).font(NativeTheme.font())
-                        Spacer(minLength: 12)
-                        Label(L("会员专享"), systemImage: "lock")
-                            .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(NativeTheme.secondary)
-                    }
-                    .frame(minHeight: 28)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("library.settings.colorful.locked")
-                }
             }
             Section {
                 settingToggle(L("按系列叠放"), identifier: "library.settings.stackBookSeries", isOn: Binding(get: { store.preferences.stackBookSeries }, set: { enabled in
@@ -671,14 +746,6 @@ struct NativeLibrarySettings: View {
             }
         }
         .nativePageBar(title: L("书库设置"))
-    }
-
-    private func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(NativeTheme.font()).accessibilityHidden(true)
-            Spacer(minLength: 12)
-            NativeSwitch(title: title, isOn: isOn, identifier: identifier).fixedSize()
-        }.frame(minHeight: 28).accessibilityElement(children: .contain)
     }
 }
 

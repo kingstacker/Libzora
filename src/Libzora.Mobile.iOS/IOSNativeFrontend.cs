@@ -434,6 +434,10 @@ internal sealed partial class IOSNativeFrontend
             {
                 if (_shell.Preferences.Current.OnboardingAccepted)
                     _diagnostics.Record(command, System.Diagnostics.Stopwatch.GetElapsedTime(started), error);
+                // Do not surface raw filesystem paths or transport details in the font picker.
+                if (command is ("reader.fonts" or "reader.fontDownload" or "reader.fontRemove")
+                    && MobileUiTextCatalog.Translate(error.Message) is null)
+                    throw new InvalidOperationException("操作失败", error);
                 throw;
             }
             if (_shell.Services.NetworkPermit.IsCancellationRequested &&
@@ -523,7 +527,7 @@ internal sealed partial class IOSNativeFrontend
                 CancelSpeechPreview();
                 if (_reader is { } reading)
                 {
-                    reading.NativeCancelSpeechCache();
+                    InvalidateSpeechCacheConfiguration();
                     await reading.NativeStopSpeechAsync();
                 }
                 NSUserDefaults.StandardUserDefaults.RemoveObject("libzora.privacy.speech.v1");
@@ -551,7 +555,9 @@ internal sealed partial class IOSNativeFrontend
             case "reader.fonts":
                 return await GetReaderFontsAsync(token);
             case "reader.fontDownload":
-                return await InstallReaderFontAsync(Text(args, "id"), token);
+                return await InstallReaderFontAsync(Text(args, "id"), Text(args, "channel"), token);
+            case "reader.fontRemove":
+                return await RemoveReaderFontAsync(Text(args, "id"), token);
             case "preferences.save":
                 await _readerGate.WaitAsync(token);
                 try
@@ -618,25 +624,15 @@ internal sealed partial class IOSNativeFrontend
                     };
                     var sessionId = _readerSessionId;
                     var page = _reader;
-                    NativePageTab[] visibleTabs = [];
+                    IReadOnlyList<NativePageTab> publishedTabs = [];
                     void UpdatePageTabs()
                     {
-                        if (_reader != page) return;
+                        if (_reader != page || _readerSessionId != sessionId) return;
                         var tabs = page.NativeVisiblePageTabs();
-                        if (visibleTabs.Length == tabs.Count && (tabs.Count == 0 || visibleTabs.SequenceEqual(tabs))) return;
-                        visibleTabs = tabs.ToArray();
-                        // The editor shows a three-line excerpt. Never stream a full multi-page
-                        // selection across the bridge on every tick of a scroll gesture.
-                        var display = visibleTabs;
-                        for (var i = 0; i < visibleTabs.Length; i++)
-                        {
-                            var tab = visibleTabs[i];
-                            if (tab.Quote.Length <= 256) continue;
-                            if (ReferenceEquals(display, visibleTabs)) display = visibleTabs.ToArray();
-                            var end = char.IsHighSurrogate(tab.Quote[255]) ? 255 : 256;
-                            display[i] = tab with { Quote = tab.Quote[..end] };
-                        }
-                        Publish(Data(("type", "readerPageTabs"), ("sessionId", sessionId), ("pageTabs", display)));
+                        // Ordinary position updates reuse the same whole-book snapshot.
+                        if (ReferenceEquals(publishedTabs, tabs)) return;
+                        publishedTabs = tabs;
+                        Publish(Data(("type", "readerPageTabs"), ("sessionId", sessionId), ("pageTabs", tabs)));
                     }
                     page.NativePageTabsChanged += UpdatePageTabs;
                     _reader.NativeStateChanged += state =>
@@ -806,6 +802,7 @@ internal sealed partial class IOSNativeFrontend
         await reader.PauseAsync();
         PauseReaderSurfaceRendering(reader);
         _readerSurface.Content = null;
+        _speechCacheProgressConfiguration = null;
         _reader = null;
         _shell.SetActiveReaderPage(null);
         _readerSessionId = null;

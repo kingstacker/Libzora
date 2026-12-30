@@ -143,6 +143,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return true;
     }
 
+    /// <summary>Resolve a quote before committing a chapter change. Use the same
+    /// parsed text as navigation, but reject the bare-offset fallback.</summary>
+    public static int? ResolveChapterQuoteOffset(string chapterPath, bool paragraphIndent,
+        ReaderAnnotation anchor, CancellationToken token)
+    {
+        var body = NativeReaderChapterContentCache.Shared.Load(chapterPath, paragraphIndent, null, token).BodyText;
+        if (string.IsNullOrWhiteSpace(anchor.SelectedText)
+            || !TryResolveAnnotationRange(body, anchor, out var start, out var end)) return null;
+        var range = body.AsSpan(start, end - start);
+        if (!range.Trim().Equals(anchor.SelectedText.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase)) return null;
+        return start + (range.Length - range.TrimStart().Length);
+    }
+
     private static bool TryResolveAnnotationRange(
         string body,
         ReaderAnnotation annotation,

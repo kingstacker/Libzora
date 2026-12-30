@@ -6,7 +6,7 @@ public sealed partial class S3SyncService
 {
     /// <summary>Explicit owner reset, independent of the old encryption key or sync entitlement.</summary>
     public async Task<OfficialCloudResetResult> ResetOfficialCloudAsync(AccountChangeScope expected,
-        OfficialCloudResetRequest request, CancellationToken token = default)
+        OfficialCloudResetRequest request, CancellationToken token = default, IProgress<OfficialCloudResetStage>? progress = null)
     {
         if (_accounts is null || _dataRegion != AccountRegion.International
             || !AvailableProviders.Any(provider => provider.Provider == SyncProvider.OfficialCloud)
@@ -28,7 +28,9 @@ public sealed partial class S3SyncService
             // on every failure; a normal sync must never restart the old upload.
             if (current.Settings.Provider == SyncProvider.OfficialCloud)
                 await _settingsStore.SaveAsync(current.DeviceId, disabled, token);
+            progress?.Report(OfficialCloudResetStage.ResettingCloud);
             var result = await _accounts.ResetOfficialCloudDataAsync(expected, request, token);
+            progress?.Report(OfficialCloudResetStage.UpdatingDevice);
             await RequireCloudResetOwnerAsync(expected, token);
             await FinishLocalCloudResetAsync(current, expected, result.SyncGeneration, token);
             return result;

@@ -103,9 +103,12 @@ public sealed class NativeFrontendContractTests
     [InlineData("dictionary.lookup", "{}", false)]
     [InlineData("reader.speechCacheStatus", "{}", false)]
     [InlineData("reader.speechCacheJob", "{}", false)]
+    [InlineData("reader.speechCacheProgress", "{}", false)]
     [InlineData("reader.speechCacheStart", "{}", true)]
     [InlineData("reader.open", "{}", true)]
+    [InlineData("reader.fonts", "{}", false)]
     [InlineData("reader.fontDownload", "{}", true)]
+    [InlineData("reader.fontRemove", "{}", false)]
     [InlineData("book.export", "{}", true)]
     [InlineData("book.kindle", "{}", true)]
     [InlineData("library.get", "{}", false)]
@@ -241,6 +244,7 @@ public sealed class NativeFrontendContractTests
     [InlineData("reader.ai", "{}", false, true)]
     [InlineData("reader.speechCacheStatus", "{}", true, false)]
     [InlineData("reader.speechCacheJob", "{}", true, false)]
+    [InlineData("reader.speechCacheProgress", "{}", true, false)]
     [InlineData("reader.speechCacheDelete", "{}", true, false)]
     [InlineData("reader.speechCacheStart", "{}", true, true)]
     [InlineData("reader.speechCacheStart", "{}", false, false)]
@@ -305,9 +309,9 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
-    public void PageTabsUseSessionScopedCoordinatesAndDefaultToAutomatic()
+    public void PageTabsSendSessionScopedExcerptsWithoutCoordinatesAndDefaultToAutomatic()
     {
-        var tab = new NativePageTab(Guid.NewGuid(), "伏笔", "#FBE6A8", "原文", 393, 157.75, false);
+        var tab = new NativePageTab(Guid.NewGuid(), "伏笔", "#FBE6A8", "原文");
         using var document = JsonDocument.Parse(Serialize(Data(("type", "readerPageTabs"),
             ("sessionId", "reading"), ("pageTabs", new[] { tab }))));
         var item = document.RootElement.GetProperty("pageTabs")[0];
@@ -315,13 +319,51 @@ public sealed class NativeFrontendContractTests
         Assert.Equal(tab.Title, item.GetProperty("title").GetString());
         Assert.Equal(tab.Color, item.GetProperty("color").GetString());
         Assert.Equal(tab.Quote, item.GetProperty("quote").GetString());
-        Assert.Equal(tab.X, item.GetProperty("x").GetDouble());
-        Assert.Equal(tab.Y, item.GetProperty("y").GetDouble());
-        Assert.False(item.GetProperty("left").GetBoolean());
+        Assert.Equal(4, item.EnumerateObject().Count());
+        Assert.Equal("reading", document.RootElement.GetProperty("sessionId").GetString());
         using var legacy = JsonDocument.Parse("{}");
         Assert.Equal(0, Read(legacy.RootElement, new MobilePreferences(), IOSNativeJsonContext.Default.MobilePreferences).ReaderPageTabMode);
         using var preferences = JsonDocument.Parse(Serialize(new MobilePreferences { ReaderPageTabMode = 3 }));
         Assert.Equal(3, preferences.RootElement.GetProperty("readerPageTabMode").GetInt32());
+    }
+
+    [Fact]
+    public void CacheJobSummaryCarriesTerminalIdentityWithoutChapterData()
+    {
+        var job = new NativeSpeechCacheJobState(false, 1, 2, "failed")
+        {
+            JobId = "batch", Cancelled = true, Chapters = [new(1, "Chapter", true)]
+        };
+        using var document = JsonDocument.Parse(Serialize(SpeechCacheJob(job)));
+        var result = document.RootElement;
+        Assert.Equal("batch", result.GetProperty("jobId").GetString());
+        Assert.True(result.GetProperty("cancelled").GetBoolean());
+        Assert.False(result.GetProperty("running").GetBoolean());
+        Assert.Equal(1, result.GetProperty("completed").GetInt32());
+        Assert.Equal(2, result.GetProperty("total").GetInt32());
+        Assert.Equal("failed", result.GetProperty("error").GetString());
+        Assert.False(result.TryGetProperty("chapters", out _));
+    }
+
+    [Fact]
+    public void ActiveCacheProgressTransmitsOnlyTheBatchWithParagraphCounts()
+    {
+        var job = new NativeSpeechCacheJobState(true, 0, 2, null, 4)
+        {
+            Chapters = [new(4, "Chapter A", false, "caching", 2, 8), new(7, "Chapter B", false, "queued")]
+        };
+        using var document = JsonDocument.Parse(Serialize(SpeechCacheProgress("fixture", job)));
+        var root = document.RootElement;
+        Assert.Equal("fixture", root.GetProperty("configurationId").GetString());
+        Assert.Equal(4, root.GetProperty("workingChapterId").GetInt32());
+        var rows = root.GetProperty("chapters");
+        Assert.Equal(2, rows.GetArrayLength());
+        Assert.Equal(2, rows[0].GetProperty("completedParagraphs").GetInt32());
+        Assert.Equal(8, rows[0].GetProperty("totalParagraphs").GetInt32());
+        Assert.False(rows[0].GetProperty("cached").GetBoolean());
+        Assert.Equal("queued", rows[1].GetProperty("state").GetString());
+        Assert.False(root.TryGetProperty("cachedBytes", out _));
+        Assert.False(root.TryGetProperty("settings", out _));
     }
 
     [Fact]
@@ -728,7 +770,7 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
-    public void ReaderFontCatalogUsesStableKeysAndSafeLocalPaths()
+    public void ReaderFontCatalogUsesStableKeysAndPinnedFiles()
     {
         Assert.Equal(4, ReaderFontCatalog.Entries.Count);
         Assert.Equal(
@@ -737,16 +779,14 @@ public sealed class NativeFrontendContractTests
         var entry = ReaderFontCatalog.Find("lxgw-wenkai-lite");
         Assert.NotNull(entry);
         Assert.Equal("LXGWWenKaiLite-Regular.ttf", entry.FileName);
+        Assert.Null(ReaderFontCatalog.Find("../../etc/passwd"));
         Assert.All(ReaderFontCatalog.Entries, font =>
         {
-            Assert.Equal($"https://fonts.libzora.org/v1/{font.FileName}", ReaderFontCatalog.ResolveUrl(font));
-            Assert.True(font.Bytes > 0);
+            Assert.Matches("^[a-z0-9-]+$", font.Id);
             Assert.Matches("^[a-f0-9]{64}$", font.Sha256);
+            Assert.InRange(font.Bytes, 1, 32 * 1024 * 1024);
             Assert.StartsWith("licenses/", font.LicenseFile);
         });
-        Assert.Null(ReaderFontCatalog.Find("../../etc/passwd"));
-        Assert.Null(ReaderFontCatalog.ResolveLocalPath("local://../secret.ttf"));
-        Assert.NotNull(ReaderFontCatalog.ResolveLocalPath("local://Assets/Fonts/catalog/font.ttf"));
     }
 
     [Fact]

@@ -37,9 +37,19 @@ internal sealed partial class IOSNativeFrontend
             AppleIdentityToken = OptionalText(args, "identityToken"), AppleNonce = OptionalText(args, "nonce"),
             AppleAuthorizationCode = OptionalText(args, "authorizationCode")
         };
-        var result = await service.ResetOfficialCloudAsync(expected, request, token);
+        var progress = Guid.TryParse(Text(args, "progressChannel", ""), out var channel)
+            ? new CloudResetProgress(channel) : null;
+        var result = await service.ResetOfficialCloudAsync(expected, request, token, progress);
         return Data(("message", UiText.Get("云端同步已重置。本地书库已保留，请设置新密钥后重新开启同步。")),
             ("cleanupPending", result.CleanupPending), ("success", true));
+    }
+
+    // Use a transient display channel, never the reset request or its retry ID.
+    private sealed class CloudResetProgress(Guid channel) : IProgress<OfficialCloudResetStage>
+    {
+        public void Report(OfficialCloudResetStage stage) =>
+            Publish(Data(("type", "cloudResetProgress"), ("channel", channel.ToString("D")),
+                ("status", stage == OfficialCloudResetStage.ResettingCloud ? "cloud" : "device")));
     }
 
     private async Task<bool> PrepareCloudGenerationOnSaveAsync(S3SyncService service, AccountChangeScope expected,

@@ -60,21 +60,21 @@ final class NativeTabletLayoutTests: XCTestCase {
         XCTAssertTrue(content.waitForExistence(timeout: 15))
         assertCentered(content, maximumWidth: window.frame.width)
         app.buttons["profile.theme"].tap()
-        let menu = app.buttons["深色"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 10))
-        XCTAssertLessThanOrEqual(menu.frame.width, 251)
-        XCTAssertGreaterThanOrEqual(menu.frame.minX, window.frame.minX)
-        XCTAssertLessThanOrEqual(menu.frame.maxX, window.frame.maxX)
-        checkpoint("iPad-设置-液态玻璃菜单")
-
+        let settings = app.switches["profile.theme.colorful"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["profile.theme.option.2"].exists)
+        checkpoint("iPad-外观-横屏")
         rotate(.portrait)
-        XCTAssertTrue(waitUntil { !menu.exists }, "A resized window must dismiss its obsolete menu anchor.")
+        XCTAssertTrue(settings.exists && settings.isHittable, "Rotation must keep the appearance page open.")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(content.waitForExistence(timeout: 10))
         assertCentered(content, maximumWidth: window.frame.width)
         app.buttons["profile.librarySettings"].tap()
-        let settings = app.switches["library.settings.colorful"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let gallery = app.switches["library.settings.gallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+        XCTAssertFalse(settings.exists)
         rotate(.landscapeLeft)
-        XCTAssertTrue(settings.exists && settings.isHittable, "Rotation must keep the settings navigation path.")
+        XCTAssertTrue(gallery.exists && gallery.isHittable, "Rotation must keep the settings navigation path.")
         checkpoint("iPad-书库设置-横屏")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(content.waitForExistence(timeout: 10))
@@ -188,8 +188,8 @@ final class NativeTabletLayoutTests: XCTestCase {
                 }
                 checkpoint("页边界-\(direction)-\(tab)")
             }
-            app.buttons["profile.librarySettings"].tap()
-            let setting = app.switches["library.settings.colorful"]
+            app.buttons["profile.theme"].tap()
+            let setting = app.switches["profile.theme.colorful"]
             XCTAssertTrue(setting.waitForExistence(timeout: 10))
             XCTAssertEqual(setting.frame.maxX, grid.maxX, accuracy: 2, "Settings rows also keep the shelf's trailing edge.")
             checkpoint("页边界-\(direction)-设置表单")

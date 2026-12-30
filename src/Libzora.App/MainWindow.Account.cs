@@ -235,6 +235,7 @@ public partial class MainWindow
             _accountNavigationCloudStatus = officialCloud;
         var previousOfficialScope = OfficialSyncScope(_syncAccountStatus);
         _syncAccountStatus = status;
+        UpdateReaderFontCatalogVisibility();
         if (previousOfficialScope != OfficialSyncScope(status))
         {
             ResetOfficialSyncOffer();

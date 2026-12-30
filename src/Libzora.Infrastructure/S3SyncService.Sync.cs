@@ -376,7 +376,7 @@ public sealed partial class S3SyncService : ISyncService
             // Publish exactly this captured view after all its objects exist.
             // Writes after capture remain outside the saved local baseline.
             progress?.Report(UiText.Get("正在上传本地书籍文件…"));
-            var (uploadWarning, deferSnapshot) = await UploadLocalObjectsAsync(
+            var (uploadWarning, deferSnapshot, missingBookIds, restored) = await UploadLocalObjectsAsync(
                 client, normalized, finalSnapshot, state, remoteOnlyFileHashes, progress, cancellationToken);
             if (deferSnapshot)
             {
@@ -533,12 +533,13 @@ public sealed partial class S3SyncService : ISyncService
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .Count(),
                     databaseResult.BooksAdded,
-                    databaseResult.FilesDownloaded,
+                    databaseResult.FilesDownloaded + restored,
                     databaseResult.AnnotationsApplied,
                     settingsChanged ? 1 : 0,
-                    databaseResult.Changed || settingsChanged,
+                    databaseResult.Changed || settingsChanged || restored > 0,
                     warning.Length == 0 ? null : warning)
                 {
+                    MissingBookIds = missingBookIds,
                     IsPartial = uploadWarning is not null
                         || cleanupWarning is not null
                         || databaseResult.IsPartial

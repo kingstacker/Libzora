@@ -14,18 +14,9 @@ struct NativeOfflineBackupKey: View {
     @State private var confirmation = ""
     @State private var editingKey = false
     @State private var confirming = false
-    @State private var showingCloudReset = false
-    @State private var busy = false
+    @Binding var busy: Bool
+    let showingCloudReset: Bool
     @State private var status = ""
-
-    private var cloudResetScope: NativeAccountScope? {
-        guard let account = store.account,
-              !account.requiresDataRestart,
-              account.region == NativeOfficialCloudStorage.internationalRegion,
-              store.isAccountAvailable(for: account.region),
-              let scope = account.scope else { return nil }
-        return scope
-    }
 
     private var showsKeyEditor: Bool {
         guard let snapshot, !snapshot.enabled else { return false }
@@ -39,12 +30,10 @@ struct NativeOfflineBackupKey: View {
                     Button(L("关闭同步")) { update(snapshot.generation, key: nil) }
                         .accessibilityIdentifier("backup.local.disable")
                 } else if showsKeyEditor {
-                    NativeInlineTextField(title: L("同步密钥（云同步与备份必填）"), text: $key, secure: true,
-                                          identifier: "backup.local.key")
-                        .textContentType(.oneTimeCode).textInputAutocapitalization(.never).disableAutocorrection(true)
-                    NativeInlineTextField(title: L("再次输入同步密钥"), text: $confirmation, secure: true,
-                                          identifier: "backup.local.confirm")
-                        .textContentType(.oneTimeCode).textInputAutocapitalization(.never).disableAutocorrection(true)
+                    NativeSyncKeyField(title: L("同步密钥（云同步与备份必填）"), text: $key,
+                                       identifier: "backup.local.key", masked: busy || confirming || showingCloudReset)
+                    NativeSyncKeyField(title: L("再次输入同步密钥"), text: $confirmation,
+                                       identifier: "backup.local.confirm", masked: busy || confirming || showingCloudReset)
                     Button(L("保存")) { confirming = true }
                         .disabled(!NativeSyncKeyConfirmation.matches(key: key, confirmation: confirmation))
                         .accessibilityIdentifier("backup.local.save")
@@ -71,11 +60,6 @@ struct NativeOfflineBackupKey: View {
                     }.accessibilityIdentifier("backup.local.change")
                 }
             }
-            if cloudResetScope != nil {
-                Button(L("忘记同步密钥？重置云端数据"), role: .destructive) { showingCloudReset = true }
-                    .disabled(store.syncRun?.running == true)
-                    .accessibilityIdentifier("sync.reset.open")
-            }
         } header: {
             Text(L("同步密钥（云同步与备份必填）"))
         } footer: {
@@ -92,27 +76,7 @@ struct NativeOfflineBackupKey: View {
             }
         }
         .disabled(busy)
-        .sheet(isPresented: $showingCloudReset) {
-            if let scope = cloudResetScope {
-                NativeCloudSyncResetSheet(store: store, isPresented: $showingCloudReset, scope: scope) {
-                    key = ""
-                    confirmation = ""
-                    editingKey = false
-                    status = ""
-                    store.syncSettingsCache = nil
-                    store.syncAccessRevision += 1
-                    Task { await load() }
-                }
-            }
-        }
         .task { await load() }
-        .onChange(of: store.account?.scope) { _ in
-            showingCloudReset = false
-            editingKey = false
-            key = ""
-            confirmation = ""
-            Task { await load() }
-        }
         .onDisappear { key = ""; confirmation = ""; editingKey = false }
     }
 
@@ -140,5 +104,48 @@ struct NativeOfflineBackupKey: View {
                 await load()
             } catch { status = error.localizedDescription }
         }
+    }
+}
+
+/// Only the in-memory draft can be revealed. Never request a saved key.
+private struct NativeSyncKeyField: View {
+    let title: String
+    @Binding var text: String
+    let identifier: String
+    let masked: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var revealed = false
+    @FocusState private var focused: Bool
+
+    private var visible: Bool { revealed && !masked && scenePhase == .active }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            NativeInlineTextField(title: title, text: $text, secure: !visible, identifier: identifier)
+                .textContentType(.oneTimeCode)
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .privacySensitive()
+                .focused($focused)
+            Button {
+                let editing = focused
+                revealed.toggle()
+                if editing { focused = true }
+            } label: {
+                Image(systemName: visible ? "eye.slash" : "eye")
+                    .font(.system(size: 17))
+                    .foregroundStyle(NativeTheme.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(visible ? L("隐藏同步密钥") : L("显示同步密钥"))
+            .accessibilityHint(title)
+            .accessibilityIdentifier(identifier + ".visibility")
+        }
+        .onChange(of: scenePhase) { if $0 != .active { revealed = false } }
+        .onChange(of: masked) { if $0 { revealed = false } }
+        .onChange(of: text.isEmpty) { if $0 { revealed = false } }
+        .onDisappear { revealed = false }
     }
 }

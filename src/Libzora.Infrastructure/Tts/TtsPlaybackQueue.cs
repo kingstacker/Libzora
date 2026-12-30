@@ -23,6 +23,9 @@ public sealed record TtsRetryPolicy(
 public sealed class TtsPlaybackQueue : IDisposable
 {
     private static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(2);
+    // A single task can serve the offline job and playback. Preserve the latter's
+    // failure-result contract without forwarding native paths or SQLite messages.
+    private static readonly TtsResult OfflineStorageFailure = TtsResult.Failure("部分缓存音频不可用。");
     private readonly ITtsEngine _engine;
     private readonly TtsCacheManager _cache;
     private readonly ITtsNetworkMonitor? _networkMonitor;
@@ -183,7 +186,13 @@ public sealed class TtsPlaybackQueue : IDisposable
                 await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
                 continue;
             }
-            try { return await work!.ConfigureAwait(false); }
+            try
+            {
+                var result = await work!.ConfigureAwait(false);
+                if (ReferenceEquals(result, OfflineStorageFailure))
+                    throw new IOException(result.ErrorMessage);
+                return result;
+            }
             catch (OperationCanceledException) when (borrowed && !cancellationToken.IsCancellationRequested) { }
         }
     }
@@ -560,6 +569,10 @@ public sealed class TtsPlaybackQueue : IDisposable
             if (markGeneratingTask is not null)
                 await markGeneratingTask.ConfigureAwait(false);
             await TryRecordFailureResultAsync(item, CancellationToken.None).ConfigureAwait(false);
+            if (offline)
+                return exception is IOException or UnauthorizedAccessException or System.Data.Common.DbException
+                    ? OfflineStorageFailure
+                    : TtsResult.Failure("TTS 引擎没有返回音频文件。");
             return TtsResult.Failure($"TTS 音频生成失败：{exception.Message}");
         }
         finally

@@ -361,7 +361,7 @@ struct KkReadingTreeProfile: Equatable {
         guard stage.rawValue >= KkTreeStage.seedling.rawValue, totalListeningSeconds > 0 else { return 0 }
         return totalListeningSeconds >= 36_000 ? 2 : 1
     }
-    var isThriving: Bool { streakDays >= 3 }
+    var isThriving: Bool { KkFormat.shouldHighlightStreak(streakDays) }
     var nextStage: KkTreeStage? { stage.next }
 
     init(

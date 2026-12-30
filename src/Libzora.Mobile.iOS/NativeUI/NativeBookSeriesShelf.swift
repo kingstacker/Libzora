@@ -63,8 +63,7 @@ struct NativeBookSeriesTile: View {
     let muted: Color
     let galleryMode: Bool
     let showRating: Bool
-    let showSyncStatus: Bool
-    var transferProgress: NativeBookTransferProgress? = nil
+    let syncBadge: NativeShelfSyncBadge?
     let enabled: Bool
     var selectionMode = false
     var selectedVolumeCount = 0
@@ -91,12 +90,8 @@ struct NativeBookSeriesTile: View {
                         NativeBookRatingBadge(rating: rating).padding(5)
                     }
                 }
-                .overlay(alignment: .bottomLeading) {
-                    let effectiveStatus = transferProgress?.badgeStatus ?? front.syncStatus
-                    if showSyncStatus, let status = effectiveStatus,
-                       transferProgress != nil || NativeBookSyncBadge.isPending(status) {
-                        NativeBookSyncBadge(status: status, transferProgress: transferProgress?.progress).padding(5)
-                    }
+                .overlay(alignment: .bottomTrailing) {
+                    if let syncBadge { NativeBookSyncBadge(badge: syncBadge).padding(5) }
                 }
                 .overlay(alignment: .topTrailing) {
                     if selectionMode {
@@ -126,16 +121,17 @@ struct NativeBookSeriesTile: View {
                             }
                         }
                         .accessibilityLabel(front.title)
-                        .accessibilityValue(selectionMode ? L("已选 {0}/{1} 册", selectedVolumeCount, volumes.count) : "")
+                        .accessibilityValue(selectionMode ? L("已选 {0}/{1} 册", selectedVolumeCount, volumes.count) : syncBadge?.label ?? "")
                         .accessibilityHint(selectionMode ? L("轻点选中或取消") : L("轻点阅读，长按查看更多操作"))
                         .accessibilityIdentifier("books.series.front.\(front.id)")
                     }
                 }
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .bottomLeading) {
                     if previewing {
                         NativeBookSeriesBadge(count: count)
-                            .padding(.trailing, 5).padding(.bottom, 5)
-                            .frame(minWidth: 44, minHeight: 34, alignment: .bottomTrailing)
+                            .frame(maxWidth: min(56, max(34, width - 48)), alignment: .leading)
+                            .padding(.leading, 5).padding(.bottom, 5)
+                            .frame(minWidth: 44, minHeight: 34, alignment: .bottomLeading)
                             .accessibilityIdentifier("book.preview.seriesCount")
                     } else {
                         NativeBookSeriesBadgeButton(
@@ -149,7 +145,7 @@ struct NativeBookSeriesTile: View {
                         )
                         .opacity(badgeExpanded ? 0 : 1)
                         .scaleEffect(NativeSeriesPresentationPolicy.badgeScale(
-                            expanded: badgeExpanded, reduceMotion: reduceMotion), anchor: .bottomTrailing)
+                            expanded: badgeExpanded, reduceMotion: reduceMotion), anchor: .bottomLeading)
                         .animation(.easeInOut(duration: NativeSeriesPresentationPolicy.duration(
                             reduceMotion: reduceMotion)), value: badgeExpanded)
                     }
@@ -177,7 +173,7 @@ private struct NativeBookSeriesBadge: View {
     var body: some View {
         Text(count)
             .font(NativeTheme.font(10.5, relativeTo: .caption2))
-            .monospacedDigit()
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
             .foregroundStyle(NativeTheme.ink)
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
@@ -198,9 +194,10 @@ private struct NativeBookSeriesBadgeButton: View {
 
     private var badge: some View {
         NativeBookSeriesBadge(count: count)
-            .padding(.trailing, 5)
+            .frame(maxWidth: min(56, max(34, width - 48)), alignment: .leading)
+            .padding(.leading, 5)
             .padding(.bottom, 5)
-            .frame(minWidth: 44, minHeight: 34, alignment: .bottomTrailing)
+            .frame(minWidth: 44, minHeight: 34, alignment: .bottomLeading)
             .animation(nil, value: count)
     }
 
@@ -217,7 +214,7 @@ private struct NativeBookSeriesBadgeButton: View {
         .overlay {
             NativeSeriesBadgeTapView(enabled: enabled) { badgeFrame in
                 let coverFrame = badgeFrame.map {
-                    CGRect(x: $0.maxX - width, y: $0.maxY - coverHeight, width: width, height: coverHeight)
+                    NativeSeriesPresentationPolicy.coverFrame(fromLeadingBadge: $0, width: width, height: coverHeight)
                 }
                 action(coverFrame)
             }
@@ -373,8 +370,8 @@ struct NativeBookSeriesOverlay: View {
                                     NativeBookTile(book: book, width: coverWidth,
                                                    galleryMode: galleryMode,
                                                    showRating: store.preferences.showBookRating,
-                                                   showSyncStatus: store.preferences.showBookSyncStatus,
-                                                   transferProgress: store.transferProgress(for: book.id),
+                                                   syncBadge: store.preferences.showBookSyncStatus
+                                                       ? store.shelfSyncBadge(for: book.id, status: book.syncStatus) : nil,
                                                    coverFrameKey: volumeKey,
                                                    hideCover: store.isBookCoverHidden(forKey: volumeKey))
                                         .frame(width: coverWidth)

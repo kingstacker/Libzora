@@ -1,24 +1,24 @@
 import SwiftUI
 
-struct NativePageTab: Identifiable, Codable, Equatable {
-    let id: String
-    let title: String
-    let color: String
-    let quote: String
-    let x: Double
-    let y: Double
-    let left: Bool
-}
-
-/// Changes to tab coordinates during a drag must not invalidate the reader or its toolbars.
+/// Only the rail observes the current book's list, not the reader or its toolbars.
 @MainActor
 final class NativePageTabStream: ObservableObject {
-    @Published var visible: [NativePageTab] = []
-    @Published var reveal: UUID?
+    @Published private(set) var tabs: [NativePageTab] = []
+    @Published var scrollTarget: String?
+    @Published private(set) var activityRevision = 0
+
+    func recordActivity() { activityRevision &+= 1 }
+
+    func update(_ items: [NativePageTab]) {
+        guard tabs != items else { return }
+        scrollTarget = NativePageTab.insertedID(from: tabs, to: items)
+        tabs = items
+        recordActivity()
+    }
 
     func reset() {
-        visible = []
-        reveal = nil
+        tabs = []
+        scrollTarget = nil
     }
 }
 
@@ -36,23 +36,56 @@ struct NativeReaderPageTabs: View {
     let margin: CGFloat
     let top: CGFloat
     let bottom: CGFloat
-    let onOpen: (NativePageTab) -> Void
+    let onJump: (NativePageTab) -> Void
+    let onEdit: (NativePageTab) -> Void
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    @State private var touching = false
+    @State private var scrolling = false
+    @State private var collapsedAt: NativePageTabAutoCollapse?
 
     var body: some View {
-        if mode != 3, !stream.visible.isEmpty {
-            NativePageTabOverlay(
-                tabs: stream.visible,
-                expanded: mode == 1 || (mode == 0 && chrome) || stream.reveal != nil,
-                margin: margin, top: top, bottom: bottom,
-                onExpand: { stream.reveal = UUID() }, onOpen: onOpen
-            )
-            .task(id: stream.reveal) {
-                guard let token = stream.reveal else { return }
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                if !Task.isCancelled, stream.reveal == token { stream.reveal = nil }
+        let countdown = NativePageTabAutoCollapse(mode: mode, chrome: chrome, touching: touching,
+            scrolling: scrolling, assisted: voiceOver || switchControl, revision: stream.activityRevision)
+        GeometryReader { geometry in
+            if let layout = NativePageTabLayout(count: stream.tabs.count, in: geometry.size,
+                    mode: mode, collapsed: countdown != nil && collapsedAt == countdown,
+                    margin: margin, top: top, bottom: bottom) {
+                NativePageTabOverlay(tabs: stream.tabs, layout: layout, scrollTarget: $stream.scrollTarget,
+                    onInteraction: { active in
+                        touching = active
+                        // A fast tap can begin and end within a single render pass.
+                        if !active { stream.recordActivity() }
+                    }, onJump: onJump, onEdit: onEdit)
+                    .modifier(PageTabScrollObserver(scrolling: $scrolling))
+                    .position(x: layout.frame.maxX - layout.hitWidth / 2, y: layout.frame.midY)
+                    .task(id: countdown) {
+                        collapsedAt = nil
+                        guard let countdown else { return }
+                        do { try await Task.sleep(nanoseconds: NativePageTabAutoCollapse.delayNanoseconds) }
+                        catch { return }
+                        guard !Task.isCancelled else { return }
+                        collapsedAt = countdown
+                    }
+                    .onDisappear {
+                        touching = false
+                        scrolling = false
+                        collapsedAt = nil
+                    }
             }
-            .onDisappear { stream.reveal = nil }
-            .onChange(of: chrome) { _ in stream.reveal = nil }
+        }
+    }
+}
+
+private struct PageTabScrollObserver: ViewModifier {
+    @Binding var scrolling: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            // Include deceleration after the finger leaves the rail.
+            content.onScrollPhaseChange { _, phase in scrolling = phase != .idle }
+        } else {
+            content
         }
     }
 }
@@ -66,6 +99,10 @@ struct NativeReaderPageTabSheet: View {
     var body: some View {
         NativePageTabEditor(quote: request.quote, title: request.tab?.title, color: request.tab?.color,
                             onSave: save, onDelete: request.tab == nil ? nil : remove)
+            .onDisappear {
+                guard session.appearanceSessionId == sessionId else { return }
+                session.pageTabs.recordActivity()
+            }
     }
 
     private func save(_ title: String, _ color: String) async throws {
@@ -76,8 +113,6 @@ struct NativeReaderPageTabSheet: View {
         guard session.appearanceSessionId == sessionId else { return }
         if store.preferences.readerPageTabMode == 3 {
             store.showToast(L("页边贴已保存，可在阅读设置中显示。"), success: true)
-        } else {
-            session.pageTabs.reveal = UUID()
         }
     }
 

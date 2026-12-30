@@ -16,5 +16,8 @@ public sealed class OfficialCloudResetRequest
     public string? AppleAuthorizationCode { get; init; }
 }
 
+/// <summary>Work in progress only. Completion requires a verified reset result and local finalization.</summary>
+public enum OfficialCloudResetStage { ResettingCloud, UpdatingDevice }
+
 /// <summary>Logical reset is committed; physical cleanup may still be queued.</summary>
 public sealed record OfficialCloudResetResult(int Version, Guid RequestId, long SyncGeneration, bool CleanupPending);

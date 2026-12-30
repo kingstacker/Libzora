@@ -22,8 +22,7 @@ public sealed partial class S3SyncService
     private async Task<DeltaRun> BeginDeltaRunAsync(ISyncObjectStore store, S3SyncSettings settings,
         S3SyncState state, IReadOnlyList<SyncObjectMetadata> objects, bool ownPresent, CancellationToken token)
     {
-        if (store is not IOfficialCloudDeltaStore { DeltaProtocol: 7 } delta)
-            throw new InvalidDataException("Official cloud requires protocol 7.");
+        var delta = RequireCloudDeltaStore(store);
         if (store is not ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true }
             || delta.DeltaCursor < 0 || state.DeltaCursor > delta.DeltaCursor)
             throw new InvalidDataException("Cloud delta state is unavailable or has regressed.");

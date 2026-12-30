@@ -58,6 +58,29 @@ enum NativeAdaptiveLayout {
         return min(isTwoPage ? readerSpreadMaxWidth : readerMaxWidth, width)
     }
 
+    /// The local reading column already excludes safe areas and any sidebar.
+    /// Media sizing and placement share the same body edges, so a full-width
+    /// preview cannot drift toward the reference that opened it.
+    static func readerFootnoteHorizontalLayout(
+        viewportWidth: CGFloat, bodyInset: CGFloat, anchorX: CGFloat?, isMedia: Bool
+    ) -> (width: CGFloat, centerX: CGFloat) {
+        let viewport = finiteWidth(viewportWidth)
+        let width: CGFloat
+        let edge: CGFloat
+        if isMedia {
+            let margin = bodyInset.isFinite ? min(64, max(16, bodyInset)) : 24
+            edge = min(margin, viewport / 2)
+            width = min(460, viewport - 2 * edge)
+        } else {
+            // Text notes keep their existing width and extra anchor travel.
+            edge = 8
+            width = max(180, min(360, viewport - 32))
+        }
+        let x = anchorX.flatMap { $0.isFinite ? $0 : nil } ?? viewport / 2
+        let minX = edge + width / 2
+        return (width, max(minX, min(x, viewport - minX)))
+    }
+
     static func isLandscapeSpread(
         viewportSize: CGSize,
         isPdf: Bool,

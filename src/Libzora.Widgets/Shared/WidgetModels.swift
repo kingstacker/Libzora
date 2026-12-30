@@ -1137,6 +1137,8 @@ enum KkFormat {
         }
     }
 
+    static func shouldHighlightStreak(_ days: Int) -> Bool { days >= 3 }
+
     static func effectiveStreakDays(reading: KkReading, generatedAt: String?, on date: Date = Date()) -> Int {
         guard reading.streakDays > 0 else { return 0 }
         let cal = Calendar.current

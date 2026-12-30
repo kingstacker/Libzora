@@ -5,7 +5,7 @@ struct NativeAccountScope: Equatable {
     var bridgeArguments: [String: Any] { ["expectedAccountId": id] }
 }
 struct AccountSnapshot { var scope: NativeAccountScope? }
-struct MessageResult: Decodable { let message: String; let warning: String?; let success: Bool?; let paused: Bool? }
+struct MessageResult: Decodable { let message: String; let warning: String?; let success: Bool?; let paused: Bool?; let missingBookIds: [String]?; let syncRunId: String? }
 struct NativeEvent {
     var account: AccountSnapshot?
     var providerId: String?
@@ -16,6 +16,7 @@ struct NativeEvent {
     var totalFiles: Int?
     var completedFiles: Int?
     var bookId: String?
+    var missingBookIds: [String]?
     var direction: String?
     var progress: Double?
     var uploadBytesPerSecond: Int64?
@@ -134,19 +135,51 @@ func L(_ value: String) -> String { value }
         expect(noConsent.requests == 0 && noConsent.toasts.isEmpty, "pull must not bypass onboarding")
 
         let bookProgress = NativeStore()
-        let bookA = "11111111-1111-1111-1111-111111111111"
-        bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA.uppercased(), direction: "upload", progress: 0.42))
+        let bookA = "aa111111-1111-1111-1111-111111111111"
+        let bookB = "bb222222-2222-2222-2222-222222222222"
+        func volume(_ id: String) -> LibraryBook {
+            let data = #"{"id":"\#(id)","title":"Test","authors":"","formats":"","size":"","progress":0,"favorite":false,"readingStatus":0,"syncStatus":0,"collectionIds":[],"updatedAt":"","createdAt":"","tags":"","category":""}"#
+            return try! JSONDecoder().decode(LibraryBook.self, from: Data(data.utf8))
+        }
+        let series = [volume(bookB), volume(bookA)]
+        bookProgress.applySyncRun(NativeEvent(account: bookProgress.account, providerId: "official-cloud", sessionId: "run0", busy: true))
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run0", bookId: bookA.uppercased(), direction: "upload", progress: 0.42))
         expect(bookProgress.transferProgress(for: bookA)?.progress == 0.42, "upload progress must normalize book ID case")
         expect(bookProgress.transferProgress(for: bookA)?.badgeStatus == 0, "upload progress maps to upload badge")
+        expect(bookProgress.shelfSyncBadge(for: bookA, status: 0)?.percent == 42, "show the active book's actual percent")
+        expect(bookProgress.shelfSyncBadge(for: bookB, status: 0)?.percent == nil, "queued book has only an arrow")
+        expect(bookProgress.seriesSyncBadge(for: series)?.percent == 42, "active volume wins over a pending front volume")
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run0", bookId: bookB, direction: "upload", progress: 0.24))
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run0", bookId: bookA, direction: "upload", progress: 1))
+        expect(bookProgress.shelfSyncBadge(for: bookA, status: 0)?.percent == 99, "bytes sent is not a receipt")
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run0", status: "uploaded", bookId: bookA, direction: "upload", progress: 1))
+        expect(bookProgress.shelfSyncBadge(for: bookA, status: 0) == nil, "an acknowledged book hides its stale pending arrow immediately")
+        expect(bookProgress.seriesSyncBadge(for: series)?.percent == 24, "another book uploads independently")
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run0", status: "uploaded", bookId: bookB, direction: "upload", progress: 1))
+        expect(bookProgress.seriesSyncBadge(for: series) == nil, "a finished series has no pending badge")
         bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA, direction: "download", progress: 1.5))
         expect(bookProgress.transferProgress(for: bookA)?.progress == 1.0, "progress must clamp to 1.0")
         expect(bookProgress.transferProgress(for: bookA)?.badgeStatus == 2, "download progress maps to download badge")
         bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA, direction: "download", progress: nil))
         expect(bookProgress.transferProgress(for: bookA) == nil, "nil progress must clear transfer overlay")
         bookProgress.applySyncRun(NativeEvent(account: bookProgress.account, providerId: "official-cloud", sessionId: "run1", busy: true, message: "syncing"))
-        bookProgress.applyBookSyncProgress(NativeEvent(bookId: bookA, direction: "upload", progress: 0.75))
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run0", bookId: bookA, direction: "upload", progress: 0.75))
+        expect(bookProgress.transferProgress(for: bookA) == nil, "ignore previous run's late upload")
+        expect(bookProgress.shelfSyncBadge(for: bookA, status: 0)?.status == 0, "a fresh run respects the latest baseline")
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run1", bookId: bookA, direction: "upload", progress: 0.75))
         bookProgress.applySyncRun(NativeEvent(account: bookProgress.account, providerId: "official-cloud", sessionId: "run1", busy: false, status: "success", message: "done"))
         expect(bookProgress.bookTransferProgress.isEmpty, "finishing sync run must clear per-book transfer progress")
-        print("Native sync run tests passed (10 scenarios)")
+        bookProgress.applyBookSyncProgress(NativeEvent(sessionId: "run1", bookId: bookB, direction: "upload", progress: 0.75))
+        expect(bookProgress.bookTransferProgress.isEmpty, "a finished run cannot resurrect an upload badge")
+        expect(bookProgress.shelfSyncBadge(for: bookB, status: 1) == nil, "settled baseline stays quiet")
+        let missing = NativeStore()
+        missing.replies = #"{"message":"partial","warning":"missing","success":false,"missingBookIds":["\#(bookA.uppercased())"]}"#
+        missing.startSync(providerID: "official-cloud", scope: scope)
+        await settle(missing)
+        expect(missing.syncRun?.missingBooks(in: series).map(\.id) == [bookA], "only local affected titles should be shown")
+        expect(missing.syncHistory.last?.message == "partial missing", "keep title and local ID out of sync history")
+        missing.account = AccountSnapshot(scope: NativeAccountScope(id: "other"))
+        expect(missing.syncRun == nil, "switching accounts clears missing-book history")
+        print("Native sync run and per-book transfer badge tests passed")
     }
 }

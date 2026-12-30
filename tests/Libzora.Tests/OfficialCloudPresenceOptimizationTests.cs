@@ -205,8 +205,10 @@ public sealed partial class OfficialCloudPresenceOptimizationTests : IDisposable
         }
         public void Inject(string key, byte[] bytes, DateTimeOffset modified)
         { _objects[key] = (bytes, modified); _revision++; }
+        public Action<string>? BeforeOpenRead;
         public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken token, long rangeStart = 0)
         {
+            BeforeOpenRead?.Invoke(key);
             Reads++;
             if (!_objects.TryGetValue(key, out var item)) throw new SyncObjectNotFoundException(key);
             var stream = new MemoryStream(item.Data, writable: false);

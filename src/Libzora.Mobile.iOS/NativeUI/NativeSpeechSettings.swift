@@ -31,8 +31,10 @@ struct NativeSpeechSettings: View {
     @State private var autoAdvance = true
     @State private var ready = false
     @State private var busy = false
+    @State private var saving = false
     @State private var previewing = false
 
+    private var canEdit: Bool { ready && !busy && !saving }
     private var isFish: Bool { store.memberPerksUnlocked && provider == "fish-audio" }
     private var selectedModel: SpeechModel? { fishModels.first(where: { $0.id == fishModel }) }
     private var selectedVoiceCulture: String {
@@ -164,10 +166,14 @@ struct NativeSpeechSettings: View {
             }
         }
         .disabled(!ready || busy)
+        // Keep the form and toolbar at their normal tint throughout dismissal.
+        .allowsHitTesting(!saving)
         .modifier(speechChrome)
         .task {
+            guard !ready else { return }
             do {
                 let value: SpeechSnapshot = try await store.request("settings.speech.get")
+                guard !Task.isCancelled, !ready else { return }
                 voices = value.voices
                 fishVoices = value.fishVoices
                 customVoices = value.customVoices
@@ -188,6 +194,7 @@ struct NativeSpeechSettings: View {
             if !unlocked { provider = "edge-tts"; apiKey = "" }
         }
         .onDisappear {
+            saving = false
             apiKey = ""
             if previewing {
                 Task { try? await store.command("settings.speech.preview.stop") }
@@ -205,7 +212,7 @@ struct NativeSpeechSettings: View {
     // Model selection persists immediately, independent of saving the provider and voice.
     private var fishModelSelection: Binding<String> {
         Binding(get: { fishModel }, set: { id in
-            guard ready, !busy, id != fishModel else { return }
+            guard canEdit, id != fishModel else { return }
             busy = true
             store.perform {
                 defer { busy = false }
@@ -253,6 +260,7 @@ struct NativeSpeechSettings: View {
     }
 
     private func previewVoice() {
+        guard !saving, !previewDisabled else { return }
         previewing = true
         let voice = isFish ? fishVoice : systemVoice
         let culture = selectedVoiceCulture
@@ -270,6 +278,7 @@ struct NativeSpeechSettings: View {
     }
 
     private func addVoice() {
+        guard canEdit else { return }
         let name = customName.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = customId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         busy = true
@@ -285,6 +294,7 @@ struct NativeSpeechSettings: View {
 
     private func deleteVoice(_ item: SpeechVoice) {
         deleteTarget = nil
+        guard canEdit else { return }
         busy = true
         store.perform {
             defer { busy = false }
@@ -303,14 +313,21 @@ struct NativeSpeechSettings: View {
     }
 
     private func saveSpeechSettings() {
-        busy = true
+        guard canEdit else { return }
+        saving = true
+        let settings: [String: Any] = [
+            "provider": isFish ? "fish-audio" : "edge-tts", "voice": isFish ? fishVoice : systemVoice,
+            "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance
+        ]
         store.perform {
-            defer { busy = false; apiKey = "" }
-            try await store.command("settings.speech.save", [
-                "provider": isFish ? "fish-audio" : "edge-tts", "voice": isFish ? fishVoice : systemVoice,
-                "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance
-            ])
-            close()
+            do {
+                try await store.command("settings.speech.save", settings)
+            } catch {
+                saving = false
+                throw error
+            }
+            // A manual dismissal may have already returned to another reader panel.
+            if saving { close() }
         }
     }
 

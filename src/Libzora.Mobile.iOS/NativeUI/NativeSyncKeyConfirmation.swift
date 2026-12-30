@@ -29,6 +29,23 @@ enum NativeSyncKeyConfirmation {
     }
 }
 
+/// Each confirmed attempt has a fresh UI channel, including exact server retries.
+struct NativeCloudResetProgress {
+    enum Stage: String, CaseIterable {
+        case verification, cloud, device
+        var step: Int {
+            switch self { case .verification: return 1; case .cloud: return 2; case .device: return 3 }
+        }
+    }
+    let channel = UUID()
+    private(set) var stage: Stage = .verification
+
+    mutating func receive(channel: UUID, stage: Stage) {
+        guard channel == self.channel, stage.step > self.stage.step else { return }
+        self.stage = stage
+    }
+}
+
 /// Presentation only; bridge and service independently authorize any transfer.
 enum NativeSyncProviderKind: Int {
     case s3 = 0, webDAV = 1, iCloud = 3, officialCloud = 5

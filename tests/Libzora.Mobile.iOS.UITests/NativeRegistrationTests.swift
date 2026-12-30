@@ -532,6 +532,33 @@ final class NativeCloudSyncAccessTests: XCTestCase {
         }
     }
 
+    func testCloudResetEntryIsSeparateFromLocalBackupAndOnlyOpensReview() {
+        open("cloud-enabled")
+        defer { app.terminate() }
+        app.navigationBars.buttons.firstMatch.tap()
+        let backup = app.buttons["profile.backup"]
+        for _ in 0..<4 where !backup.isHittable { app.swipeUp() }
+        XCTAssertTrue(backup.waitForExistence(timeout: 10))
+        backup.tap()
+        let restore = app.buttons["profile.backup.restore"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 10))
+        let reset = app.buttons["sync.reset.open"]
+        if !reset.isHittable { app.swipeUp() }
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        XCTAssertEqual(reset.label, "重置云端同步数据")
+        XCTAssertGreaterThan(reset.frame.minY, restore.frame.maxY)
+        XCTAssertFalse(app.buttons["忘记同步密钥？重置云端数据"].exists)
+        reset.tap()
+        let review = app.navigationBars["重置云端同步数据"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        // This offline fixture advertises no reset capability. Never submit a real request.
+        XCTAssertTrue(app.staticTexts["当前服务暂不支持重置云端同步数据。"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["sync.reset.review"].exists)
+        review.buttons["取消"].tap()
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["backup.local.disable"].exists)
+    }
+
     func testMemberUsesBackupKeyAndRefreshesOnReturn() {
         open("paid-no-key")
         defer { app.terminate() }

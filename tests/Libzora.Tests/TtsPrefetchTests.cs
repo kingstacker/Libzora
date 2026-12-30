@@ -96,6 +96,38 @@ public sealed class TtsPrefetchTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DownloadReportsStorageFailureWithoutLeakingPathsToSharedPlayback(bool blockDatabase)
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            using var engine = new ControlledEngine();
+            var cache = new TtsCacheManager(root);
+            using var queue = new TtsPlaybackQueue(engine, cache);
+            var item = Item("测试。");
+            var path = cache.GetCachePath(item.BookKey, item.ChapterKey, item.Segment.Text, item.Options);
+            if (blockDatabase) Directory.CreateDirectory(cache.MetadataDatabasePath);
+            else File.WriteAllText(Path.GetDirectoryName(Path.GetDirectoryName(path))!, "not a directory");
+
+            var download = queue.GetOrCreateForOfflineAsync(item, CancellationToken.None);
+            await engine.Started(item.Segment.Text);
+            var playback = queue.GetOrCreateForPlaybackAsync(item);
+            engine.Complete(item.Segment.Text);
+
+            var error = await Assert.ThrowsAsync<IOException>(() => download.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.DoesNotContain(root, error.Message);
+            Assert.Null(error.InnerException);
+            var result = await playback.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(result.IsSuccess);
+            Assert.DoesNotContain(root, result.ErrorMessage ?? "");
+            Assert.Equal(1, engine.Calls(item.Segment.Text));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ExplicitCancellationOrQueueDisposalDrainsAnUnsharedDownload(bool dispose)

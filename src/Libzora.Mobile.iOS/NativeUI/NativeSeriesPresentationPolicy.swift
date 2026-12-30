@@ -18,6 +18,10 @@ enum NativeSeriesPresentationPolicy {
         return min(0.5, frame.width * 1.45 / (2 * frame.height))
     }
 
+    static func coverFrame(fromLeadingBadge badge: CGRect, width: CGFloat, height: CGFloat) -> CGRect {
+        CGRect(x: badge.minX, y: badge.maxY - height, width: width, height: height)
+    }
+
     static func badgeScale(expanded: Bool, reduceMotion: Bool) -> Double {
         expanded && !reduceMotion ? 0.92 : 1
     }

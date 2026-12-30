@@ -128,6 +128,12 @@ enum NativeTheme {
         refreshMountedControls()
     }
 
+    private static var selectedTabTitle: [NSAttributedString.Key: Any] {
+        if useSystemFont { return [.font: UIFont.systemFont(ofSize: 10, weight: .semibold)] }
+        // KingHwaOldSong has one weight. Keep its metrics and thicken only the selected title.
+        return [.font: uiKitFont(10), .strokeWidth: -1.5]
+    }
+
     @MainActor static func configureControls() {
         if #unavailable(iOS 16.0) {
             // iOS 15 lists use UITableView and cannot hide their scroll background in SwiftUI.
@@ -145,7 +151,7 @@ enum NativeTheme {
             UISegmentedControl.appearance().setTitleTextAttributes([.font: uiKitFont(13)], for: state)
         }
         UITabBarItem.appearance().setTitleTextAttributes([.font: uiKitFont(10)], for: .normal)
-        UITabBarItem.appearance().setTitleTextAttributes([.font: uiKitFont(10)], for: .selected)
+        UITabBarItem.appearance().setTitleTextAttributes(selectedTabTitle, for: .selected)
         UITabBar.appearance().tintColor = .label
         UITabBar.appearance().unselectedItemTintColor = .secondaryLabel
     }
@@ -191,7 +197,7 @@ enum NativeTheme {
             if let tabs = controller as? UITabBarController {
                 for item in tabs.tabBar.items ?? [] {
                     item.setTitleTextAttributes(tabFontAttrs, for: .normal)
-                    item.setTitleTextAttributes(tabFontAttrs, for: .selected)
+                    item.setTitleTextAttributes(selectedTabTitle, for: .selected)
                 }
                 tabs.tabBar.setNeedsLayout()
             }

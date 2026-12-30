@@ -118,12 +118,7 @@
                     LogicalName="ThirdParty/G2PW/%(Filename)%(Extension)" />
     <BundleResource Include="../Libzora.App/Assets/Fonts/KingHwaOldSong-LICENSE.txt"
                     LogicalName="Assets/Fonts/KingHwaOldSong-LICENSE.txt" />
-    <!-- Optional reader fonts. Debug builds bundle the local catalog populated
-         by scripts/fetch-reader-fonts.sh; release builds fetch the same files
-         from ReaderFontCatalog.RemoteBaseUrl instead. -->
-    <BundleResource Include="../Libzora.App/Assets/Fonts/catalog/*.ttf;../Libzora.App/Assets/Fonts/catalog/*.otf"
-                    LogicalName="Assets/Fonts/catalog/%(Filename)%(Extension)"
-                    Condition="'$(Configuration)' == 'Debug' And Exists('../Libzora.App/Assets/Fonts/catalog')" />
+    <!-- Optional fonts are installed on demand in all configurations. -->
     <BundleResource Include="../Libzora.App/Assets/Fonts/catalog/licenses/*"
                     LogicalName="Assets/Fonts/catalog/licenses/%(Filename)%(Extension)"
                     Condition="Exists('../Libzora.App/Assets/Fonts/catalog/licenses')" />

@@ -13,6 +13,18 @@ struct NativeTabBarVisibilityLogicTests {
     }
 
     static func main() {
+        let tabs = NativeRootTab.allCases
+        expect(tabs.map(\.rawValue) == [0, 1, 2, 3], "Keep the four existing navigation tags.")
+        for selection in [0, 1, 2, 3, 0] {
+            for tab in tabs {
+                let outline = tab.symbol(selection: -1)
+                let symbol = tab.symbol(selection: selection)
+                expect(!outline.hasSuffix(".fill") && symbol == (tab.rawValue == selection ? outline + ".fill" : outline),
+                       "Only the current tab should be filled, including on return to the shelf.")
+            }
+        }
+        expect(NativeRootTab.materials.symbol(selection: 1) != "note.text.fill", "There is no filled note.text symbol.")
+
         // Compact width hides the bottom dock only when the top page requests it.
         expect(
             NativeTabBarVisibilityPolicy.shouldHideTabBar(

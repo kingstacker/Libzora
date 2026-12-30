@@ -312,6 +312,7 @@ final class NativeStore: ObservableObject {
             accountRevision += 1
             if oldValue?.scope != account?.scope || account?.requiresDataRestart == true {
                 syncRun = nil
+                bookTransferProgress.removeAll()
                 syncHistory.removeAll()
                 syncSettingsCache = nil
                 syncRefreshTask?.cancel()
@@ -379,6 +380,8 @@ final class NativeStore: ObservableObject {
     @Published var syncRun: NativeSyncRun?
     @Published var syncHistory: [NativeSyncHistoryEntry] = []
     @Published var bookTransferProgress: [String: NativeBookTransferProgress] = [:]
+    let cloudResetProgress = PassthroughSubject<(channel: UUID, stage: NativeCloudResetProgress.Stage), Never>()
+    let fontDownloadProgress = PassthroughSubject<(channel: String, progress: Double), Never>()
     var syncSettingsCache: NativeSyncSettingsCache?
     @Published var requestedTab: Int?
     static let lastReaderKey = "libzora.reader.lastBookId"
@@ -539,6 +542,15 @@ final class NativeStore: ObservableObject {
         case "syncPurchase": syncPurchaseEnabled = event.enabled ?? false
         case "accountAvailability":
             if let international = event.international { internationalAccountAvailable = international }
+        case "cloudResetProgress":
+            if let channel = event.channel.flatMap(UUID.init(uuidString:)),
+               let stage = event.status.flatMap(NativeCloudResetProgress.Stage.init(rawValue:)) {
+                cloudResetProgress.send((channel, stage))
+            }
+        case "fontDownloadProgress":
+            if let channel = event.channel, let progress = event.progress {
+                fontDownloadProgress.send((channel, progress))
+            }
         case "readingMaterialsChanged": readingMaterialsRevision += 1
         case "syncDataChanged": syncDataRevision += 1
         case "libraryChanged":
@@ -548,7 +560,7 @@ final class NativeStore: ObservableObject {
             else { perform { try await self.refreshLibrary() } }
         case "confirm": if let prompt = event.prompt { self.prompt = prompt; NativeAlerts.confirm(prompt, store: self) }
         case "confirmDismissed": if let id = event.id { NativeAlerts.dismissPrompt(id); if prompt?.id == id { prompt = nil } }
-        case "readerPageTabs": session.pageTabs.visible = event.pageTabs ?? []
+        case "readerPageTabs": session.pageTabs.update(event.pageTabs ?? [])
         case "readerDialog": session.dialog = event.dialog
         case "readerMedia": session.media = event.media
         case "readerFootnote":
@@ -600,7 +612,6 @@ final class NativeStore: ObservableObject {
         case "toast": showToast(event.message ?? "", success: event.status == "success")
         case "accountChanged":
             if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) {
-                if updated.scope != account?.scope { bookTransferProgress.removeAll() }
                 account = updated
             }
         case "memberPerks": memberPerksUnlocked = event.enabled ?? false
@@ -746,6 +757,9 @@ final class NativeStore: ObservableObject {
         guard refreshRevision == libraryRefreshRevision else { return }
         // Every assignment re-renders all tabs, even with an equal value.
         if library != value.books { library = value.books }
+        if syncRun?.running == false, syncRun?.uploadedBookIDs.isEmpty == false {
+            syncRun?.uploadedBookIDs.removeAll()
+        }
         if folders != value.collections { folders = value.collections }
         let removalAllowed = value.canRemoveICloudDownload == true
         if canRemoveICloudDownload != removalAllowed { canRemoveICloudDownload = removalAllowed }

@@ -515,7 +515,7 @@ internal sealed partial class OfficialCloudQaObjectStore :
             if (status.DeltaCursor < 0)
                 throw new InvalidDataException("Invalid official cloud delta cursor.");
             if (status.DeltaProtocol != 7)
-                throw new InvalidDataException("Official cloud requires protocol 7.");
+                throw new InvalidDataException(UiText.Get("官方云服务未提供同步协议 v7，已停止同步。"));
             if (!_product || !status.SafeReclamationSupported)
                 throw new InvalidDataException("Official cloud delta requires a product account and safe reclamation.");
             if (status.SyncGeneration != _settings.OfficialCloudGeneration)

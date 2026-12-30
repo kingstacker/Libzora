@@ -1,77 +1,147 @@
 import SwiftUI
+import UIKit
 
 struct NativePageTabOverlay: View {
     let tabs: [NativePageTab]
-    let expanded: Bool
-    let margin: CGFloat
-    let top: CGFloat
-    let bottom: CGFloat
-    let onExpand: () -> Void
-    let onOpen: (NativePageTab) -> Void
+    let layout: NativePageTabLayout
+    @Binding var scrollTarget: String?
+    let onInteraction: (Bool) -> Void
+    let onJump: (NativePageTab) -> Void
+    let onEdit: (NativePageTab) -> Void
 
     var body: some View {
-        GeometryReader { geometry in
-            let placements = NativePageTabLayout.placements(tabs, in: geometry.size, expanded: expanded,
-                                                            margin: margin, top: top, bottom: bottom)
-            // Keep the transparent area out of hit testing. Only individual
-            // paper buttons have a content shape, inside their local frames.
-            ForEach(placements) { placement in
-                NativePageTabButton(placement: placement, expanded: expanded,
-                                    onExpand: onExpand, onOpen: onOpen)
-                    .position(x: placement.hitFrame.midX, y: placement.hitFrame.midY)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: NativePageTabLayout.spacing) {
+                    ForEach(tabs) { tab in
+                        NativePageTabButton(tab: tab, layout: layout, onJump: onJump, onEdit: onEdit)
+                    }
+                }
+                .overlay {
+                    // Coordinates belong to the scrolling content, not the viewport.
+                    // Gaps absorb touches too, but don't activate a neighbouring row.
+                    PageTabTouchSurface(onInteraction: onInteraction) { y, editing in
+                        let pitch = layout.rowHeight + NativePageTabLayout.spacing
+                        guard y >= 0, y.truncatingRemainder(dividingBy: pitch) < layout.rowHeight else { return }
+                        let row = Int(y / pitch)
+                        guard tabs.indices.contains(row) else { return }
+                        (editing ? onEdit : onJump)(tabs[row])
+                    }
+                }
             }
-            .transaction { $0.animation = nil }
+            .frame(width: layout.hitWidth, height: layout.frame.height)
+            .clipped()
+            .contentShape(Rectangle())
+            .task(id: scrollTarget) {
+                guard let id = scrollTarget else { return }
+                // Wait until the new row belongs to this scroll view, even if
+                // the editor was covering the rail when the event arrived.
+                await Task.yield()
+                guard !Task.isCancelled, scrollTarget == id else { return }
+                proxy.scrollTo(id)
+                scrollTarget = nil
+            }
+        }
+        .frame(width: layout.hitWidth, height: layout.frame.height)
+    }
+}
+
+/// A real UIKit hit target above the sibling Avalonia reader. UIKit keeps the
+/// original target when a finger leaves the rail, even if a tap fails. Keeping
+/// this inside the ScrollView lets its ancestor pan recognizer scroll normally.
+private struct PageTabTouchSurface: UIViewRepresentable {
+    let onInteraction: (Bool) -> Void
+    let onActivate: (CGFloat, Bool) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isAccessibilityElement = false // The SwiftUI rows expose both actions.
+        let coordinator = context.coordinator
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tap(_:)))
+        let edit = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.edit(_:)))
+        edit.minimumPressDuration = 0.45
+        edit.allowableMovement = 8
+        tap.require(toFail: edit)
+        view.addGestureRecognizer(tap)
+        view.addGestureRecognizer(edit)
+
+        // Observe the entire contact, not just the period before tap/hold
+        // recognition fails. Scrolling can recycle the row under the finger.
+        let contact = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.contact(_:)))
+        contact.minimumPressDuration = 0
+        contact.cancelsTouchesInView = false
+        contact.delegate = coordinator
+        view.addGestureRecognizer(contact)
+        return view
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.surface = self }
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) { coordinator.releaseContact() }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var surface: PageTabTouchSurface
+        private var pressed = false
+
+        init(_ surface: PageTabTouchSurface) { self.surface = surface }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true // Only the passive contact observer has this delegate.
+        }
+
+        @objc func contact(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                pressed = true
+                surface.onInteraction(true)
+            case .ended, .cancelled, .failed: releaseContact()
+            default: break
+            }
+        }
+
+        func releaseContact() {
+            guard pressed else { return }
+            pressed = false
+            surface.onInteraction(false)
+        }
+
+        @objc func tap(_ gesture: UITapGestureRecognizer) {
+            surface.onActivate(gesture.location(in: gesture.view).y, false)
+        }
+
+        @objc func edit(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began else { return }
+            surface.onActivate(gesture.location(in: gesture.view).y, true)
         }
     }
 }
 
 private struct NativePageTabButton: View {
-    let placement: NativePageTabLayout.Placement
-    let expanded: Bool
-    let onExpand: () -> Void
-    let onOpen: (NativePageTab) -> Void
-    @State private var choosing = false
+    let tab: NativePageTab
+    let layout: NativePageTabLayout
+    let onJump: (NativePageTab) -> Void
+    let onEdit: (NativePageTab) -> Void
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var tab: NativePageTab { placement.tabs[0] }
-    private var grouped: Bool { placement.tabs.count > 1 }
     private var dark: Bool { scheme == .dark }
 
     var body: some View {
-        Button {
-            if !expanded { onExpand() }
-            else if grouped { choosing = true }
-            else { onOpen(tab) }
-        } label: {
-            paper
-                .frame(width: placement.paperWidth, height: placement.hitFrame.height)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: expanded)
-                .frame(width: placement.hitFrame.width, alignment: tab.left ? .leading : .trailing)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(grouped ? L("{0} 条", placement.tabs.count) : tab.title)
-        .accessibilityHint(expanded ? L("编辑页边贴") : L("展开"))
-        .accessibilityIdentifier(expanded ? (grouped ? "reader.pageTab.group" : "reader.pageTab.open")
-                                          : "reader.pageTab.expand")
-        // The reader can retract a temporary reveal while the chooser is open.
-        // Keep the presentation attached to the same button in both states.
-        .confirmationDialog(L("编辑页边贴"), isPresented: $choosing, titleVisibility: .visible) {
-            ForEach(placement.tabs) { item in
-                Button { onOpen(item) } label: { Text(verbatim: choiceTitle(item)) }
-            }
-            Button(L("取消"), role: .cancel) {}
-        }
-    }
-
-    private func choiceTitle(_ item: NativePageTab) -> String {
-        let excerpt = item.quote.prefix(28).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return excerpt.isEmpty || excerpt == item.title ? item.title : "\(item.title) · \(excerpt)"
+        paper
+            .frame(width: layout.paperWidth, height: layout.rowHeight)
+            .frame(width: layout.hitWidth, alignment: .trailing)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(Text(verbatim: tab.title))
+            .accessibilityHint(L("跳转到原文"))
+            .accessibilityAction { onJump(tab) }
+            .accessibilityAction(named: Text(L("编辑页边贴"))) { onEdit(tab) }
+            .accessibilityIdentifier("reader.pageTab.jump")
     }
 
     private var paper: some View {
-        let shape = PageTabPaper(left: tab.left, radius: expanded ? 8 : 2)
+        let shape = PageTabPaper(radius: layout.showsTitle ? 8 : 2)
         let tint = NativeHighlightPalette.color(for: tab.color) ?? .yellow
         let shade = dark ? Color.black : Color.white
         return shape.fill(tint)
@@ -79,41 +149,31 @@ private struct NativePageTabButton: View {
                                                         shade.opacity(dark ? 0.65 : 0.03)],
                                                startPoint: .top, endPoint: .bottom)))
             .overlay(shape.stroke(dark ? Color.white.opacity(0.15) : Color.black.opacity(0.06), lineWidth: 0.5))
-            .shadow(color: .black.opacity(dark ? 0.32 : 0.17), radius: expanded ? 1.6 : 0.8, y: 1.4)
+            .shadow(color: .black.opacity(dark ? 0.32 : 0.17), radius: layout.showsTitle ? 1.6 : 0.8, y: 1.4)
             .overlay {
-                if expanded {
+                if layout.showsTitle {
                     caption.foregroundStyle(dark ? Color.white : Color.black.opacity(0.9))
                 }
             }
     }
 
     @ViewBuilder private var caption: some View {
-        if grouped {
-            VStack(spacing: 3) {
-                Image(systemName: "square.stack").font(.system(size: 11))
-                Text(verbatim: String(placement.tabs.count))
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .lineLimit(1).minimumScaleFactor(0.6)
-            }
-            .padding(.horizontal, 1)
+        let title = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.allSatisfy(\.isASCII) {
+            Text(verbatim: title)
+                .font(.system(size: 13, weight: .medium, design: .serif))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(width: layout.rowHeight - 8, height: layout.paperWidth)
+                .rotationEffect(.degrees(90))
         } else {
-            let title = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if title.allSatisfy(\.isASCII) {
-                Text(verbatim: title)
-                    .font(.system(size: 13, weight: .medium, design: .serif))
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(width: 44, height: placement.paperWidth)
-                    .rotationEffect(.degrees(tab.left ? -90 : 90))
-            } else {
-                let glyphs = Array(title.lazy.filter { !$0.isWhitespace }.prefix(4))
-                let size: CGFloat = glyphs.count == 4 ? 10.5 : (glyphs.count == 3 ? 12.5 : 13.5)
-                VStack(spacing: glyphs.count <= 2 ? 3 : 0) {
-                    ForEach(glyphs.indices, id: \.self) { index in
-                        Text(verbatim: String(glyphs[index]))
-                            .font(.system(size: size, design: .serif))
-                            .lineLimit(1)
-                            .frame(height: size + 1)
-                    }
+            let glyphs = Array(title.lazy.filter { !$0.isWhitespace }.prefix(4))
+            let size: CGFloat = glyphs.count == 4 ? (layout.rowHeight - 10) / 4 : (glyphs.count == 3 ? 12.5 : 13.5)
+            VStack(spacing: glyphs.count <= 2 ? 3 : 0) {
+                ForEach(glyphs.indices, id: \.self) { index in
+                    Text(verbatim: String(glyphs[index]))
+                        .font(.system(size: size, design: .serif))
+                        .lineLimit(1)
+                        .frame(height: size + 1)
                 }
             }
         }
@@ -121,12 +181,10 @@ private struct NativePageTabButton: View {
 }
 
 private struct PageTabPaper: Shape {
-    let left: Bool
     let radius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let corners: UIRectCorner = left ? [.topRight, .bottomRight] : [.topLeft, .bottomLeft]
-        return Path(UIBezierPath(roundedRect: rect, byRoundingCorners: corners,
-                                 cornerRadii: CGSize(width: radius, height: radius)).cgPath)
+        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .bottomLeft],
+                          cornerRadii: CGSize(width: radius, height: radius)).cgPath)
     }
 }

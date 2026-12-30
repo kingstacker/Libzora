@@ -2,9 +2,7 @@ import SwiftUI
 import UIKit
 import CoreText
 
-private enum ReaderPanel: String, Identifiable {
-    case toc, typography, speech, speechCache, assistant, translation, info
-    var id: String { rawValue }
+private extension ReaderPanel {
     var title: String {
         switch self {
         case .toc: return L("目录"); case .typography: return L("阅读设置")
@@ -49,6 +47,7 @@ struct NativeReaderPage: View {
     @State private var dialog: ReaderDialog?
     @State private var noteRequest: ReaderNoteRequest?
     @State private var pageTabRequest: NativePageTabRequest?
+    @State private var jumpingToPageTab = false
     @State private var dictionaryTerm: String?
     @State private var keyboardHeight: CGFloat = 0
     @State private var selectedText = ""
@@ -70,6 +69,7 @@ struct NativeReaderPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var speechPlayerPresented = false
     @State private var speechCacheJob: NativeSpeechCacheJob?
+    @State private var pendingCacheJobID: String?
     @State private var footnoteCardHeight: CGFloat = 140
     @State private var showingHighlightPalette = false
     @State private var suppressNextHighlightTap = false
@@ -123,7 +123,7 @@ struct NativeReaderPage: View {
     private let footerHeight: CGFloat = 24
     private var reader: ReaderSnapshot { session.state }
     private var supportsSpeechCache: Bool { reader.ready && !reader.isPdf && !reader.isManga }
-    private var speechBarVisible: Bool { reader.speechActive || speechCacheJob != nil }
+    private var speechBarVisible: Bool { reader.speechActive }
     private var footerFont: Font {
         reader.isPdf
             ? NativeTheme.font(11.5, relativeTo: .caption2)
@@ -183,6 +183,11 @@ struct NativeReaderPage: View {
     @State private var assistantInputFocused = false
     private var docksAssistantSidebar: Bool {
         horizontalSizeClass == .regular && viewportWidth >= 760
+    }
+    private var toolHidesTopBar: Bool {
+        NativeReaderPresentationPolicy.hidesTopBar(
+            panel: panel, speechPlayerPresented: speechPlayerPresented,
+            openingAssistant: openingAssistant, assistantOpen: assistantOpen)
     }
     private var usesTypographyPopover: Bool {
         horizontalSizeClass == .regular
@@ -350,8 +355,9 @@ struct NativeReaderPage: View {
                     // the first rendered frame is visible.
                     ambientOverlay(size: fullSize)
                     if entryInteractive, openTransition == nil, surfaceFrameVisible {
-                        pageTabs(safeInsets: safeInsets, margin: CGFloat(bodyInset))
-                            .frame(width: fullSize.width, height: fullSize.height)
+                        pageTabs(safeInsets: safeInsets, margin: CGFloat(bodyInset) + sideColumnInset)
+                            .frame(width: readingViewportWidth, height: fullSize.height)
+                            .padding(.leading, safeInsets.leading)
                     }
                     if session.footnote != nil, panel == nil,
                        !showingSearchResults, reader.selectedText == nil {
@@ -362,7 +368,7 @@ struct NativeReaderPage: View {
                             .onTapGesture { dismissFootnote() }
                             .accessibilityHidden(true)
                     }
-                    readerContent(surfaceTop: surfaceTopInset - safeInsets.top)
+                    readerContent(surfaceTop: surfaceTopInset - safeInsets.top, bodyInset: CGFloat(bodyInset))
                         .frame(width: readingWidth)
                         .frame(width: readingViewportWidth)
                         .frame(maxHeight: .infinity)
@@ -388,6 +394,7 @@ struct NativeReaderPage: View {
                                 safeInsets: safeInsets,
                                 readingViewportWidth: readingViewportWidth,
                                 openTransition: openTransition)
+                                .animation(nil, value: toolHidesTopBar)
                                 .zIndex(10)
                         }
                         bottomChromeOverlay(
@@ -722,7 +729,7 @@ struct NativeReaderPage: View {
         let name = list.fonts.first(where: { $0.key == store.preferences.readerFontFamily })?.previewName ?? ""
         bodyFontName = name.isEmpty ? "KingHwaOldSong" : name
     }
-    private func readerContent(surfaceTop: CGFloat) -> some View {
+    private func readerContent(surfaceTop: CGFloat, bodyInset: CGFloat) -> some View {
         ZStack {
             if !reader.ready && entryInteractive {
                 VStack(spacing: 16) {
@@ -821,10 +828,15 @@ struct NativeReaderPage: View {
             }
             .transaction { $0.animation = nil }
         }
+        // Keep the overlay as wide as the reading column even without a footer.
+        .frame(maxWidth: .infinity)
         .overlay {
             GeometryReader { geometry in
                 if let footnote = session.footnote, panel == nil,
                    !showingSearchResults, reader.selectedText == nil {
+                    let layout = NativeFootnoteCardLayout(
+                        footnote, cardHeight: footnoteCardHeight, in: geometry.size,
+                        bodyInset: bodyInset, bottomInset: readerBottomInset, chromeVisible: reader.chromeVisible)
                     ZStack {
                         Button(action: dismissFootnote) {
                             Color.clear.contentShape(Rectangle())
@@ -832,18 +844,13 @@ struct NativeReaderPage: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(footnote.isMedia ? L("关闭图表") : L("关闭注释"))
                         NativeReaderFootnoteCard(
-                            footnote: footnote,
-                            cardWidth: NativeFootnoteCardLayout.width(in: geometry.size, isMedia: footnote.isMedia),
+                            footnote: footnote, cardWidth: layout.width,
                             close: dismissFootnote, jump: jumpToFootnote, openMedia: openFootnoteMedia)
-                            .frame(width: NativeFootnoteCardLayout.width(in: geometry.size, isMedia: footnote.isMedia))
+                            .frame(width: layout.width)
                             .background(GeometryReader { proxy in
                                 Color.clear.preference(key: NativeFootnoteCardHeightKey.self, value: proxy.size.height)
                             })
-                            .position(NativeFootnoteCardLayout.center(
-                                anchor: footnote.anchor, cardHeight: footnoteCardHeight,
-                                in: geometry.size, bottomInset: readerBottomInset,
-                                chromeVisible: reader.chromeVisible,
-                                isMedia: footnote.isMedia))
+                            .position(layout.center)
                     }
                 }
             }
@@ -994,7 +1001,8 @@ struct NativeReaderPage: View {
                     Text("\(index + 1)/\(count)\(moreSuffix)")
                         .monospacedDigit().font(NativeTheme.font(13)).lineLimit(1)
                 }.frame(minWidth: 76, minHeight: 44).contentShape(Rectangle())
-            }.accessibilityLabel(L("第 {0} 条，共 {1} 条搜索结果", index + 1, searchResults.hits.count))
+            }.disabled(toolHidesTopBar)
+                .accessibilityLabel(L("第 {0} 条，共 {1} 条搜索结果", index + 1, searchResults.hits.count))
                 .accessibilityIdentifier("reader.search.cursor")
             Button { moveSearchHit(1) } label: {
                 Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -1151,16 +1159,34 @@ struct NativeReaderPage: View {
 
     @ViewBuilder
     private func pageTabs(safeInsets: EdgeInsets, margin: CGFloat) -> some View {
-        if !reader.isPdf, !reader.isManga, reader.selectedText == nil, session.footnote == nil,
-           !searching, !showingSearchResults, !speechPlayerPresented, !closing {
+        if !reader.isPdf, !reader.isManga, !closing {
+            // Keep the rail mounted while reading so a turn or overlay doesn't reset its scroll position.
+            let interactive = reader.ready && !jumpingToPageTab && !jumpingToSearch && !dragging
+                && reader.selectedText == nil && session.footnote == nil && noteRequest == nil
+                && !searching && !showingSearchResults && !speechPlayerPresented && panel == nil
+                && pageTabRequest == nil && dictionaryTerm == nil && session.media == nil
             NativeReaderPageTabs(stream: session.pageTabs, mode: store.preferences.readerPageTabMode,
                 chrome: reader.chromeVisible, margin: margin,
                 top: safeInsets.top + (reader.chromeVisible ? 60 : 4),
                 bottom: safeInsets.bottom + (reader.chromeVisible ? 128 : (footerVisible ? footerHeight : 4))
-                    + (speechBarVisible ? 60 : 0)) { tab in
-                pageTabRequest = NativePageTabRequest(quote: tab.quote, tab: tab)
-            }
+                    + (speechBarVisible ? 60 : 0),
+                onJump: jumpToPageTab,
+                onEdit: { tab in
+                    pageTabRequest = NativePageTabRequest(quote: tab.quote, tab: tab)
+                })
             .environment(\.colorScheme, readerColorScheme)
+            .allowsHitTesting(interactive)
+            .accessibilityHidden(!interactive)
+        }
+    }
+
+    private func jumpToPageTab(_ tab: NativePageTab) {
+        guard !jumpingToPageTab, !closing, session.appearanceSessionId == appearanceSessionId else { return }
+        jumpingToPageTab = true
+        exitSearchNavigation()
+        store.perform {
+            defer { jumpingToPageTab = false }
+            try await store.command("reader.pageTabJump", ["sessionId": appearanceSessionId, "id": tab.id])
         }
     }
 
@@ -1302,7 +1328,16 @@ struct NativeReaderPage: View {
                                       close: { self.panel = nil })
         case .typography: NativeTypography(store: store, isPdf: reader.isPdf)
         case .speech: NativeSpeechSettings(store: store, close: { self.panel = nil })
-        case .speechCache: NativeReaderSpeechCache(store: store, onVoice: { self.panel = .speech })
+        case .speechCache:
+            NativeReaderSpeechCache(store: store, onVoice: { self.panel = .speech }) { id, rowRetry in
+                guard self.panel == .speechCache, !closing, session.appearanceSessionId == appearanceSessionId else { return }
+                pendingCacheJobID = id
+                speechCacheJob = nil
+                guard !rowRetry else { return }
+                if reader.chromeVisible { run("hideChrome", ["sessionId": appearanceSessionId]) }
+                speechPlayerPresented = false
+                self.panel = nil
+            }
         case .assistant: NativeAssistant(
             store: store,
             chat: session.aiChat(for: book.id),
@@ -1404,13 +1439,16 @@ struct NativeReaderPage: View {
         openTransition: NativeBookOpenTransition?
     ) -> some View {
         VStack(spacing: 8) {
-            if openTransition == nil && NativeBookOpenTransitionPolicy.shouldShowReaderTopBar(
-                chromeVisible: reader.chromeVisible,
-                ready: reader.ready,
-                searching: searching,
-                hasError: reader.error != nil,
-                loadingChromeVisible: loadingChromeVisible
-            ) { topBar }
+            if openTransition == nil, !toolHidesTopBar,
+               NativeBookOpenTransitionPolicy.shouldShowReaderTopBar(
+                   chromeVisible: reader.chromeVisible,
+                   ready: reader.ready,
+                   searching: searching,
+                   hasError: reader.error != nil,
+                   loadingChromeVisible: loadingChromeVisible
+               ) {
+                topBar
+            }
             if let id = searchCursor.hitId, !searching, let index = searchResults.hits.firstIndex(where: { $0.id == id }) {
                 searchNavigationBar(index: index)
                     .padding(.top, reader.chromeVisible ? 0 : 8)
@@ -1469,6 +1507,7 @@ struct NativeReaderPage: View {
                     NativeReaderSpeechControls(
                         store: store, reader: reader, book: book, cacheJob: speechCacheJob,
                         presented: speechPlayerPresented, showingSettings: panel == .speech,
+                        suspended: panel != nil || showingSearchResults || (assistantOpen && !docksAssistantSidebar),
                         expand: openSpeechPlayer, collapse: { speechPlayerPresented = false },
                         contents: { panel = .toc }, settings: { panel = .speech },
                         offline: supportsSpeechCache ? { panel = .speechCache } : nil)
@@ -1497,7 +1536,9 @@ struct NativeReaderPage: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: speechPlayerPresented)
-        .modifier(NativeSpeechCacheObserver(store: store, showingCache: panel == .speechCache, job: $speechCacheJob))
+        .modifier(NativeSpeechCacheObserver(store: store, sessionID: appearanceSessionId,
+            suspended: panel != nil || closing || scenePhase != .active,
+            pendingID: $pendingCacheJobID, job: $speechCacheJob))
     }
 
     @ViewBuilder
@@ -1671,7 +1712,7 @@ struct NativeReaderPage: View {
                 Button("") { run("turn", ["direction": 1]) }
                     .keyboardShortcut(.space, modifiers: [])
             }
-            if reader.ready && !closing && !speechPlayerPresented && noteRequest == nil && dictionaryTerm == nil && session.media == nil {
+            if reader.ready && !closing && !toolHidesTopBar && noteRequest == nil && dictionaryTerm == nil && session.media == nil {
                 Button("") { openSearchResults(focus: true) }
                     .keyboardShortcut("f", modifiers: .command)
             }
@@ -1920,13 +1961,13 @@ struct NativeTypography: View {
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.powerSaving")
                     }
                 } else {
-                    Picker(L("排版模式"), selection: preference(\.readerTypographyMode)) {
-                        Text(L("智能排版")).tag(0)
-                        Text(L("原书排版")).tag(1)
-                        Text(L("纯净排版")).tag(2)
+                    row(L("排版模式")) {
+                        Picker(L("排版模式"), selection: preference(\.readerTypographyMode)) {
+                            Text(L("智能")).tag(0)
+                            Text(L("原书")).tag(1)
+                            Text(L("纯净")).tag(2)
+                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.mode")
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("typography.mode")
                     row(L("正文字体")) {
                         Button {
                             if let onOpenFontPicker { onOpenFontPicker() }
@@ -1973,7 +2014,7 @@ struct NativeTypography: View {
                     }
                     row(L("页边贴")) {
                         Picker(L("页边贴"), selection: preference(\.readerPageTabMode)) {
-                            Text(L("自动")).tag(0); Text(L("展开")).tag(1)
+                            Text(L("智能")).tag(0); Text(L("展开")).tag(1)
                             Text(L("色条")).tag(2); Text(L("隐藏")).tag(3)
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.pageTabs")
                     }
@@ -2061,157 +2102,6 @@ struct NativeTypography: View {
     }
     private func changeFont(_ delta: Double) {
         var value = store.preferences; value.readerFontScale = min(1.8, max(0.8, ((value.readerFontScale + delta) * 100).rounded() / 100))
-        store.setPreferences(value)
-    }
-}
-
-private struct NativeReaderFontPicker: View {
-    @ObservedObject var store: NativeStore
-    let close: () -> Void
-    @State private var options: [ReaderFontOption] = []
-    @State private var loading = true
-    @State private var error: String?
-    @State private var busyKey: String?
-
-    private var builtinOptions: [ReaderFontOption] { options.filter { $0.kind == "builtin" } }
-    private var systemOptions: [ReaderFontOption] { options.filter { $0.kind == "system" } }
-    private var downloadOptions: [ReaderFontOption] { options.filter { $0.kind == "download" } }
-
-    var body: some View {
-        List {
-            if loading {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(L("正在读取字体…")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            } else {
-                if !builtinOptions.isEmpty { section(L("内置字体"), builtinOptions) }
-                if !systemOptions.isEmpty { section(L("系统字体"), systemOptions) }
-                if !downloadOptions.isEmpty { section(L("可下载字体"), downloadOptions) }
-                Section {
-                    Text(L("可下载字体均以 SIL OFL 1.1 授权，可免费商用。字体只保存在本机，许可文本随应用附带。"))
-                        .font(NativeTheme.font(11, relativeTo: .caption2))
-                        .foregroundStyle(NativeTheme.muted)
-                        .listRowBackground(Color.clear)
-                }
-            }
-            if let error {
-                Text(error)
-                    .font(NativeTheme.font(12))
-                    .foregroundStyle(NativeTheme.warning)
-                    .listRowBackground(Color.clear)
-            }
-        }
-        .listStyle(.plain)
-        .accessibilityIdentifier("fontPicker.list")
-        .task(id: store.uiLanguage) { await load() }
-    }
-
-    @ViewBuilder private func section(_ title: String, _ items: [ReaderFontOption]) -> some View {
-        // Render section titles as scrolling rows rather than pinned List
-        // section headers so they move with content instead of floating over it.
-        Section {
-            Text(title)
-                .font(NativeTheme.font(12, relativeTo: .caption))
-                .foregroundStyle(NativeTheme.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 4, trailing: 20))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            ForEach(items) { option in row(option) }
-        }
-    }
-
-    private func row(_ option: ReaderFontOption) -> some View {
-        Button { choose(option) } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(option.name)
-                        .font(previewFont(option, size: 17))
-                        .lineLimit(1)
-                    Text(option.detail)
-                        .font(NativeTheme.font(11, relativeTo: .caption2))
-                        .foregroundStyle(NativeTheme.muted)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                if busyKey == option.key {
-                    ProgressView()
-                } else if option.installed {
-                    if option.key == store.preferences.readerFontFamily {
-                        Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
-                    }
-                } else {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 18))
-                        .foregroundStyle(NativeTheme.secondary)
-                }
-            }
-            .contentShape(Rectangle())
-            .frame(minHeight: 48)
-        }
-        .buttonStyle(.plain)
-        .disabled(busyKey != nil)
-        .accessibilityIdentifier("fontPicker.option.\(option.key)")
-        .accessibilityAddTraits(option.installed && option.key == store.preferences.readerFontFamily ? .isSelected : [])
-    }
-
-    private func previewFont(_ option: ReaderFontOption, size: CGFloat) -> Font {
-        guard option.installed, !option.previewName.isEmpty else { return NativeTheme.font(size) }
-        return .custom(option.previewName, size: size)
-    }
-
-    private func load() async {
-        do {
-            let list: ReaderFontList = try await store.request("reader.fonts")
-            registerFonts(list.fonts)
-            options = list.fonts
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-        loading = false
-    }
-
-    private func registerFonts(_ items: [ReaderFontOption]) {
-        for option in items where option.kind == "download" && option.installed {
-            guard let path = option.path, FileManager.default.fileExists(atPath: path) else { continue }
-            CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: path) as CFURL, .process, nil)
-        }
-    }
-
-    private func choose(_ option: ReaderFontOption) {
-        if option.installed {
-            apply(option.key)
-            close()
-            return
-        }
-        guard option.kind == "download" else { return }
-        let catalogId = option.key.hasPrefix("catalog:")
-            ? String(option.key.dropFirst("catalog:".count))
-            : option.key
-        busyKey = option.key
-        error = nil
-        Task {
-            do {
-                let install: ReaderFontInstall = try await store.request("reader.fontDownload", ["id": catalogId])
-                CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: install.path) as CFURL, .process, nil)
-                await load()
-                apply(install.key)
-                store.showToast(L("已下载并应用 {0}", option.name), success: true)
-                close()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            busyKey = nil
-        }
-    }
-
-    private func apply(_ key: String) {
-        var value = store.preferences
-        value.readerFontFamily = key
         store.setPreferences(value)
     }
 }

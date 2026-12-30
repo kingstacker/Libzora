@@ -125,6 +125,68 @@ final class WidgetHomeScreenTests: XCTestCase {
         app.terminate()
     }
 
+    /// Use the isolated scroll fixture with --with-page-tabs on a portrait iPhone.
+    func testPersistentPageTabsScrollJumpAndEdit() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone rail geometry") }
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.readerscrollcheck")
+        app.launchArguments = ["--libzora-disable-restore"]
+        app.launch()
+        defer { app.terminate() }
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS '双向跨章'")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 40))
+        book.tap()
+        let first = app.staticTexts["第一章"]
+        XCTAssertTrue(first.waitForExistence(timeout: 40))
+        func tab(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "identifier == 'reader.pageTab.jump' AND label == %@", name)).firstMatch
+        }
+        let start = tab("贴01"), end = tab("贴18")
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        let window = app.windows.firstMatch
+        let x = start.frame.midX - window.frame.minX
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let position = app.staticTexts["reader.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        // Wait for smart mode to retract. Start on the strip, then in the small
+        // inset just inside the reading margin. Neither drag may go to the book.
+        RunLoop.current.run(until: Date().addingTimeInterval(4.5))
+        let initialPosition = position.label
+        let targetY = tab("贴05").frame.midY - window.frame.minY
+        for inset: CGFloat in [3, 26] {
+            let from = origin.withOffset(CGVector(dx: window.frame.width - inset, dy: targetY))
+            from.press(forDuration: 0.04, thenDragTo: from.withOffset(CGVector(dx: -165, dy: 0)),
+                       withVelocity: .fast, thenHoldForDuration: 0)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+            XCTAssertTrue(first.exists && position.exists)
+            XCTAssertEqual(position.label, initialPosition, "An edge drag must not turn pages or follow the tab.")
+            XCTAssertFalse(app.textFields["reader.pageTab.title"].exists)
+        }
+        for _ in 0..<5 where !end.exists || !end.isHittable {
+            origin.withOffset(CGVector(dx: x, dy: window.frame.height * 0.76))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: x, dy: window.frame.height * 0.26)))
+        }
+        XCTAssertTrue(end.exists && end.isHittable)
+        XCTAssertTrue(first.exists, "Sliding the rail must not move the reader")
+        end.tap()
+        XCTAssertTrue(app.staticTexts["第二章"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["reader.pageTab.title"].exists)
+        XCTAssertTrue(end.isHittable, "A cross-chapter jump must retain the rail scroll position")
+        end.press(forDuration: 0.7)
+        let title = app.textFields["reader.pageTab.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "贴18")
+        capture("页边贴-编辑弹层背景满铺")
+        app.buttons["reader.pageTab.cancel"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["第二章"].exists)
+        // Gestures which start in the body still belong to the book.
+        let beforeTurn = position.label
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).press(
+            forDuration: 0.04, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.5)))
+        XCTAssertTrue(waitUntil { position.exists && position.label != beforeTurn })
+    }
+
     /// Only the synthetic short chapters from prepare-reader-scroll-preview.py.
     func testContinuousScrollTracksFingerAndCrossesChaptersBothWays() {
         continueAfterFailure = false

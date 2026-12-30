@@ -28,6 +28,29 @@ struct NativeLibraryLogicTests {
         return series
     }
 
+    private static func testReaderFigureCardLayout() {
+        // At x=213 on a 393pt phone the old card left 24pt on the left but only 8pt on the right.
+        for inset: CGFloat in [16, 24, 36] {
+            for anchor: CGFloat in [48, 213, 345] {
+                let card = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
+                    viewportWidth: 393, bodyInset: inset, anchorX: anchor, isMedia: true)
+                let left = card.centerX - card.width / 2
+                let right = 393 - (card.centerX + card.width / 2)
+                check(left == inset && right == inset,
+                      "Phone figure at x=\(anchor) must match both \(inset)pt body margins, got \(left) and \(right)")
+            }
+        }
+
+        // In landscape a capped card can follow its reference until it reaches a text edge.
+        let cases: [(anchor: CGFloat?, center: CGFloat)] = [(48, 266), (410, 410), (700, 474), (nil, 370)]
+        for (anchor, center) in cases {
+            let card = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
+                viewportWidth: 740, bodyInset: 36, anchorX: anchor, isMedia: true)
+            check(card.width == 460 && card.centerX == center,
+                  "Landscape figure must stay within the 36pt body margins and center at x=\(center)")
+        }
+    }
+
     private static func testAdaptiveLayout() {
         var lastBooks = 0
         var lastCollections = 0
@@ -232,6 +255,7 @@ struct NativeLibraryLogicTests {
 
     static func main() {
         testAdaptiveLayout()
+        testReaderFigureCardLayout()
         testReadingFormats()
         for cardHeight: CGFloat in [145, 183, 205, 248] {
             let cover = CGRect(x: 14.5, y: 320.25, width: 100, height: 145)
@@ -249,6 +273,12 @@ struct NativeLibraryLogicTests {
             }
             check(NativeSeriesPresentationPolicy.volumePreviewFrame(card: touch, cover: nil, width: 100) == touch,
                   "A disconnected anchor retains the captured press frame")
+        }
+        for badgeWidth in [44.0, 56.0] {
+            let leading = CGRect(x: 25, y: 205, width: badgeWidth, height: 34)
+            let cover = NativeSeriesPresentationPolicy.coverFrame(fromLeadingBadge: leading, width: 120, height: 174)
+            check(cover == CGRect(x: 25, y: 65, width: 120, height: 174),
+                  "Left-aligned count anchors expansion to the same cover regardless of label width")
         }
         check(NativeSeriesPresentationPolicy.duration(reduceMotion: false) == 0.26,
               "Panel and badge share a 260ms animation and teardown boundary")
@@ -323,6 +353,20 @@ struct NativeLibraryLogicTests {
               "The backup editor rejects mismatched keys")
         check(NativeSyncKeyConfirmation.matches(key: "new", confirmation: "new"),
               "Matching nonempty keys can be explicitly confirmed by the backup editor")
+
+        var reset = NativeCloudResetProgress()
+        let channel = reset.channel
+        check(reset.stage == .verification && reset.stage.step == 1, "Reset starts at account verification")
+        reset.receive(channel: UUID(), stage: .device)
+        check(reset.stage == .verification, "Another attempt cannot advance this dialog")
+        reset.receive(channel: channel, stage: .cloud)
+        check(reset.stage.step == 2, "The cloud operation follows account verification")
+        reset.receive(channel: channel, stage: .device)
+        reset.receive(channel: channel, stage: .cloud)
+        check(reset.stage == .device && reset.stage.step == 3, "Late cloud progress cannot rewind local finalization")
+        reset = NativeCloudResetProgress()
+        reset.receive(channel: channel, stage: .device)
+        check(reset.stage == .verification, "Exact server retries have independent progress channels")
 
         let s3Fields = Set(NativeSyncProviderKind.s3.connectionFields)
         let webDAVFields = Set(NativeSyncProviderKind.webDAV.connectionFields)

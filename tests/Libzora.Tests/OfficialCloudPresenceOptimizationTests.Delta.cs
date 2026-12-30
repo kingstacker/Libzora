@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using Libzora.Core;
 using Libzora.Infrastructure;
 
@@ -145,8 +147,42 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
         var b = await PeerFixture(a);
         a.Store.DeltaProtocol = 0;
         var puts = a.Store.Puts;
-        await Assert.ThrowsAsync<InvalidDataException>(() => b.Sync());
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => b.Sync());
+        Assert.Equal("官方云服务未提供同步协议 v7，已停止同步。", error.Message);
         Assert.Equal(puts, a.Store.Puts);
+        Assert.Empty(await b.Library.SearchAsync());
+    }
+
+    [Theory]
+    [InlineData(6, false)]
+    [InlineData(8, false)]
+    [InlineData(7, false)]
+    [InlineData(7, true)]
+    public async Task IncompatibleDeviceHeadStopsSyncBeforeApplyingValidPeersOrPublishing(int version, bool malformedHead)
+    {
+        var a = await NewCloud();
+        var b = await PeerFixture(a);
+        // Older official clients encrypted the portable snapshot directly, without a v7 envelope.
+        var snapshot = new S3SyncSnapshot { DeviceId = Guid.NewGuid().ToString("N"), Version = version };
+        if (version >= 7) snapshot.MinimumReaderVersion = version;
+        if (malformedHead)
+            snapshot.ExtensionData = new() { ["libzoraDeltaHead"] = JsonSerializer.SerializeToElement(new { Segments = 1 }) };
+        using var compressed = new MemoryStream();
+        using (var gzip = new GZipStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+            JsonSerializer.Serialize(gzip, snapshot);
+        var payload = (byte[])typeof(S3SyncService).GetMethod("ProtectPayloadForSync", Hidden)!
+            .Invoke(a.Engine, [compressed.ToArray(), a.Settings.EncryptionKey])!;
+        var key = $"{a.Settings.Prefix}/devices/{snapshot.DeviceId}/snapshot.bin";
+        a.Store.Inject(key, payload, DateTimeOffset.UtcNow);
+        var puts = a.Store.Puts;
+        var deletes = a.Store.Deletes;
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => b.Sync());
+        Assert.Equal(version == 7 ? "云端设备快照缺少有效的 v7 清单，已停止同步。"
+            : "云端存在不受支持的设备快照版本，已停止同步。官方云仅支持 v7 快照。", error.Message);
+        Assert.Equal(puts, a.Store.Puts);
+        Assert.Equal(deletes, a.Store.Deletes);
+        Assert.Equal(payload, a.Store.Ciphertext(key));
         Assert.Empty(await b.Library.SearchAsync());
     }
 

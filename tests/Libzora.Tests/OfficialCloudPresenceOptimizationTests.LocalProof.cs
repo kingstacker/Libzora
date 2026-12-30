@@ -143,6 +143,139 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
     }
 
     [Fact]
+    public async Task MissingLocalBodyReportsOnlyLocalIdsAndRecoversWithDownloadOptIn()
+    {
+        var f = await CreateFixture(withBook: true);
+        var book = Assert.Single(await f.Library.SearchAsync());
+        var file = Assert.Single(book.Files);
+        var path = f.Library.GetAbsoluteFilePath(file);
+        var original = await File.ReadAllBytesAsync(path);
+        File.Delete(path);
+
+        var partial = await f.Sync();
+        Assert.True(partial.IsPartial);
+        Assert.Equal(book.Id, Assert.Single(partial.MissingBookIds));
+        Assert.Contains("云端仍有副本", partial.Warning);
+        Assert.DoesNotContain(book.Title, partial.Warning);
+        Assert.DoesNotContain(file.Sha256, partial.Warning, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(f.Paths.Root, partial.Warning);
+        Assert.DoesNotContain(book.Id.ToString(), JsonSerializer.Serialize(partial));
+        Assert.False(File.Exists(path));
+        Assert.Empty((await f.State()).RemoteOnlyFileHashes);
+        Assert.True((await f.Sync()).IsPartial);
+
+        var restored = await f.Engine.SyncAsync(f.Device, f.Settings with { DownloadBookFilesOnSync = true });
+        Assert.False(restored.IsPartial, restored.Warning);
+        Assert.Empty(restored.MissingBookIds);
+        Assert.True(restored.Changed);
+        Assert.Equal(1, restored.FilesDownloaded);
+        Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        Assert.NotNull((await f.State()).LocalProof);
+    }
+
+    private async Task<Fixture> CreateBodyOnlyFixture()
+    {
+        var f = await CreateFixture();
+        await f.AddBook();
+        // Exclude generated covers so the only uploaded blob is the body.
+        await f.Sql("UPDATE Books SET CoverPath=NULL;");
+        Assert.False((await f.Sync()).IsPartial);
+        return f;
+    }
+
+    [Fact]
+    public async Task LostLocalBodyAndReclaimedObjectCannotUseCachedUploadHintToPublish()
+    {
+        var f = await CreateBodyOnlyFixture();
+        var book = Assert.Single(await f.Library.SearchAsync());
+        var file = Assert.Single(book.Files);
+        var before = await f.State();
+        File.Delete(f.Library.GetAbsoluteFilePath(file));
+        await f.Store.DeleteAsync(Assert.Single(before.KnownUploadedBlobKeys), default);
+        await f.Sql($"UPDATE Books SET Title='Unsynced edit' WHERE Id='{book.Id}';");
+        var puts = f.Store.Puts;
+
+        var partial = await f.Engine.SyncAsync(f.Device, f.Settings with { DownloadBookFilesOnSync = true });
+        Assert.True(partial.IsPartial);
+        Assert.Equal(book.Id, Assert.Single(partial.MissingBookIds));
+        Assert.Contains("云端也未找到副本", partial.Warning);
+        Assert.Equal(puts, f.Store.Puts);
+        var after = await f.State();
+        Assert.Equal(before.BaselineHash, after.BaselineHash);
+        Assert.Equal(before.DeltaCursor, after.DeltaCursor);
+        Assert.Empty(after.RemoteOnlyFileHashes);
+        Assert.Equal("Unsynced edit", Assert.Single(await f.Library.SearchAsync()).Title);
+    }
+
+    [Fact]
+    public async Task InvalidCloudCopyNeverReplacesMissingBodyOrAdvancesBaseline()
+    {
+        var f = await CreateBodyOnlyFixture();
+        var book = Assert.Single(await f.Library.SearchAsync());
+        var path = f.Library.GetAbsoluteFilePath(Assert.Single(book.Files));
+        var before = await f.State();
+        File.Delete(path);
+        f.Store.Inject(Assert.Single(before.KnownUploadedBlobKeys), new byte[128], DateTimeOffset.UtcNow);
+        var puts = f.Store.Puts;
+
+        var partial = await f.Engine.SyncAsync(f.Device, f.Settings with { DownloadBookFilesOnSync = true });
+        Assert.True(partial.IsPartial);
+        Assert.Equal(book.Id, Assert.Single(partial.MissingBookIds));
+        Assert.Contains("未能安全恢复", partial.Warning);
+        Assert.False(File.Exists(path));
+        Assert.Equal(puts, f.Store.Puts);
+        Assert.Equal(before.LastSyncAt, (await f.State()).LastSyncAt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingBodyRecoveryRespectsConcurrentFileOrRowChange(bool changeRow)
+    {
+        var f = await CreateBodyOnlyFixture();
+        var book = Assert.Single(await f.Library.SearchAsync());
+        var file = Assert.Single(book.Files);
+        var path = f.Library.GetAbsoluteFilePath(file);
+        var before = await f.State();
+        var key = Assert.Single(before.KnownUploadedBlobKeys);
+        File.Delete(path);
+        f.Store.BeforeOpenRead = requested =>
+        {
+            if (requested != key) return;
+            if (!changeRow) { File.WriteAllText(path, "Concurrent edit"); return; }
+            using var db = new SqliteConnection($"Data Source={f.Paths.Database}");
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "UPDATE BookFiles SET RelativePath=RelativePath || '.renamed' WHERE Id=$id;";
+            command.Parameters.AddWithValue("$id", file.Id.ToString());
+            Assert.Equal(1, command.ExecuteNonQuery());
+        };
+
+        var partial = await f.Engine.SyncAsync(f.Device, f.Settings with { DownloadBookFilesOnSync = true });
+        Assert.True(partial.IsPartial);
+        Assert.Equal(0, partial.FilesDownloaded);
+        Assert.Equal(before.LastSyncAt, (await f.State()).LastSyncAt);
+        if (changeRow) Assert.False(File.Exists(path));
+        else Assert.Equal("Concurrent edit", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task MissingCoverIsNotReportedAsAMissingBookBody()
+    {
+        var f = await CreateFixture(withBook: true);
+        var book = Assert.Single(await f.Library.SearchAsync());
+        await File.WriteAllTextAsync(Path.Combine(f.Paths.Covers, "synthetic.jpg"), "cover");
+        await f.Sql($"UPDATE Books SET CoverPath='covers/synthetic.jpg' WHERE Id='{book.Id}';");
+        Assert.False((await f.Sync()).IsPartial);
+        File.Delete(Path.Combine(f.Paths.Covers, "synthetic.jpg"));
+
+        var partial = await f.Sync();
+        Assert.True(partial.IsPartial);
+        Assert.Empty(partial.MissingBookIds);
+        Assert.Contains("封面文件缺失", partial.Warning);
+    }
+
+    [Fact]
     public async Task CoverBytesChangedWithoutDatabaseWriteInvalidateProof()
     {
         var f = await CreateFixture(withBook: true);

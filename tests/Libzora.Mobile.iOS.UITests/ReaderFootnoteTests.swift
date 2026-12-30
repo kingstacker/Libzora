@@ -121,6 +121,22 @@ final class ReaderFootnoteTests: XCTestCase {
         checkpoint("脚注回归-图片注释数据")
     }
 
+    func testFigureCardMatchesBodyMarginsAndCentersPreview() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Portrait iPhone layout") }
+        let original = openBook("图片数据")
+        // The first line contains a separate image footnote at x=76 and a right-of-center 图 1-4.
+        showFirstFootnote(x: 238)
+        let media = app.buttons["reader.footnote.media"]
+        XCTAssertTrue(media.waitForExistence(timeout: 10), app.debugDescription)
+        let card = app.otherElements["reader.footnote.card"].frame
+        let body = app.windows.firstMatch.frame.insetBy(dx: 24, dy: 0) // Fixture ReaderBodyPadding.
+        XCTAssertEqual(card.minX, body.minX, accuracy: 1)
+        XCTAssertEqual(card.maxX, body.maxX, accuracy: 1)
+        XCTAssertEqual(media.frame.midX, card.midX, accuracy: 1)
+        XCTAssertEqual(position.label, original)
+        checkpoint("图表回归-浮窗与正文左右对齐且图片居中")
+    }
+
     func testChapterLinkNavigatesWithoutOpeningFootnote() {
         let original = openBook("普通链接")
         app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)

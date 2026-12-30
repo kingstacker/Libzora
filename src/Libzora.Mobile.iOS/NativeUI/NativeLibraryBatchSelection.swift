@@ -162,8 +162,8 @@ struct NativeSeriesVolumeTile: View {
             NativeBookTile(book: book, width: coverWidth,
                            galleryMode: galleryMode,
                            showRating: store.preferences.showBookRating,
-                           showSyncStatus: store.preferences.showBookSyncStatus,
-                           transferProgress: store.transferProgress(for: book.id),
+                           syncBadge: store.preferences.showBookSyncStatus
+                               ? store.shelfSyncBadge(for: book.id, status: book.syncStatus) : nil,
                            coverFrameKey: volumeKey,
                            hideCover: store.isBookCoverHidden(forKey: volumeKey))
                 .frame(width: coverWidth)

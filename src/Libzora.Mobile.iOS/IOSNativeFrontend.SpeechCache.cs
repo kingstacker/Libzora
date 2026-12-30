@@ -15,6 +15,32 @@ namespace Libzora.iOSHead;
 internal sealed partial class IOSNativeFrontend
 {
     private bool _deletingSpeechCache;
+    // Configuration contains only non-secret settings. Its ID binds it to the reader session,
+    // provider and key revision. A progress poll must not enumerate files or reopen Keychain.
+    private SpeechCacheConfiguration? _speechCacheProgressConfiguration;
+
+    private void InvalidateSpeechCacheConfiguration()
+    {
+        _speechCacheProgressConfiguration = null;
+        _reader?.NativeCancelSpeechCache();
+    }
+
+    private object SpeechCacheJobForSession(string sessionId)
+    {
+        if (sessionId != _readerSessionId || _reader is not { } reader
+            || _speechCacheProgressConfiguration is not { } config || config.Online != IOSFishAudioSettings.EffectiveSelected)
+            return IOSNativeJson.SpeechCacheJob(new(false, 0, 0, null));
+        return IOSNativeJson.SpeechCacheJob(reader.NativeGetSpeechCacheState(config.Settings, config.Provider, configurationId: config.Id));
+    }
+
+    private object SpeechCacheProgress(string expectedId)
+    {
+        if (_reader is not { } reader || _speechCacheProgressConfiguration is not { } config
+            || expectedId != config.Id || config.Online != IOSFishAudioSettings.EffectiveSelected)
+            return IOSNativeJson.SpeechCacheProgress("", new(false, 0, 0, null));
+        var job = reader.NativeGetSpeechCacheState(config.Settings, config.Provider, configurationId: config.Id);
+        return IOSNativeJson.SpeechCacheProgress(config.Id, job);
+    }
 
     private sealed record SpeechCacheConfiguration(
         TtsSettings Settings, bool Online, string Provider, string EngineName,
@@ -77,8 +103,19 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<object> SpeechCacheSnapshotAsync(ReaderPage reader, SpeechCacheConfiguration config, CancellationToken token)
     {
-        var chapters = await reader.NativeGetSpeechCacheChaptersAsync(config.Settings, config.Provider, token);
-        var job = reader.NativeGetSpeechCacheState();
+        var chapters = await reader.NativeGetSpeechCacheChaptersAsync(config.Settings, config.Provider, token,
+            configurationId: config.Id);
+        token.ThrowIfCancellationRequested();
+        var job = reader.NativeGetSpeechCacheState(config.Settings, config.Provider, configurationId: config.Id);
+        // A small job can finish while the full manifest scan is reading another chapter.
+        // Swift stops polling when Running becomes false, so never leave active rows stranded.
+        if (!job.Running && chapters.Any(row => row.State is "queued" or "preparing" or "caching"))
+        {
+            chapters = await reader.NativeGetSpeechCacheChaptersAsync(config.Settings, config.Provider, token,
+                configurationId: config.Id);
+            token.ThrowIfCancellationRequested();
+            job = reader.NativeGetSpeechCacheState(config.Settings, config.Provider, configurationId: config.Id);
+        }
         var notice = chapters.Length == 0 ? UiText.Get("当前书籍不支持章节缓存。")
             : !reader.NativeSpeechCacheIndexReady ? UiText.Get("目录还在准备，请稍后刷新。")
             : config.Notice;
@@ -147,7 +184,7 @@ internal sealed partial class IOSNativeFrontend
         var selected = list.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var value)
             ? value : throw new InvalidOperationException(UiText.Get("选中的章节不可用。"))).ToArray();
 
-        if (!await AuthorizeSpeechAsync(session.Token)) return await SpeechCacheSnapshotAsync(reader, config, session.Token);
+        if (!await AuthorizeSpeechAsync(session.Token)) return Data();
         session.Token.ThrowIfCancellationRequested();
         // Consent can take time; do not dispatch text using a newly chosen
         // provider, model, voice, reader or online state after that await.
@@ -162,11 +199,13 @@ internal sealed partial class IOSNativeFrontend
             if (_deletingSpeechCache) throw new InvalidOperationException(UiText.Get("请稍后重试。"));
         }
         await ValidateConfigurationAsync(session.Token);
-        reader.NativeStartSpeechCache(selected, config.Settings, config.Provider,
+        var startedJobId = reader.NativeStartSpeechCache(selected, config.Settings, config.Provider,
             () => config.Online ? IOSFishAudioSettings.CreateEngine()
                 : new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"), requireExactVoice: true),
-            ValidateConfigurationAsync, stopPlayback: Flag(args, "stopPlayback"));
-        return await SpeechCacheSnapshotAsync(reader, config, session.Token);
+            ValidateConfigurationAsync, stopPlayback: Flag(args, "stopPlayback"), configurationId: config.Id);
+        _speechCacheProgressConfiguration = config;
+        // Acknowledge acceptance immediately. The picker can dismiss without a second manifest scan.
+        return Data(("startedJobId", startedJobId));
     }
 }
 #endif

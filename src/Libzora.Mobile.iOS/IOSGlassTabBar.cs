@@ -12,7 +12,7 @@ namespace Libzora.iOSHead;
 internal sealed class IOSGlassTabBar : IMobileTabBar, ISheetOccludingTabBar
 {
     private static readonly string[] Titles = ["书库", "阅读资料", "阅读数据", "我的"];
-    private static readonly string[] Symbols = ["book", "note.text", "chart.bar", "person"];
+    private static readonly string[] Symbols = ["book", "text.rectangle", "chart.bar", "person"];
     private readonly UITabBar _bar;
     private readonly UITabBarItem[] _items;
     private CALayer? _sheetMask;
@@ -22,7 +22,10 @@ internal sealed class IOSGlassTabBar : IMobileTabBar, ISheetOccludingTabBar
     public IOSGlassTabBar()
     {
         _items = Titles.Select((title, index) =>
-            new UITabBarItem(title, UIImage.GetSystemImage(Symbols[index]), index)).ToArray();
+            new UITabBarItem(title, UIImage.GetSystemImage(Symbols[index]), index)
+            {
+                SelectedImage = UIImage.GetSystemImage(Symbols[index] + ".fill")
+            }).ToArray();
         if (UIFont.FromName("KingHwaOldSong", 10) is { } font)
         {
             var attributes = new UIStringAttributes { Font = font };

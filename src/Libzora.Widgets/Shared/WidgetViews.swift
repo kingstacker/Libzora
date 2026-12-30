@@ -407,14 +407,24 @@ struct KkStatsWidgetView: View {
     }
 
     private var streak: some View {
-        Text(WidgetLocalization.streakBadge(effectiveStreakDays, lang))
-            .kkLabelFont(10, weight: .medium)
-            .foregroundStyle(KkTheme.secondaryInk(scheme))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(KkTheme.track(scheme), in: Capsule())
+        let days = effectiveStreakDays
+        return HStack(spacing: 4) {
+            if KkFormat.shouldHighlightStreak(days) {
+                Circle()
+                    .fill(KkTheme.treeLeafAccent(scheme))
+                    .frame(width: 5, height: 5)
+                    .widgetAccentable()
+                    .accessibilityHidden(true)
+            }
+            Text(WidgetLocalization.streakBadge(days, lang))
+                .kkLabelFont(10, weight: .medium)
+                .foregroundStyle(KkTheme.secondaryInk(scheme))
+                .lineLimit(1)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(KkTheme.track(scheme), in: Capsule())
     }
 
     private var divider: some View {

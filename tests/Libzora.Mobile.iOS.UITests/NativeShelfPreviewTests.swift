@@ -56,6 +56,7 @@ final class NativeShelfPreviewTests: XCTestCase {
         XCTAssertEqual(previewTitle.frame.width / sourceTitle.width, 1.1, accuracy: 0.06)
         let bookID = String(front.identifier.dropFirst("books.series.front.".count))
         let card = app.descendants(matching: .any)["book.preview.\(bookID)"]
+        XCTAssertLessThan(previewCount.frame.midX, card.frame.midX)
         XCTAssertEqual(card.frame.width / sourceCover.width, 1.1, accuracy: 0.06)
         XCTAssertGreaterThan(card.frame.height, sourceCover.height * 1.1)
         let menu = app.descendants(matching: .any)["book.preview.menu"]
@@ -171,12 +172,14 @@ final class NativeShelfPreviewTests: XCTestCase {
         let badge = app.buttons.matching(identifier: "books.series.公版阅读选集")
             .allElementsBoundByIndex.first { $0.isHittable && $0.value is String }!
         let originalCount = badge.value as? String
+        XCTAssertLessThan(badge.frame.midX, source.midX)
+        XCTAssertEqual(badge.frame.maxY, source.maxY, accuracy: 2)
         capture("series-expansion-before")
         for attempt in 1...3 {
             // The transparent UIKit touch layer and SwiftUI label share an
             // identifier; target the visible badge, not a stale bound index.
             app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: source.maxX - 16, dy: source.maxY - 12)).tap()
+                .withOffset(CGVector(dx: source.minX + 16, dy: source.maxY - 12)).tap()
             XCTAssertTrue(app.descendants(matching: .any)["books.series.detail"].waitForExistence(timeout: 10))
             capture("series-expanded-\(attempt)")
             app.buttons["books.series.close"].tap()

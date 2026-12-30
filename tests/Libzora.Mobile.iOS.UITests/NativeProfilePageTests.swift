@@ -298,23 +298,23 @@ final class NativeProfilePageTests: XCTestCase {
 
     private func colorfulMode() -> Bool {
         openProfile()
-        app.buttons["profile.librarySettings"].tap()
-        let setting = app.switches["library.settings.colorful"]
+        app.buttons["profile.theme"].tap()
+        let setting = app.switches["profile.theme.colorful"]
         XCTAssertTrue(setting.waitForExistence(timeout: 10))
         let enabled = setting.value as? String == "1"
-        app.navigationBars["书库设置"].buttons.firstMatch.tap()
+        app.navigationBars["外观"].buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["profile.theme"].waitForExistence(timeout: 10))
         return enabled
     }
 
     private func setColorfulMode(_ enabled: Bool) {
         openProfile()
-        app.buttons["profile.librarySettings"].tap()
-        let setting = app.switches["library.settings.colorful"]
+        app.buttons["profile.theme"].tap()
+        let setting = app.switches["profile.theme.colorful"]
         XCTAssertTrue(setting.waitForExistence(timeout: 10))
         if (setting.value as? String == "1") != enabled { setting.tap() }
         XCTAssertTrue(waitUntil { (setting.value as? String == "1") == enabled })
-        app.navigationBars["书库设置"].buttons.firstMatch.tap()
+        app.navigationBars["外观"].buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["profile.theme"].waitForExistence(timeout: 10))
     }
 

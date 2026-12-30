@@ -794,9 +794,28 @@ details[open] > .hero-platform .hero-platform-arrow {
 
 .download-menu .asset-list {
   margin: 0 -8px -8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 4px;
+}
+
+.asset-backup {
+  grid-column: 2;
+  align-self: center;
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.asset-backup:hover,
+.asset-backup:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
 .asset {
+  grid-column: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -804,10 +823,6 @@ details[open] > .hero-platform .hero-platform-arrow {
   padding: 12px 10px;
   border-radius: 7px;
   transition: background var(--ease);
-}
-
-.asset + .asset {
-  margin-top: 4px;
 }
 
 .asset:hover,

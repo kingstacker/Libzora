@@ -223,6 +223,8 @@ results and any diagnostic dumps as non-release artifacts retained for seven
 days. Linux validation cancels superseded runs for the same PR/ref; stable
 release jobs are never automatically cancelled by a newer release.
 
+### Calibre build inputs
+
 Desktop packages include a compressed, single-architecture headless Calibre
 converter and the original compressed KFX Input plugin. Windows uses ZIP;
 macOS and Linux use `.tar.xz`. `scripts/bundle-calibre-converter.py` builds
@@ -232,6 +234,53 @@ Calibre source and trimming scripts. Only build machines fetch inputs; users
 never download a separate converter, plugin or full Calibre installation.
 Local inputs can be supplied through `LIBZORA_CALIBRE_INPUT`,
 `LIBZORA_KFX_INPUT` and `LIBZORA_CALIBRE_SOURCE` for offline builds.
+Use the original installer or archive for the target, the exact plugin ZIP and
+matching source tarball. Local file overrides must match the lock; unpacked
+application directories are trusted maintainer inputs, not CI inputs.
+
+The consumer uses `scripts/calibre-bundles.lock.json`, not a website manifest.
+Every external asset is checked for size and SHA-256 before use, even after a
+cache hit. The cache (`~/.cache/libzora-calibre`, or `--cache DIR`) and public
+R2 path `https://dl.libzora.org/calibre/<version>/<sha256>/<filename>` contain
+no credentials. If the mirror is unavailable, fetch the pinned Calibre installer,
+source and KFX Input ZIP from their official origins as needed. A changed plugin
+at the upstream URL, a redirect or incorrect download bytes stop the build;
+never accept a new pin automatically. A locally rebuilt converter is cached only
+if its bytes match the checked-in digest. Linux tests the resulting converter
+on the matching host architecture. macOS caches a **pre-signing** intermediate,
+never a release signature; normal signing, notarization, stapling and final
+archive verification still run on release builds.
+
+**Refreshing the assets** (only for version, upstream input or recipe changes):
+
+1. Review the version and upstream file hashes separately. Update the pinned
+   originals in the lock first. On each corresponding platform use an empty
+   staging directory, never a signing directory. For example:
+
+   ```sh
+   python3 -I scripts/prepare-calibre-bundles.py prepare --rid linux-x64 \
+     --input /path/to/calibre-9.21.0-x86_64.txz --output /path/to/staging
+   ```
+
+   Repeat for `linux-arm64`, `win-x64` (signed MSI), `osx-x64` and `osx-arm64`
+   (universal DMG). Linux needs a Python with `tarfile.data_filter` and a compatible
+   runtime (Ubuntu 24.04 for x64). Review the printed recipe and candidate hashes,
+   smoke-test on native hosts, then update the lock in the same PR. Keep all
+   binaries outside Git. Do not repin release-signed macOS output.
+2. Collect the five approved archives, `calibre-9.21.0.tar.xz` and the original
+   plugin renamed `kfx-input-bundled.zip`. After publication approval, use the
+   [dedicated download bucket](client-release.md#桌面下载双源按需启用) settings and
+   AWS CLI v2 on a trusted host, never PR credentials. Ensure redistribution
+   requirements are met and corresponding source is accessible alongside binaries.
+
+   ```sh
+   python3 -I scripts/prepare-calibre-bundles.py publish --directory /path/to/staging
+   ```
+
+   This is an explicit, separate operation. The entire seven-file inventory must
+   match the reviewed lock before upload. Existing objects are never overwritten;
+   re-running verifies published hashes and adds missing objects. Keep `calibre/`
+   out of release-tag pruning. A mirror outage does not require a new release.
 
 Installers automatically prepare the converter before launching Libzora, even
 when automatic launch is disabled. Windows and macOS invoke the application's

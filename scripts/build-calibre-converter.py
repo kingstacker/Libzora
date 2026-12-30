@@ -10,22 +10,7 @@ FFmpeg/QtMultimedia (~51 MB), unused Qt/PyQt6 modules, UI locale translations
 PDF output is handled natively by Libzora's own layout engine (`EpubToPdfService`),
 so QtWebEngine is not needed by the trimmed converter.
 
-Examples:
-  # macOS (arm64 or x64) from official DMG or unpacked calibre.app:
-  python3 scripts/build-calibre-converter.py \
-    --platform macos --arch arm64 --version 9.21.0 \
-    --input /path/to/calibre-9.21.0.dmg --output dist/calibre-converter \
-    --adhoc-sign --verify
-
-  # Windows (x64) from extracted Calibre directory:
-  python3 scripts/build-calibre-converter.py \
-    --platform windows --arch x64 --version 9.21.0 \
-    --input /path/to/Calibre2 --output dist/calibre-converter
-
-  # Linux (x64 or arm64) from official .txz or extracted directory:
-  python3 scripts/build-calibre-converter.py \
-    --platform linux --arch x64 --version 9.21.0 \
-    --input /path/to/calibre-9.21.0-x86_64.txz --output dist/calibre-converter
+See docs/cross-platform.md for preparing and pinning the build inputs.
 """
 
 from __future__ import annotations
@@ -461,6 +446,13 @@ def sign_macos_bundle(app_path: Path, identity: str, entitlements: Path | None =
     if not is_adhoc:
         base_cmd.extend(["--options", "runtime", "--timestamp"])
 
+    # A pretrimmed tar intentionally strips the upstream signature xattrs.
+    # Sign this non-Mach-O nested code before codesign visits the app launcher.
+    frozen = app_path / "Contents/Frameworks/plugins/python-lib.bypy.frozen"
+    if frozen.is_file():
+        subprocess.run([*base_cmd, str(frozen)], check=True, capture_output=True)
+        signed += 1
+
     macho_files: list[str] = []
     for root, _, files in os.walk(app_path):
         for name in files:
@@ -532,6 +524,71 @@ def notarize_macos_converter(app_path: Path, work: Path) -> None:
         upload.unlink(missing_ok=True)
 
 
+def write_prebuilt_tar(staged: Path, archive: Path) -> None:
+    # Reproducible inputs for the cache. Never use this for the signed macOS
+    # output: only the final system tar invocation preserves signature xattrs.
+    def normalize(info):
+        info.uid = info.gid = info.mtime = 0
+        info.uname = info.gname = ""
+        info.mode = 0o755 if info.isdir() or info.mode & 0o111 else 0o644
+        return info
+
+    with tarfile.open(archive, "w:xz", preset=6) as tf:
+        tf.add(staged, arcname=staged.name, filter=normalize)
+
+
+def trim_macos(source: Path, arch: str, tmp_path: Path) -> tuple[Path, int, int, int]:
+    mounted_dir: Path | None = None
+    try:
+        if source.is_file() and source.suffix.lower() == ".dmg":
+            mounted_dir = tmp_path / "mount"
+            mounted_dir.mkdir()
+            subprocess.run(
+                ["/usr/bin/hdiutil", "attach", str(source), "-nobrowse", "-readonly", "-mountpoint", str(mounted_dir)],
+                check=True,
+            )
+            source_app = mounted_dir / "calibre.app"
+            if not source_app.is_dir():
+                raise FileNotFoundError(f"calibre.app not found inside {source}")
+        elif source.is_dir() and source.name.lower().endswith(".app"):
+            source_app = source
+        else:
+            raise ValueError(f"Unsupported macOS input: {source}")
+
+        staged_app = tmp_path / "calibre-converter.app"
+        subprocess.run(["/usr/bin/ditto", str(source_app), str(staged_app)], check=True)
+    finally:
+        if mounted_dir is not None:
+            subprocess.run(["/usr/bin/hdiutil", "detach", str(mounted_dir), "-force"], check=False)
+
+    print("Trimming Calibre runtime…", flush=True)
+    original_bytes = dir_size_bytes(staged_app)
+    removed = remove_patterns(staged_app / "Contents", MACOS_REMOVE_PATTERNS)
+    # Clean up any dangling symlinks left behind after removing GUI launchers
+    for root, dirs, files in os.walk(staged_app, topdown=False):
+        for name in files + dirs:
+            fp = os.path.join(root, name)
+            if os.path.islink(fp) and not os.path.exists(fp):
+                os.unlink(fp)
+                removed += 1
+    print(f"Thinning native code to {arch}…", flush=True)
+    thinned = thin_macos_bundle(staged_app, arch)
+    print("Checking retained dynamic-library dependencies…", flush=True)
+    broken = audit_macos_dylib_links(staged_app)
+    if broken:
+        details = "\n".join(f"  {src} -> {dep}" for src, dep in broken[:20])
+        raise RuntimeError(f"Found {len(broken)} broken Mach-O links after trimming:\n{details}")
+
+    # Removing the GUI launcher must not leave CFBundleExecutable pointing
+    # at a missing file: codesign verification otherwise fails after install.
+    plist_path = staged_app / "Contents/Info.plist"
+    plist = plistlib.loads(plist_path.read_bytes())
+    plist["CFBundleExecutable"] = "ebook-convert"
+    plist_path.write_bytes(plistlib.dumps(plist))
+
+    return staged_app, original_bytes, removed, thinned
+
+
 def build_macos(
     source: Path,
     arch: str,
@@ -542,56 +599,17 @@ def build_macos(
     entitlements: Path | None,
     verify: bool,
     archive_format: str,
+    *, pretrimmed: bool = False,
 ) -> dict:
     with tempfile.TemporaryDirectory(prefix="libzora-calibre-macos-") as tmp:
         tmp_path = Path(tmp)
-        mounted_dir: Path | None = None
-        try:
-            if source.is_file() and source.suffix.lower() == ".dmg":
-                mounted_dir = tmp_path / "mount"
-                mounted_dir.mkdir()
-                subprocess.run(
-                    ["/usr/bin/hdiutil", "attach", str(source), "-nobrowse", "-readonly", "-mountpoint", str(mounted_dir)],
-                    check=True,
-                )
-                source_app = mounted_dir / "calibre.app"
-                if not source_app.is_dir():
-                    raise FileNotFoundError(f"calibre.app not found inside {source}")
-            elif source.is_dir() and source.name.lower().endswith(".app"):
-                source_app = source
-            else:
-                raise ValueError(f"Unsupported macOS input: {source}")
-
+        if pretrimmed:
+            # Only called after checking the repository-pinned archive digest.
+            subprocess.run(["/usr/bin/tar", "-xJf", str(source), "-C", str(tmp_path)], check=True)
             staged_app = tmp_path / "calibre-converter.app"
-            subprocess.run(["/usr/bin/ditto", str(source_app), str(staged_app)], check=True)
-        finally:
-            if mounted_dir is not None:
-                subprocess.run(["/usr/bin/hdiutil", "detach", str(mounted_dir), "-force"], check=False)
-
-        print("Trimming Calibre runtime…", flush=True)
-        original_bytes = dir_size_bytes(staged_app)
-        removed = remove_patterns(staged_app / "Contents", MACOS_REMOVE_PATTERNS)
-        # Clean up any dangling symlinks left behind after removing GUI launchers
-        for root, dirs, files in os.walk(staged_app, topdown=False):
-            for name in files + dirs:
-                fp = os.path.join(root, name)
-                if os.path.islink(fp) and not os.path.exists(fp):
-                    os.unlink(fp)
-                    removed += 1
-        print(f"Thinning native code to {arch}…", flush=True)
-        thinned = thin_macos_bundle(staged_app, arch)
-        print("Checking retained dynamic-library dependencies…", flush=True)
-        broken = audit_macos_dylib_links(staged_app)
-        if broken:
-            details = "\n".join(f"  {src} -> {dep}" for src, dep in broken[:20])
-            raise RuntimeError(f"Found {len(broken)} broken Mach-O links after trimming:\n{details}")
-
-        # Removing the GUI launcher must not leave CFBundleExecutable pointing
-        # at a missing file: codesign verification otherwise fails after install.
-        plist_path = staged_app / "Contents/Info.plist"
-        plist = plistlib.loads(plist_path.read_bytes())
-        plist["CFBundleExecutable"] = "ebook-convert"
-        plist_path.write_bytes(plistlib.dumps(plist))
+            original_bytes, removed, thinned = dir_size_bytes(staged_app), 0, 0
+        else:
+            staged_app, original_bytes, removed, thinned = trim_macos(source, arch, tmp_path)
 
         identity = codesign_identity or ("-" if adhoc_sign else None)
         if identity is not None:
@@ -665,11 +683,15 @@ def build_windows(source: Path, arch: str, version: str, output_dir: Path) -> di
         archive_name = f"calibre-converter-{version}-win-{arch}.zip"
         archive_path = output_dir / archive_name
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-            for root, _, files in os.walk(staged):
+            for root, dirs, files in os.walk(staged):
+                dirs.sort()
                 for name in sorted(files):
                     full = Path(root) / name
                     rel = full.relative_to(staged).as_posix()
-                    zf.write(full, f"calibre-converter/{rel}")
+                    info = zipfile.ZipInfo(f"calibre-converter/{rel}")
+                    info.create_system = 3
+                    info.external_attr = 0o100644 << 16
+                    zf.writestr(info, full.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
         return {
             "name": archive_name,
@@ -712,8 +734,7 @@ def build_linux(source: Path, arch: str, version: str, output_dir: Path, verify:
         output_dir.mkdir(parents=True, exist_ok=True)
         archive_name = f"calibre-converter-{version}-linux-{arch}.tar.xz"
         archive_path = output_dir / archive_name
-        with tarfile.open(archive_path, "w:xz", preset=6) as tf:
-            tf.add(staged, arcname="calibre-converter")
+        write_prebuilt_tar(staged, archive_path)
 
         return {
             "name": archive_name,
@@ -739,7 +760,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--adhoc-sign", action="store_true", help="macOS ad-hoc sign for local testing")
     parser.add_argument("--entitlements", type=Path, default=None, help="macOS hardened runtime entitlements plist")
     parser.add_argument("--verify", action="store_true", help="Run ebook-convert --version after trimming")
-    parser.add_argument("--manifest-entry", type=Path, default=None, help="Optional JSON path to write calibre.json entry")
+    parser.add_argument("--manifest-entry", type=Path, default=None, help="Optional path for the legacy archive metadata")
     args = parser.parse_args(argv)
 
     if args.platform == "macos":

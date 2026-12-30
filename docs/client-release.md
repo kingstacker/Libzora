@@ -21,9 +21,11 @@ GitHub Releases 是永久归档。原始 `update-manifest.json` 只写 GitHub，
 
 ### 1. 独立下载桶和发布权限
 
-- 新建**只存公开桌面安装包**的 R2 Standard 桶，绝不复用用户云存储桶或凭据。通过 R2 Custom Domains 绑定 `dl.libzora.org`，关闭 `r2.dev`。启用 HTTPS，支持原始字节 Range；禁止内容转换、压缩和交互式浏览器挑战。对带版本号的成功响应启用缓存（包含 `.deb`，30 天），404 等失败响应 TTL 设为 0，避免上传前的探测造成负缓存。根域三个清单 URL 绕过缓存。不需要 Worker。
+- 新建**只存公开桌面安装包及其公开构建依赖**的 R2 Standard 桶，绝不复用用户云存储桶或凭据。通过 R2 Custom Domains 绑定 `dl.libzora.org`，关闭 `r2.dev`。启用 HTTPS，支持原始字节 Range；禁止内容转换、压缩和交互式浏览器挑战。对带版本号的成功响应启用缓存（包含 `.deb`，30 天），404 等失败响应 TTL 设为 0，避免上传前的探测造成负缓存。根域三个清单 URL 绕过缓存。不需要 Worker。
 - 在受保护的 `client-production` 和 `client-beta` 环境分别配置专用 S3 凭据，仅能对下载桶列举、读、写和删除对象。环境 Secrets：`DOWNLOAD_R2_ACCOUNT_ID`、`DOWNLOAD_R2_BUCKET`、`DOWNLOAD_R2_ACCESS_KEY_ID`、`DOWNLOAD_R2_SECRET_ACCESS_KEY`。环境变量 `DOWNLOAD_R2_BUCKET_SHA256` 为桶名原始 UTF-8 字节的 SHA-256 小写十六进制（无换行、无前缀）。不要把真实桶名或密钥提交到仓库、打印到日志或传给 VPS。两个环境均可写此公开桶，须保护两个分支和工作流，禁止不受信任的代码使用发布环境。
 - 发布端需要 Python 3.9+ 和支持 `s3api put-object --if-none-match` 的 AWS CLI v2。上传前对照 GitHub Release API 的 `digest`、大小和 `SHA256SUMS.txt` 核实八个安装包；只补缺失对象，同名不覆盖。用公开域名流式复核 SHA-256，检查 `bytes=0-0` 返回 206、正确总长和范围；全部通过后才上传 `SHA256SUMS.txt` 作为完成标记。历史版本缺少 GitHub SHA-256 元数据时不绕过校验。
+
+[Calibre 预制包](cross-platform.md#calibre-build-inputs)使用独立的 `calibre/` 前缀，按摘要寻址，由维护者单独发布。PR 和打包工作流只读公开资源，不配置写权限；安装包的版本清理不处理此前缀。
 
 ### 2. 先准备 VPS，再切换
 

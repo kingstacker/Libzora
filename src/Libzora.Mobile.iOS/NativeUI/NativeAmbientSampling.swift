@@ -91,21 +91,27 @@ struct NativeAmbientColor: Equatable, Codable {
     var strength: Double = 1
 }
 
-/// Launch, fallback and the scrolling shelf share one serial worker. There is
+struct NativeCoverPalette: Equatable {
+    let primary: NativeAmbientColor
+    var accent: NativeAmbientColor? = nil
+}
+
+/// Launch, fallback, book details and the scrolling shelf share one serial worker. There is
 /// no suspension between lookup and insertion, so concurrent requests for the
 /// same cover cannot start duplicate ImageIO work. Never retain image buffers.
 actor NativeAmbientSampler {
-    private let decode: (String) -> NativeAmbientColor?
-    private var cache: [NativeVisibleCover: NativeAmbientColor] = [:]
+    private let decode: (String) -> NativeCoverPalette?
+    private var cache: [NativeVisibleCover: NativeCoverPalette] = [:]
     private var order: [NativeVisibleCover] = []
     private var next = 0
     static let capacity = 256
 
-    init(decode: @escaping (String) -> NativeAmbientColor? = NativeAmbientPalette.sample) {
+    init(decode: @escaping (String) -> NativeCoverPalette? = NativeAmbientPalette.sample) {
         self.decode = decode
     }
 
-    private func color(_ cover: NativeVisibleCover) -> NativeAmbientColor? {
+    func palette(_ cover: NativeVisibleCover) -> NativeCoverPalette? {
+        guard !Task.isCancelled else { return nil }
         if let cached = cache[cover] { return cached }
         guard let sample = autoreleasepool(invoking: { decode(cover.path) }) else { return nil }
         if order.count < Self.capacity {
@@ -128,7 +134,7 @@ actor NativeAmbientSampler {
             if let previous = fields[..<index].firstIndex(of: cover) {
                 samples.append(samples[previous])
             } else {
-                samples.append(color(cover))
+                samples.append(palette(cover)?.primary)
             }
         }
         guard let first = samples.lazy.compactMap({ $0 }).first else { return [] }
@@ -154,7 +160,7 @@ actor NativeAmbientSampler {
         var vivid: [NativeAmbientColor] = [], neutral: [NativeAmbientColor] = []
         for cover in covers {
             guard !Task.isCancelled else { return [] }
-            guard let sample = color(cover) else { continue }
+            guard let sample = palette(cover)?.primary else { continue }
             if sample.strength > 0.2 { vivid.append(sample) }
             else if neutral.count < 4 { neutral.append(sample) }
             if vivid.count == 4 { break }
@@ -186,20 +192,20 @@ enum NativeAmbientPalette {
             let saturation = (high - low) / high
             // Keep pastel covers pastel; lift shadows without forcing all artwork
             // to the same neon saturation. A linear RGB rescale preserves hue.
-            let peak = min(1, 0.8 + 0.2 * high / Double(weight * 255))
-            let chroma = min(0.86, saturation * 1.1)
+            let peak = 0.88 + 0.12 * high / Double(weight * 255)
+            let chroma = min(0.98, saturation * (1.6 - 0.4 * saturation))
             let scale = peak * chroma / (high - low)
             return NativeAmbientColor(red: peak - (high - Double(red)) * scale,
                                       green: peak - (high - Double(green)) * scale,
                                       blue: peak - (high - Double(blue)) * scale,
-                                      strength: min(1, 0.65 + saturation))
+                                      strength: min(1, 0.78 + saturation))
         }
     }
 
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)
 
-    static func sample(path: String) -> NativeAmbientColor? {
-        let size = 24
+    static func sample(path: String) -> NativeCoverPalette? {
+        let size = 64
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -213,13 +219,13 @@ enum NativeAmbientPalette {
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
               let data = context.data else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return dominant(pixels: UnsafeRawBufferPointer(start: data, count: image.width * image.height * 4),
+        return artwork(pixels: UnsafeRawBufferPointer(start: data, count: image.width * image.height * 4),
                         width: image.width, height: image.height)
     }
 
     /// Circular 15° bins group shadows and adjacent shades across red's 0° seam.
     /// Quiet borders, type and tiny isolated accents should not dictate the wash.
-    static func dominant(pixels: UnsafeRawBufferPointer, width: Int, height: Int) -> NativeAmbientColor? {
+    static func artwork(pixels: UnsafeRawBufferPointer, width: Int, height: Int) -> NativeCoverPalette? {
         guard width > 0, height > 0, width <= pixels.count / 4 / height else { return nil }
         var buckets = [Bucket](repeating: Bucket(), count: 24)
         var total = 0, gray = 0
@@ -229,30 +235,44 @@ enum NativeAmbientPalette {
                 guard pixels[i + 3] > 200 else { continue }
                 let r = Int(pixels[i]), g = Int(pixels[i + 1]), b = Int(pixels[i + 2])
                 let high = max(r, g, b), delta = high - min(r, g, b)
-                let edge = x == 0 || y == 0 || x == width - 1 || y == height - 1
+                let edge = min(x, width - 1 - x) < max(1, width / 20)
+                    || min(y, height - 1 - y) < max(1, height / 20)
                 let weight = edge ? 1 : 3
                 total += weight
                 gray += (r + g + b) * weight
                 // Ignore ink, paper and compression noise. A saturated motif needs
                 // less area than a muted hue, but a few stray pixels never win.
                 guard high >= 48, delta >= 20, delta * 8 >= high else { continue }
-                let emphasis = delta >= 80 && delta * 2 >= high ? 2 : 1
+                // A large expanse of warm paper should not drown out a smaller
+                // illustration. Reward real chroma, not saturation in shadows.
+                let emphasis = 1 + min(3, delta / 36)
                 let sector = high == r ? g - b : high == g ? b - r + 2 * delta : r - g + 4 * delta
                 let bin = ((sector + 6 * delta) * 4 + delta / 2) / delta % 24
                 buckets[bin].add(r, g, b, weight: weight * emphasis)
             }
         }
         guard total > 0 else { return nil }
-        var best = Bucket()
+        var groups = buckets
         for i in buckets.indices where buckets[i].weight > 0 {
-            var group = buckets[i]
-            group.merge(buckets[i == 0 ? 23 : i - 1])
-            group.merge(buckets[i == 23 ? 0 : i + 1])
-            if group.weight > best.weight { best = group }
+            groups[i].merge(buckets[(i + 23) % 24])
+            groups[i].merge(buckets[(i + 1) % 24])
         }
-        // Require 5% weighted coverage for muted colors, 2.5% for vivid artwork.
-        if best.weight * 100 >= total * 5 { return best.wash }
+        // Neighbouring bins describe the same hue. Require a separate peak
+        // at least 60° away, with enough area to be more than a publisher logo.
+        let best = groups.indices.max { groups[$0].weight < groups[$1].weight }!
+        if groups[best].weight * 100 >= total * 9 {
+            let second = groups.indices.filter {
+                let distance = abs($0 - best)
+                return min(distance, 24 - distance) >= 4
+            }.max { groups[$0].weight < groups[$1].weight }
+            var accent: NativeAmbientColor?
+            if let second, groups[second].weight * 5 >= total,
+               groups[second].weight * 6 >= groups[best].weight {
+                accent = groups[second].wash
+            }
+            return NativeCoverPalette(primary: groups[best].wash, accent: accent)
+        }
         let value = 0.35 + 0.30 * Double(gray) / Double(total * 3 * 255)
-        return NativeAmbientColor(red: value, green: value, blue: value, strength: 0.06)
+        return NativeCoverPalette(primary: NativeAmbientColor(red: value, green: value, blue: value, strength: 0.06))
     }
 }

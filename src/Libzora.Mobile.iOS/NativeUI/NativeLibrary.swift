@@ -59,6 +59,8 @@ struct NativeBookDetailPage: View {
     @State private var statusPicker = false
     @State private var busy = false
     @State private var expanded = false
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryText: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
     private var book: LibraryBook? { store.library.first { $0.id == bookId } }
 
     var body: some View {
@@ -130,7 +132,8 @@ struct NativeBookDetailPage: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-        }.background(NativeAmbientBackground()).navigationBarHidden(true).modifier(NativeHideTabBar())
+            .background(NativeBookDetailBackground(cover: book.flatMap { NativeVisibleCover($0) }, wide: wide))
+        }.navigationBarHidden(true).modifier(NativeHideTabBar())
             .sheet(isPresented: $editor) { if let book { NativeBookEditor(store: store, book: book) } }
             .sheet(isPresented: $folders) { NativeBookCollections(store: store, bookId: bookId) }
             .sheet(isPresented: $rename) {
@@ -188,10 +191,10 @@ struct NativeBookDetailPage: View {
                 .frame(maxWidth: .infinity)
             Text(book.title).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(3).lineSpacing(5)
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 28)
-            Text(book.authors).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
+            Text(book.authors).font(NativeTheme.font(14)).foregroundStyle(secondaryText)
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 6)
             Text(L("{0} · {1} · 已读 {2}%", book.formats, book.size, String(format: "%.0f", locale: NativeLocalization.locale, book.progress)))
-                .font(NativeTheme.font(12.5, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
+                .font(NativeTheme.font(12.5, relativeTo: .caption)).foregroundStyle(mutedText)
                 .frame(maxWidth: .infinity).padding(.top, 8)
         }.accessibilityElement(children: .contain).accessibilityIdentifier("book.detail.header")
     }
@@ -200,18 +203,18 @@ struct NativeBookDetailPage: View {
         VStack(alignment: .leading, spacing: 0) {
             if let description = book.description, !description.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(description).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
+                    Text(description).font(NativeTheme.font(14)).foregroundStyle(secondaryText)
                         .lineLimit(expanded ? nil : 5).lineSpacing(7).textSelection(.enabled)
                     Button(expanded ? L("收起") : L("展开全部")) { expanded.toggle() }
-                        .font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
+                        .font(NativeTheme.font(14)).foregroundStyle(mutedText).buttonStyle(.plain)
                 }.padding(.top, wide ? 0 : 32)
             }
             reflectionSection(wide: wide && (book.description?.isEmpty ?? true))
-            Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
+            Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(mutedText)
                 .padding(.top, 24).padding(.bottom, 4)
             VStack(spacing: 14) {
                 HStack {
-                    Text(L("阅读状态")).foregroundStyle(NativeTheme.muted)
+                    Text(L("阅读状态")).foregroundStyle(mutedText)
                     Spacer()
                     Button {
                         statusPicker = true
@@ -232,16 +235,16 @@ struct NativeBookDetailPage: View {
     @ViewBuilder private func fact(_ name: String, _ value: String?) -> some View {
         if let value, !value.isEmpty {
             HStack(alignment: .top, spacing: 8) {
-                Text(name).foregroundStyle(NativeTheme.muted)
+                Text(name).foregroundStyle(mutedText)
                     .frame(minWidth: 88, maxWidth: 136, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(value).foregroundStyle(NativeTheme.secondary).frame(maxWidth: .infinity, alignment: .trailing).multilineTextAlignment(.trailing)
+                Text(value).foregroundStyle(secondaryText).frame(maxWidth: .infinity, alignment: .trailing).multilineTextAlignment(.trailing)
             }
         }
     }
     @ViewBuilder private func reflectionSection(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L("读后思考")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
+            Text(L("读后思考")).font(NativeTheme.font(13)).foregroundStyle(mutedText)
             VStack(alignment: .leading, spacing: 6) {
                 if let reflection, reflection.hasContent {
                     NativeMarkdownView(
@@ -257,12 +260,12 @@ struct NativeBookDetailPage: View {
                     if let updated = NativeBookReflectionPolicy.formatUpdatedTimestamp(reflection.updatedAt) {
                         Text(L("更新时间：{0}", updated))
                             .font(NativeTheme.font(11.5, relativeTo: .caption))
-                            .foregroundStyle(NativeTheme.muted)
+                            .foregroundStyle(mutedText)
                     }
                 } else {
                     Text(reflectionLoaded ? L("还没有写下读后思考。") : L("正在读取读后思考…"))
                         .font(NativeTheme.font(13.5))
-                        .foregroundStyle(NativeTheme.muted)
+                        .foregroundStyle(mutedText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

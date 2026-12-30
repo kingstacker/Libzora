@@ -2,12 +2,16 @@ import Foundation
 
 @main
 struct NativeAmbientLogicTests {
-    private static func color(_ pixel: (Int, Int) -> [UInt8]) -> NativeAmbientColor? {
+    private static func palette(_ pixel: (Int, Int) -> [UInt8]) -> NativeCoverPalette? {
         var rgba: [UInt8] = []
         for y in 0..<20 {
             for x in 0..<20 { rgba += pixel(x, y) }
         }
-        return rgba.withUnsafeBytes { NativeAmbientPalette.dominant(pixels: $0, width: 20, height: 20) }
+        return rgba.withUnsafeBytes { NativeAmbientPalette.artwork(pixels: $0, width: 20, height: 20) }
+    }
+
+    private static func color(_ pixel: (Int, Int) -> [UInt8]) -> NativeAmbientColor? {
+        palette(pixel)?.primary
     }
 
     private static func testArtwork() {
@@ -44,6 +48,22 @@ struct NativeAmbientLogicTests {
         let pastel = color { _, _ in [160, 184, 199, 255] }!
         precondition(pastel.blue > pastel.red && pastel.blue - pastel.red < 0.3)
         precondition(color { _, _ in [0, 0, 0, 0] } == nil)
+
+        let illustrated = palette { x, _ in
+            x < 5 ? [26, 95, 207, 255] : [244, 227, 210, 255]
+        }!
+        precondition(illustrated.primary.blue > illustrated.primary.red + 0.8)
+        let split = palette { x, _ in x < 12 ? [21, 83, 164, 255] : [230, 114, 18, 255] }!
+        precondition(split.primary.blue > split.primary.red)
+        precondition(split.accent!.red > split.accent!.blue)
+        let shades = palette { x, _ in x < 10 ? [215, 24, 47, 255] : [210, 48, 25, 255] }!
+        precondition(shades.accent == nil)
+        let logo = palette { x, y in x < 4 && y < 4 ? [240, 80, 20, 255] : [40, 80, 145, 255] }!
+        precondition(logo.accent == nil)
+        let single = [UInt8](arrayLiteral: 210, 40, 25, 255).withUnsafeBytes {
+            NativeAmbientPalette.artwork(pixels: $0, width: 1, height: 1)
+        }
+        precondition(single != nil && single?.accent == nil)
     }
 
     private static func testFields() {
@@ -75,7 +95,7 @@ struct NativeAmbientLogicTests {
         let sample = NativeAmbientColor(red: 0.3, green: 0.6, blue: 0.9)
         let sampler = NativeAmbientSampler { _ in
             counter.decodes += 1
-            return sample
+            return NativeCoverPalette(primary: sample, accent: sample)
         }
         let a = NativeVisibleCover(path: "art", version: "a")
         let b = NativeVisibleCover(path: "art", version: "b")
@@ -83,6 +103,8 @@ struct NativeAmbientLogicTests {
         async let fallback = sampler.fallback([a])
         let (grid, single) = await (fields, fallback)
         precondition(grid.count == 9 && single == [sample] && counter.decodes == 1)
+        let detail = await sampler.palette(a)
+        precondition(detail?.accent == sample && counter.decodes == 1)
         _ = await sampler.regional([b])
         precondition(counter.decodes == 2)
         for index in 0..<NativeAmbientSampler.capacity {
@@ -96,7 +118,9 @@ struct NativeAmbientLogicTests {
         let gray = NativeAmbientColor(red: 0.5, green: 0.5, blue: 0.5, strength: 0.06)
         let red = NativeAmbientColor(red: 1, green: 0, blue: 0)
         let blue = NativeAmbientColor(red: 0, green: 0, blue: 1)
-        let sampler = NativeAmbientSampler { ["r": red, "b": blue, "g": gray][$0] }
+        let sampler = NativeAmbientSampler { path in
+            ["r": red, "b": blue, "g": gray][path].map { NativeCoverPalette(primary: $0) }
+        }
         let covers = ["r", "g", "g", "g", "g", "missing", "g", "g", "b"].map { NativeVisibleCover(path: $0, version: "1") }
         let fields = await sampler.regional(covers)
         precondition(fields.count == 9 && fields[0] == red && fields[8] == blue)

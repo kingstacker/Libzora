@@ -3,7 +3,7 @@ import UIKit
 
 @MainActor
 final class NativeAmbientState: ObservableObject {
-    private static let cacheKey = "libzora.ambient.lastPalette.v2"
+    private static let cacheKey = "libzora.ambient.lastPalette.v3"
 
     private struct CachedPalette: Codable, Equatable {
         let visible: [NativeAmbientColor]
@@ -74,6 +74,14 @@ extension NativeAmbientPalette {
         UnitPoint(x: (Double($0 % 3) + 0.5) / 3, y: (Double($0 / 3) + 0.5) / 3)
     }
 
+    // Keep each field close to its own cell even on a tall phone. Sharing
+    // the geometry keeps reader transition snapshots aligned with SwiftUI.
+    static func radii(size: CGSize, count: Int) -> CGSize {
+        if count == 9 { return CGSize(width: size.width * 0.39, height: size.height * 0.39) }
+        let radius = max(size.width * 0.55, size.height * 0.30)
+        return CGSize(width: radius, height: radius)
+    }
+
     /// Renders the same ambient wash as `NativeAmbientWash` into a UIImage so
     /// UIKit transition snapshots (3D book close, widget slide handoffs) keep
     /// the colorful wash over opaque Metal reader pixels.
@@ -100,7 +108,7 @@ extension NativeAmbientPalette {
                     options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
                 )
             }
-            let radius = max(size.width * 0.55, size.height * 0.30)
+            let radii = radii(size: size, count: colors.count)
             let anchors = colors.count == 9 ? fieldCenters : [
                 UnitPoint(x: 0.15, y: 0.12), UnitPoint(x: 0.85, y: 0.4),
                 UnitPoint(x: 0.15, y: 0.72), UnitPoint(x: 0.8, y: 0.95)
@@ -115,7 +123,11 @@ extension NativeAmbientPalette {
                     UIColor(red: item.red, green: item.green, blue: item.blue, alpha: 0).cgColor
                 ]
                 if let radial = CGGradient(colorsSpace: colorSpace, colors: radialColors as CFArray, locations: radialLocations) {
-                    cg.drawRadialGradient(radial, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                    cg.saveGState()
+                    cg.translateBy(x: center.x, y: center.y)
+                    cg.scaleBy(x: radii.width, y: radii.height)
+                    cg.drawRadialGradient(radial, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
+                    cg.restoreGState()
                 }
             }
         }
@@ -138,7 +150,7 @@ private struct NativeAmbientWashBody: View {
         GeometryReader { geometry in
             let colors = colorsOverride ?? ambient.colors
             if !colors.isEmpty {
-                let radius = max(geometry.size.width * 0.55, geometry.size.height * 0.30)
+                let radii = NativeAmbientPalette.radii(size: geometry.size, count: colors.count)
                 let anchors = colors.count == 9 ? NativeAmbientPalette.fieldCenters : [
                     UnitPoint(x: 0.15, y: 0.12), UnitPoint(x: 0.85, y: 0.4),
                     UnitPoint(x: 0.15, y: 0.72), UnitPoint(x: 0.8, y: 0.95)
@@ -157,8 +169,9 @@ private struct NativeAmbientWashBody: View {
                             .init(color: color.color.opacity(0.9 * color.strength), location: 0),
                             .init(color: color.color.opacity(0.62 * color.strength), location: 0.55),
                             .init(color: color.color.opacity(0), location: 1)
-                        ]), center: .center, startRadius: 0, endRadius: radius))
-                            .frame(width: radius * 2, height: radius * 2)
+                        ]), center: .center, startRadius: 0, endRadius: radii.width))
+                            .frame(width: radii.width * 2, height: radii.width * 2)
+                            .scaleEffect(x: 1, y: radii.height / max(1, radii.width))
                             .position(x: geometry.size.width * anchors[index % anchors.count].x,
                                       y: geometry.size.height * anchors[index % anchors.count].y)
                     }
@@ -203,10 +216,64 @@ private struct NativeAmbientBackgroundBody: View {
         ZStack {
             fallback
             if colorfulMode && !colors.isEmpty {
-                NativeAmbientWash(colorsOverride: colors).opacity(scheme == .dark ? 0.20 : 0.24)
+                NativeAmbientWash(colorsOverride: colors).opacity(scheme == .dark ? 0.28 : 0.36)
             }
         }.animation(animateChanges && !reduceMotion ? .easeInOut(duration: 0.4) : nil, value: colors)
             .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// A detail page owns its wash. Never show the previous book or the shelf's
+/// cached palette while the current artwork is loading or missing.
+struct NativeBookDetailBackground: View {
+    @EnvironmentObject private var store: NativeStore
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let cover: NativeVisibleCover?
+    let wide: Bool
+    @State private var loaded: NativeVisibleCover?
+    @State private var palette: NativeCoverPalette?
+
+    var body: some View {
+        let source = store.isColorfulModeActive ? cover : nil
+        let current = source != nil && loaded == source ? palette : nil
+        ZStack {
+            NativeTheme.page
+            if let current {
+                GeometryReader { geometry in
+                    let dark = scheme == .dark
+                    let primary = current.primary
+                    let accent = current.accent ?? primary
+                    let radius = min(geometry.size.width * 0.88, 420)
+                    // Twin pools of colour frame the cover. Let the tint recede
+                    // into the paper behind the synopsis and the metadata.
+                    ZStack {
+                        LinearGradient(colors: [primary.color.opacity(0.16), primary.color.opacity(0.025),
+                                                accent.color.opacity(0.10)], startPoint: .top, endPoint: .bottom)
+                            .opacity(primary.strength)
+                        RadialGradient(colors: [primary.color.opacity((dark ? 0.32 : 0.48) * primary.strength),
+                                                primary.color.opacity(0)],
+                                       center: UnitPoint(x: wide ? 0.04 : 0.16, y: 0.16),
+                                       startRadius: 0, endRadius: radius)
+                        RadialGradient(colors: [accent.color.opacity((dark ? 0.25 : 0.40) * accent.strength),
+                                                accent.color.opacity(0)],
+                                       center: UnitPoint(x: wide ? 0.31 : 0.87, y: 0.30),
+                                       startRadius: 0, endRadius: radius * 0.82)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        .animation(reduceMotion || source == nil ? nil : .easeOut(duration: 0.28), value: current)
+        .task(id: source) {
+            guard let source else { loaded = nil; palette = nil; return }
+            let sampler = store.ambient.sampler
+            let result = await sampler.palette(source)
+            guard !Task.isCancelled, store.isColorfulModeActive, sampler === store.ambient.sampler else { return }
+            palette = result
+            loaded = source
+        }
     }
 }
 

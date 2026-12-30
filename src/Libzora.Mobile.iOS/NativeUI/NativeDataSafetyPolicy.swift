@@ -25,6 +25,12 @@ struct NativeDeletionResult: Decodable {
     let deleted: Bool
 }
 
+enum NativeMaterialExportPolicy {
+    static func canExport(count: Int, loading: Bool, busy: Bool) -> Bool {
+        count > 0 && !loading && !busy
+    }
+}
+
 struct NativeMaterialLoadRevision {
     private var value = 0
     mutating func next() -> Int { value += 1; return value }

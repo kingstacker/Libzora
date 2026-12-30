@@ -153,7 +153,7 @@ public sealed partial class AppBackupService
         ZipArchive archive,
         string stagingRoot,
         CancellationToken cancellationToken,
-        Action<long>? onEntryExtracted = null)
+        Action<long>? onBytesExtracted = null)
     {
         foreach (var entry in archive.Entries)
         {
@@ -178,8 +178,7 @@ public sealed partial class AppBackupService
                 FileShare.None,
                 81920,
                 useAsync: true);
-            await source.CopyToAsync(destination, 81920, cancellationToken);
-            onEntryExtracted?.Invoke(entry.Length);
+            await CopyStreamWithProgressAsync(source, destination, cancellationToken, onBytesExtracted);
         }
     }
 

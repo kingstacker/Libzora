@@ -129,8 +129,8 @@ struct NativeShell: View {
             NativeTxtReview(store: store, review: review).id(review.id)
                 .onAppear { store.txtPresentationActive = true }
         }
-        .modifier(NativeFeedback(store: store, active: store.readerBook == nil))
         .disabled(store.restartRequired || store.dataBusy)
+        .accessibilityHidden(store.restartRequired || store.dataBusy)
         // The library array has copy-on-write identity on unrelated shell
         // updates. Only order the recent covers when the input actually changes.
         .task(id: store.isColorfulModeActive ? store.library : nil) {
@@ -187,40 +187,8 @@ struct NativeShell: View {
                     Text(L("请完全关闭并重新打开应用后继续使用，以载入恢复的数据。"))
                         .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(NativeTheme.page)
-            } else if store.dataBusy {
-                VStack(spacing: 14) {
-                    if let progress = store.busyProgress {
-                        Text(store.busyMessage)
-                            .font(NativeTheme.font(15, relativeTo: .headline))
-                            .foregroundStyle(NativeTheme.ink)
-                            .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("shell.busy.message")
-                        ProgressView(value: progress, total: 1)
-                            .progressViewStyle(.linear)
-                            .tint(NativeTheme.ink)
-                            .frame(maxWidth: 260)
-                            .accessibilityIdentifier("shell.busy.progress")
-                        Text(NativeOfficialCloudStorage.formatBusyProgressDetail(
-                            progress: progress,
-                            completedBytes: store.busyCompletedBytes,
-                            totalBytes: store.busyTotalBytes,
-                            locale: NativeLocalization.locale))
-                            .font(NativeTheme.font(12, relativeTo: .caption))
-                            .monospacedDigit()
-                            .foregroundStyle(NativeTheme.secondary)
-                            .accessibilityIdentifier("shell.busy.detail")
-                    } else {
-                        ProgressView()
-                        Text(store.busyMessage)
-                            .font(NativeTheme.font(14, relativeTo: .subheadline))
-                            .foregroundStyle(NativeTheme.secondary)
-                            .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("shell.busy.message")
-                    }
-                }
-                .padding(28)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.regularMaterial)
+            } else if let progress = store.dataProgress {
+                NativeDataProgressDialog(value: progress)
             } else if showingLaunch {
                 NativeLaunchBrandView()
                     .transition(.identity)
@@ -233,6 +201,9 @@ struct NativeShell: View {
                     )
             }
         }
+        // Restore locks the library until restart. Keep its completion capsule
+        // above that screen, not underneath its opaque background.
+        .modifier(NativeFeedback(store: store, active: store.readerBook == nil && !store.dataBusy))
         .animation(
             showingWelcome
                 ? nil

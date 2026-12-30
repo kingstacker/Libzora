@@ -357,11 +357,8 @@ final class NativeStore: ObservableObject {
         didSet { if let failure { NativeAlerts.error(failure) { [weak self] in self?.failure = nil } } }
     }
     @Published var restartRequired = false
-    @Published var dataBusy = false
-    @Published var busyMessage = ""
-    @Published var busyProgress: Double?
-    @Published var busyCompletedBytes: Int64?
-    @Published var busyTotalBytes: Int64?
+    @Published private(set) var dataProgress: NativeDataProgress?
+    var dataBusy: Bool { dataProgress != nil }
     @Published var txtReview: TxtReview?
     var txtPresentationActive = false
     private var nextTxtReview: TxtReview?
@@ -577,17 +574,7 @@ final class NativeStore: ObservableObject {
             if txtReview?.id == event.id { txtReview = nil }
             if nextTxtReview?.id == event.id { nextTxtReview = nil }
         case "dataBusy":
-            dataBusy = event.busy ?? false
-            busyMessage = event.message ?? ""
-            if dataBusy, event.indeterminate != true, let value = event.progress, value.isFinite {
-                busyProgress = min(1, max(0, value))
-                busyCompletedBytes = event.completedBytes
-                busyTotalBytes = event.totalBytes
-            } else {
-                busyProgress = nil
-                busyCompletedBytes = nil
-                busyTotalBytes = nil
-            }
+            dataProgress = NativeDataProgress(event)
             launchBrandOverlay?.isHidden = dataBusy
         case "syncRun": applySyncRun(event)
         case "syncProgress": applySyncProgress(event)

@@ -236,7 +236,13 @@ public sealed partial class AppBackupService
             Report(0.01, "正在使用同步密钥验证并解密备份…");
             await using (var encrypted = File.OpenRead(sourcePath))
             await using (var decrypted = new FileStream(decryptedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-                await BackupEncryption.DecryptAsync(encrypted, decrypted, encryptionKey, cancellationToken);
+            {
+                // A byte count describes only the input read, not successful authentication.
+                using var tracked = new SyncProgressReadStream(encrypted, encrypted.Length, (read, total) =>
+                    progress?.Report(new AppBackupProgress(0.01 + 0.34 * read / Math.Max(1, total),
+                        "正在使用同步密钥验证并解密备份…", read, total)));
+                await BackupEncryption.DecryptAsync(tracked, decrypted, encryptionKey, cancellationToken);
+            }
             BackupManifest manifest;
             BackupSettings? backupSettings;
             bool hasReadingMaterialCovers;
@@ -254,11 +260,15 @@ public sealed partial class AppBackupService
                     .Where(entry => IsSupportedEntry(NormalizeEntryName(entry.FullName)))
                     .Sum(entry => entry.Length);
                 var extractedBytes = 0L;
+                var lastReportedBytes = 0L;
                 await ExtractSupportedEntriesAsync(archive, stagingRoot, cancellationToken, length =>
                 {
                     extractedBytes += length;
-                    Report(0.05 + 0.75 * Math.Min(1, totalBytes <= 0 ? 1 : (double)extractedBytes / totalBytes),
-                        "正在解压备份…");
+                    if (extractedBytes < totalBytes && extractedBytes - lastReportedBytes < 256 * 1024) return;
+                    lastReportedBytes = extractedBytes;
+                    var fraction = totalBytes > 0 ? Math.Min(1, (double)extractedBytes / totalBytes) : 1;
+                    progress?.Report(new AppBackupProgress(0.35 + 0.45 * fraction,
+                        "正在解压备份…", extractedBytes, totalBytes));
                 });
             }
             File.Delete(decryptedPath);

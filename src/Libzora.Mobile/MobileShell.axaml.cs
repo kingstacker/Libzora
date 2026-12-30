@@ -240,8 +240,9 @@ public partial class MobileShell : UserControl
             {
                 try
                 {
-                    if (cloudRestore is null) await backup.ImportAsync(path, token, progress);
-                    else await cloudRestore.ImportPreparedCloudRestoreAsync(backup, path, token, progress);
+                    if (cloudRestore is not null) await cloudRestore.ImportPreparedCloudRestoreAsync(backup, path, token, progress);
+                    else if (_services.UsesNativeRoot) await Task.Run(() => backup.ImportAsync(path, token, progress), token);
+                    else await backup.ImportAsync(path, token, progress);
                 }
                 catch (AppBackupRollbackException)
                 {
@@ -254,6 +255,8 @@ public partial class MobileShell : UserControl
                 lease.Complete();
                 ShowRestartRequired();
             }
+            else if (_services.UsesNativeRoot)
+                await Task.Run(() => backup.ExportAsync(path, token, progress), token);
             else
                 await backup.ExportAsync(path, token, progress);
         }

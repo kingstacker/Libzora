@@ -8,10 +8,12 @@ public static class ReadingMaterialsExport
     public static async Task WriteMarkdownAsync(
         Stream destination,
         IReadOnlyList<ReadingMaterialRecord> records,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<int, ReadingMaterialRecord>? onRecordWritten = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(records);
+        var completed = 0;
         await using var writer = new StreamWriter(
             destination,
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
@@ -45,6 +47,7 @@ public static class ReadingMaterialsExport
                 if (item.UpdatedAt is { } time)
                     await WriteLineAsync(writer, UiText.Get("时间：") + time.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), cancellationToken);
                 await WriteLineAsync(writer, string.Empty, cancellationToken);
+                onRecordWritten?.Invoke(++completed, item);
             }
         }
         if (records.Count == 0)
@@ -55,10 +58,12 @@ public static class ReadingMaterialsExport
     public static async Task WritePlainTextAsync(
         Stream destination,
         IReadOnlyList<ReadingMaterialRecord> records,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<int, ReadingMaterialRecord>? onRecordWritten = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(records);
+        var completed = 0;
         await using var writer = new StreamWriter(
             destination,
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
@@ -83,6 +88,7 @@ public static class ReadingMaterialsExport
                 if (item.UpdatedAt is { } time)
                     await WriteLineAsync(writer, UiText.Get("时间：") + time.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), cancellationToken);
                 await WriteLineAsync(writer, string.Empty, cancellationToken);
+                onRecordWritten?.Invoke(++completed, item);
             }
         }
         if (records.Count == 0)

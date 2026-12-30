@@ -269,6 +269,32 @@ public sealed class ReaderProductivityTests
         Assert.Contains("kindle quote", plain);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MaterialExportReportsCompletedRecordsInWrittenOrder(bool markdown)
+    {
+        ReadingMaterialRecord[] records = [
+            new(ReadingMaterialSource.Local, "A", "划线", "", "one", "", null),
+            new(ReadingMaterialSource.Local, "B", "书签", "", "two", "", null),
+            new(ReadingMaterialSource.Local, "A", "笔记", "", "three", "", null)
+        ];
+        using var stream = new MemoryStream();
+        var written = new List<(int, string)>();
+        void Report(int count, ReadingMaterialRecord item) => written.Add((count, item.Quote));
+        if (markdown) await ReadingMaterialsExport.WriteMarkdownAsync(stream, records, onRecordWritten: Report);
+        else await ReadingMaterialsExport.WritePlainTextAsync(stream, records, onRecordWritten: Report);
+        Assert.Equal(new[] { (1, "one"), (2, "three"), (3, "two") }, written);
+        using var original = new MemoryStream();
+        if (markdown) await ReadingMaterialsExport.WriteMarkdownAsync(original, records);
+        else await ReadingMaterialsExport.WritePlainTextAsync(original, records);
+        Assert.Equal(original.ToArray(), stream.ToArray());
+        using var stop = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => markdown
+            ? ReadingMaterialsExport.WriteMarkdownAsync(stream, records, stop.Token, (_, _) => stop.Cancel())
+            : ReadingMaterialsExport.WritePlainTextAsync(stream, records, stop.Token, (_, _) => stop.Cancel()));
+    }
+
     [Fact]
     public void ReflectionExportKeepsMarkdownSourceUntouched()
     {

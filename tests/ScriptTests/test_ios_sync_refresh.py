@@ -25,6 +25,24 @@ class IOSSyncRefreshTests(unittest.TestCase):
         self.assertIn("guard !Task.isCancelled", pull)
         self.assertNotIn("refreshWithSync", materials.split(".task(id:", 1)[1])
 
+    def test_transfer_progress_and_success_follow_real_outcomes(self):
+        materials = (NATIVE / 'NativeReadingData.swift').read_text(encoding='utf-8')
+        self.assertIn('.disabled(!canExport)', materials)
+        self.assertIn('guard NativeMaterialExportPolicy.canExport(count: ids.count', materials)
+        transfer = (NATIVE.parent / 'IOSNativeFrontend.Transfers.cs').read_text(encoding='utf-8')
+        self.assertLess(transfer.index('if (ids.Count == 0) return;'), transfer.index('progress.Start('))
+        self.assertLess(transfer.index('if (count == 0)'), transfer.index('if (await share.ShareAsync('))
+        self.assertLess(transfer.index('await progress.FinishExportAsync('), transfer.index('if (await share.ShareAsync('))
+        self.assertRegex(transfer, r'if \(await share.ShareAsync\(name, content\)\)\s+PublishSuccessToast')
+        library = (NATIVE.parent / 'IOSNativeFrontend.Library.cs').read_text(encoding='utf-8')
+        backup = library.split('private async Task BackupAsync(', 1)[1].split('private async Task<object> DispatchTxtAsync', 1)[0]
+        self.assertLess(backup.index('if (!await ConfirmAsync('), backup.index('restoreProgress.Start('))
+        self.assertLess(backup.index('await _shell.RestoreBackupAsync('), backup.index('PublishSuccessToast('))
+        self.assertIn('if (await share.ShareFileAsync(path)) PublishSuccessToast(', backup)
+        shell = (NATIVE / 'NativeShell.swift').read_text(encoding='utf-8')
+        self.assertLess(shell.index('if store.restartRequired {'), shell.index('.modifier(NativeFeedback('))
+        self.assertIn('NativeDataProgressDialog(value: progress)', shell)
+
     def test_dashboard_pull_syncs_then_reloads_dashboard(self):
         source = (NATIVE / "NativeReadingData.swift").read_text(encoding="utf-8")
         dashboard = source.split("struct NativeReadingDashboard:", 1)[1]

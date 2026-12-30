@@ -370,7 +370,8 @@ internal sealed partial class IOSNativeFrontend
         };
     }
 
-    private async Task<NativeMaterial[]> GetMaterialsAsync(CancellationToken token)
+    private async Task<NativeMaterial[]> GetMaterialsAsync(CancellationToken token,
+        Action<int, int, string>? readingFile = null)
     {
         var entries = new List<NativeMaterial>();
         var books = await _shell.Modules.Library.Books.SearchAsync(cancellationToken: token);
@@ -409,9 +410,12 @@ internal sealed partial class IOSNativeFrontend
                 BookCoverPath: coverPath)
             { ExportLocation = UiText.Get("书籍级") });
         }
+        var totalFiles = readingFile is null ? 0 : books.Sum(book => book.Files.Count);
+        var readFiles = 0;
         foreach (var book in books)
         foreach (var file in book.Files)
         {
+            readingFile?.Invoke(readFiles++, totalFiles, book.Title);
             foreach (var mark in await _shell.Modules.Reader.Data.GetBookmarksAsync(file.Id, token))
                 entries.Add(new NativeMaterial(mark.Id.ToString(), book.Id, book.Title, "bookmark", mark.DisplayQuote,
                     string.Empty, mark.DisplayTitle, mark.CreatedAt,
@@ -435,29 +439,6 @@ internal sealed partial class IOSNativeFrontend
             }
         }
         return entries.OrderByDescending(entry => entry.UpdatedAt).ToArray();
-    }
-
-    private async Task ExportMaterialsAsync(JsonElement args, CancellationToken token)
-    {
-        var ids = args.GetProperty("ids").EnumerateArray()
-            .Select(id => id.GetString() ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var entries = (await GetMaterialsAsync(token)).Where(entry => ids.Contains(entry.Id)).ToArray();
-        var records = entries.Select(entry => new ReadingMaterialRecord(ReadingMaterialSource.Local, entry.BookTitle,
-            entry.Kind switch
-            {
-                "note" => UiText.Get("笔记"),
-                "bookmark" => UiText.Get("书签"),
-                "reflection" => UiText.Get("读后思考"),
-                _ => UiText.Get("划线")
-            },
-            entry.ExportLocation, entry.Quote, entry.Note, entry.UpdatedAt)).ToArray();
-        var markdown = Flag(args, "markdown", true);
-        await using var output = new MemoryStream();
-        if (markdown) await ReadingMaterialsExport.WriteMarkdownAsync(output, records, token);
-        else await ReadingMaterialsExport.WritePlainTextAsync(output, records, token);
-        var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
-        if (await share.ShareAsync(UiText.Get("Libzora-阅读资料-{0:yyyyMMdd-HHmmss}.{1}", DateTime.Now, markdown ? "md" : "txt"), output.ToArray()))
-            PublishSuccessToast(UiText.Get("已分享 {0} 条阅读资料", entries.Length));
     }
 
     private async Task<object> DeleteMaterialAsync(JsonElement args, CancellationToken token)
@@ -560,90 +541,56 @@ internal sealed partial class IOSNativeFrontend
     {
         string? directory = null;
         IReadOnlyList<string> files = [];
-        var progressClosed = false;
-        var progressGate = new object();
-        void CloseBusyProgress()
-        {
-            lock (progressGate) { progressClosed = true; }
-            Publish(Data(("type", "dataBusy"), ("busy", false)));
-        }
-        await PauseReaderCacheMaintenanceAsync();
         try
         {
+            await PauseReaderCacheMaintenanceAsync();
             await _shell.EnsureBackupEncryptionAsync(token);
-            var lastProgressTicks = 0L;
-            var lastProgressMessage = string.Empty;
-            var lastProgressFraction = -1.0;
-            var lastIndeterminate = (bool?)null;
-            IProgress<AppBackupProgress> busyProgress = new DirectBackupProgress(update =>
-            {
-                var localized = UiText.Localize(update.Message);
-                var fraction = Math.Clamp(update.Fraction, 0, 1);
-                var nowTicks = Environment.TickCount64;
-                lock (progressGate)
-                {
-                    if (progressClosed) return;
-                    var stateChanged = lastIndeterminate != update.IsIndeterminate
-                        || !string.Equals(lastProgressMessage, localized, StringComparison.Ordinal)
-                        || fraction >= 1.0;
-                    var movedEnough = nowTicks - lastProgressTicks >= 60
-                        && (lastProgressFraction < 0 || Math.Abs(fraction - lastProgressFraction) >= 0.004);
-                    if (!stateChanged && !movedEnough) return;
-                    lastProgressTicks = nowTicks;
-                    lastProgressMessage = localized;
-                    lastProgressFraction = fraction;
-                    lastIndeterminate = update.IsIndeterminate;
-                }
-                Publish(Data(
-                    ("type", "dataBusy"),
-                    ("busy", true),
-                    ("message", localized),
-                    ("progress", update.IsIndeterminate ? null : (object?)fraction),
-                    ("completedBytes", update.CompletedBytes),
-                    ("totalBytes", update.TotalBytes),
-                    ("indeterminate", update.IsIndeterminate)));
-            });
             if (restore)
             {
                 files = await _shell.Services.ImportSource.PickFilesAsync(token);
                 if (files.Count == 0) return;
                 if (files.Count != 1) throw new InvalidOperationException(UiText.Get("请选择一个 .libzora 备份文件。"));
                 if (!await ConfirmAsync(UiText.Get("恢复 Libzora 备份"), UiText.Get("恢复将覆盖当前整个书库，包括书籍、封面和阅读记录。建议先导出备份。恢复成功后需要完全关闭并重新打开应用。"), UiText.Get("覆盖并恢复"))) return;
-                Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在恢复备份…")), ("indeterminate", true)));
-                await _shell.RestoreBackupAsync(files[0], token, busyProgress);
+                using var restoreProgress = new TransferProgress(UiText.Get("导入备份"), Path.GetFileName(files[0]), importing: true);
+                restoreProgress.Start(UiText.Get("正在恢复备份…"));
+                await _shell.RestoreBackupAsync(files[0], token, restoreProgress);
+                restoreProgress.Dispose();
+                PublishSuccessToast(UiText.Get("备份导入完成。"));
+                return;
+            }
+
+            var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
+            directory = Path.Combine(Path.GetTempPath(), "libzora-native-backup-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            var name = exportScope is null
+                ? UiText.Get("Libzora-备份-{0:yyyyMMdd-HHmmss}{1}", DateTime.Now, AppBackupService.FileExtension)
+                : $"Libzora-Cloud-{DateTime.Now:yyyyMMdd-HHmmss}.libzora";
+            var path = Path.Combine(directory, name);
+            using var exportProgress = new TransferProgress(UiText.Get("导出备份"), name);
+            exportProgress.Start(exportScope is not null ? UiText.Get("正在准备官方云备份…") : UiText.Get("正在导出备份…"));
+            if (exportScope is not null)
+            {
+                if (_shell.Modules.Sync.Service is not S3SyncService cloud)
+                    throw new InvalidOperationException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
+                var service = _shell.Modules.Accounts.Service;
+                var initialWindow = await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token);
+                if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token, exportProgress);
+                else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token, exportProgress);
+                // Recheck the exact account and active-vs-retention window immediately before sharing.
+                if (await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token) != initialWindow)
+                    throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
+                exportProgress.Dispose();
             }
             else
             {
-                Publish(Data(
-                    ("type", "dataBusy"),
-                    ("busy", true),
-                    ("message", exportScope is not null ? UiText.Get("正在准备官方云备份…") : UiText.Get("正在导出备份…")),
-                    ("indeterminate", true)));
-                directory = Path.Combine(Path.GetTempPath(), "libzora-native-backup-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(directory);
-                var path = Path.Combine(directory, UiText.Get("Libzora-备份-{0:yyyyMMdd-HHmmss}{1}", DateTime.Now, AppBackupService.FileExtension));
-                if (exportScope is not null)
-                {
-                    if (_shell.Modules.Sync.Service is not S3SyncService cloud)
-                        throw new InvalidOperationException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
-                    path = Path.Combine(directory, $"Libzora-Cloud-{DateTime.Now:yyyyMMdd-HHmmss}.libzora");
-                    var service = _shell.Modules.Accounts.Service;
-                    var initialWindow = await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token);
-                    if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token, busyProgress);
-                    else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token, busyProgress);
-                    // Recheck the exact account and active-vs-retention window before sharing.
-                    if (await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token) != initialWindow)
-                        throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
-                }
-                else await _shell.ExportBackupAsync(path, token, busyProgress);
-                CloseBusyProgress();
-                if (_shell.Services.FileShare is { } share && await share.ShareFileAsync(path))
-                    PublishSuccessToast(UiText.Get("备份已分享。"));
+                await _shell.ExportBackupAsync(path, token, exportProgress);
+                await exportProgress.FinishExportAsync(token);
             }
+            token.ThrowIfCancellationRequested();
+            if (await share.ShareFileAsync(path)) PublishSuccessToast(UiText.Get("备份导出完成。"));
         }
         finally
         {
-            CloseBusyProgress();
             _shell.Services.ImportSource.ReleaseFiles(files);
             await ResumeReaderCacheMaintenanceAsync();
             if (directory is not null)
@@ -671,11 +618,6 @@ internal sealed partial class IOSNativeFrontend
         var preview = await TxtToEpubService.PreviewAsync(pending.Path, rules, Number(args, "page"), 20, token);
         return Data(("chapterCount", preview.ChapterCount), ("detectedEncoding", preview.DetectedEncoding.ToString()),
             ("chapters", preview.Chapters.ToArray()), ("hasPreviousPage", preview.HasPreviousPage), ("hasNextPage", preview.HasNextPage));
-    }
-
-    private sealed class DirectBackupProgress(Action<AppBackupProgress> report) : IProgress<AppBackupProgress>
-    {
-        public void Report(AppBackupProgress value) => report(value);
     }
 }
 #endif

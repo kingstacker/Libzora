@@ -601,14 +601,6 @@ struct NativeBackupPage: View {
                 }.disabled(busy).accessibilityIdentifier("profile.backup.restore")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    if busy {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(L("正在处理…"))
-                        }
-                        .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
-                    }
                     Text(L("备份包含书库、阅读进度、书签与批注。导出与恢复都需要同步密钥；密钥不会写入备份。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
                         .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
@@ -656,6 +648,7 @@ struct NativeBackupPage: View {
     }
 
     private func run(_ restore: Bool) {
+        guard !busy, !store.dataBusy, !store.restartRequired else { return }
         busy = true
         store.perform { defer { busy = false }; try await store.command(restore ? "backup.restore" : "backup.export") }
     }

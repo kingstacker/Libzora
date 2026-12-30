@@ -58,6 +58,7 @@ struct NativeMaterials: View {
     var body: some View {
         let groups = self.groups
         let count = groups.reduce(0) { $0 + $1.records.count }
+        let canExport = NativeMaterialExportPolicy.canExport(count: count, loading: loading, busy: exporting || store.dataBusy)
         let books = Dictionary(store.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return ScrollView {
             VStack(spacing: 0) {
@@ -82,12 +83,15 @@ struct NativeMaterials: View {
                     } label: {
                         Text(L("导出"))
                             .font(NativeTheme.font(14))
+                            .foregroundStyle(canExport ? NativeTheme.ink : Color(uiColor: .tertiaryLabel))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 8)
                             .frame(minWidth: 44, minHeight: 44)
                     }
-                        .disabled(exporting || count == 0).accessibilityLabel(L("导出阅读资料"))
+                    .disabled(!canExport)
+                    .accessibilityLabel(L("导出阅读资料"))
+                    .accessibilityIdentifier("materials.export")
                 }.modifier(NativePageMasthead())
                 NativeFilterPicker(selection: $filter, options: [
                     ("all", L("全部"), ""), ("highlight", L("划线"), "highlighter"),
@@ -310,7 +314,9 @@ struct NativeMaterials: View {
         }
     }
     private func export(_ markdown: Bool) {
-        exporting = true; let ids = entries.filter(matches).map(\.id)
+        let ids = entries.filter(matches).map(\.id)
+        guard NativeMaterialExportPolicy.canExport(count: ids.count, loading: loading, busy: exporting || store.dataBusy) else { return }
+        exporting = true
         store.perform { defer { exporting = false }; try await store.command("materials.export", ["ids": ids, "markdown": markdown]) }
     }
 }

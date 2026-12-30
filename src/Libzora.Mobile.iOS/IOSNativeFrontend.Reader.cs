@@ -214,6 +214,10 @@ internal sealed partial class IOSNativeFrontend
                     if (string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
                         reader.NativeSetMangaAutoScroll(Flag(args, "enabled"));
                     break;
+                case "reader.autoScroll":
+                    if (string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        await reader.NativeSetAutoScrollAsync(Flag(args, "enabled"));
+                    break;
                 case "reader.seek": await reader.NativeSeekAsync(args.GetProperty("progress").GetDouble()); break;
                 case "reader.bookmark": await reader.ToggleBookmarkAsync(); break;
                 case "reader.search": return await reader.NativeSearchAsync(Text(args, "query"), session.Token);

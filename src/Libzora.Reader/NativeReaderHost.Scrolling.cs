@@ -241,7 +241,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     /// <summary>Scrolls the continuous surface by wheel/keyboard pixels.</summary>
     public void ScrollByPixel(double delta)
     {
-        SetMangaAutoScroll(false);
+        SetAutoScroll(false);
         ScrollByPixelCore(delta, userInitiated: false);
     }
 
@@ -302,7 +302,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         InvalidateVisual();
         if (_settings.MangaMode)
         {
-            var sliceStep = IsWebtoonScroll ? Math.Max(1, ScrollPageHeight * 0.5) : Math.Max(1, ScrollPageHeight);
+            var sliceStep = IsWebtoonScroll ? Math.Max(1, ScrollPageHeight * 0.4) : Math.Max(1, ScrollPageHeight);
             var slice = (int)Math.Floor(next / sliceStep);
             if (slice != _lastPrefetchedSlice)
             {

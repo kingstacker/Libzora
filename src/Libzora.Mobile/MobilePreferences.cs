@@ -184,6 +184,7 @@ public sealed record MobilePreferences
     /// <summary>Vertical right-to-left typesetting, the traditional CJK layout.</summary>
     public bool ReaderVerticalWriting { get; init; }
     public int ReaderFlowMode { get; init; } = 1;
+    public int ReaderAutoScrollSpeed { get; init; } = 40;
     public bool ReaderTwoPageInLandscape { get; init; } = true;
     public MobilePageAnimation ReaderPageAnimation { get; init; } = MobilePageAnimation.Push;
     public MobileReaderProgressDisplay ReaderProgressDisplay { get; init; } = MobileReaderProgressDisplay.Pages;

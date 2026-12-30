@@ -1946,19 +1946,23 @@ final class NativeFrontendTests: XCTestCase {
         openNativeFixtureTextPage()
         app.buttons["reader.排版"].tap()
         let spacing = app.segmentedControls["typography.spacing"]
-        let animation = app.segmentedControls["typography.animation"]
+        let flow = app.segmentedControls["typography.flowMode"]
         XCTAssertTrue(spacing.waitForExistence(timeout: 10))
-        XCTAssertTrue(animation.isHittable)
-        XCTAssertEqual(spacing.frame.minX, animation.frame.minX, accuracy: 1)
-        XCTAssertEqual(spacing.frame.maxX, animation.frame.maxX, accuracy: 1)
+        XCTAssertTrue(flow.isHittable)
+        XCTAssertEqual(spacing.frame.minX, flow.frame.minX, accuracy: 1)
+        XCTAssertEqual(spacing.frame.maxX, flow.frame.maxX, accuracy: 1)
         XCTAssertEqual(spacing.buttons.allElementsBoundByIndex.map(\.label), ["紧凑", "舒适", "宽松"])
-        XCTAssertTrue(app.buttons["typography.advanced"].isHittable)
+        XCTAssertEqual(flow.buttons.allElementsBoundByIndex.map(\.label), ["翻页", "滚动"])
+        XCTAssertTrue(app.buttons["typography.autoScroll"].exists)
+        XCTAssertTrue(app.buttons["typography.mangaMode"].isHittable)
         XCTAssertFalse(app.segmentedControls["typography.mode"].exists)
-        XCTAssertFalse(app.segmentedControls["typography.flowMode"].exists)
-        XCTAssertEqual(animation.buttons.allElementsBoundByIndex.map(\.label), ["无", "淡入", "平移", "仿真"])
-        app.buttons["typography.advanced"].tap()
-        XCTAssertTrue(app.segmentedControls["typography.flowMode"].waitForExistence(timeout: 10))
-        XCTAssertFalse(animation.isHittable)
+        let scroll = app.scrollViews["typography.scroll"]
+        let advanced = app.buttons["typography.advanced"]
+        for _ in 0..<4 where !advanced.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(advanced.isHittable)
+        advanced.tap()
+        XCTAssertTrue(app.segmentedControls["typography.mode"].waitForExistence(timeout: 10))
+        XCTAssertFalse(flow.isHittable)
         app.buttons["advancedTypography.done"].tap()
         app.buttons["typography.done"].tap()
         app.buttons["reader.close"].tap()
@@ -1974,11 +1978,9 @@ final class NativeFrontendTests: XCTestCase {
             let position = app.staticTexts["reader.position"]
             XCTAssertTrue(toggleReaderChrome(until: typography))
             typography.tap()
-            app.buttons["typography.advanced"].tap()
             XCTAssertTrue(flow.waitForExistence(timeout: 10))
             let originalFlow = flow.buttons["滚动"].isSelected ? "滚动" : "翻页"
             flow.buttons["翻页"].tap()
-            app.buttons["advancedTypography.done"].tap()
             let originalFont = font.label
             let originalScale = scale.label
             app.buttons["typography.done"].tap()
@@ -2006,9 +2008,7 @@ final class NativeFrontendTests: XCTestCase {
             typography.tap()
             XCTAssertEqual(font.label, originalFont, "Language-aware typography must not replace the chosen font.")
             XCTAssertEqual(scale.label, originalScale, "Language-aware typography must not reset the chosen size.")
-            app.buttons["typography.advanced"].tap()
             flow.buttons[originalFlow].tap()
-            app.buttons["advancedTypography.done"].tap()
             app.buttons["typography.done"].tap()
             app.buttons["reader.close"].tap()
             let backToLibrary = app.buttons["book.back"]
@@ -2067,14 +2067,10 @@ final class NativeFrontendTests: XCTestCase {
         try openBook(containing: "Native UI EPUB")
         app.buttons["reader.排版"].tap()
         func switchFormat() {
-            app.buttons["typography.advanced"].tap()
-            let list = app.descendants(matching: .any)["advancedTypography.list"].firstMatch
-            XCTAssertTrue(list.waitForExistence(timeout: 10))
             let mode = app.buttons["typography.mangaMode"]
-            for _ in 0..<8 where !mode.isHittable { list.swipeUp() }
+            XCTAssertTrue(mode.waitForExistence(timeout: 10))
             XCTAssertTrue(mode.isHittable)
             mode.tap()
-            XCTAssertTrue(waitUntil { !list.exists })
         }
         switchFormat()
         let direction = app.segmentedControls["typography.mangaDirection"]
@@ -2083,6 +2079,7 @@ final class NativeFrontendTests: XCTestCase {
         let original = direction.buttons.allElementsBoundByIndex.first(where: { $0.isSelected })?.label ?? "左开"
         direction.buttons["条漫"].tap()
         XCTAssertTrue(waitUntil { !self.app.segmentedControls["typography.mangaFitMode"].exists })
+        XCTAssertTrue(app.buttons["typography.autoScroll"].waitForExistence(timeout: 10))
         direction.buttons[original].tap()
         switchFormat()
         XCTAssertTrue(app.segmentedControls["typography.paper"].waitForExistence(timeout: 10))
@@ -2196,14 +2193,12 @@ final class NativeFrontendTests: XCTestCase {
                       "Font did not change: before=\(initialScale)% expected=\(expectedScale)% actual=\(fontScale.label); \(fontButton.debugDescription)")
         attachScreenshot("阅读设置")
 
-        app.buttons["typography.advanced"].tap()
         let flow = app.segmentedControls["typography.flowMode"]
         XCTAssertTrue(flow.waitForExistence(timeout: 10))
         XCTAssertTrue(flow.isHittable)
         let newFlow = flow.buttons["翻页"].isSelected ? "滚动" : "翻页"
         flow.buttons[newFlow].tap()
         XCTAssertTrue(flow.buttons[newFlow].isSelected)
-        app.buttons["advancedTypography.done"].tap()
         app.buttons["typography.done"].tap()
         XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 10))
         app.buttons["reader.close"].tap()
@@ -2213,7 +2208,6 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["reader.排版"].tap()
         XCTAssertTrue(app.segmentedControls["typography.paper"].buttons[newPaper].isSelected)
         XCTAssertEqual(app.staticTexts["typography.fontScale"].label, "\(expectedScale)%")
-        app.buttons["typography.advanced"].tap()
         XCTAssertTrue(flow.waitForExistence(timeout: 10))
         XCTAssertTrue(flow.buttons[newFlow].isSelected)
     }
@@ -2224,13 +2218,13 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["reader.显示"].tap()
         XCTAssertTrue(app.segmentedControls["typography.pdfDisplayMode"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.segmentedControls["typography.pdfFitMode"].isHittable)
+        XCTAssertTrue(app.buttons["typography.pdfRotate"].exists)
         XCTAssertFalse(app.segmentedControls["typography.spacing"].exists)
         assertCompactTypographyPanel()
         XCTAssertFalse(app.buttons["reader.bookmark"].isHittable)
         attachScreenshot("PDF 显示设置")
         app.buttons["typography.advanced"].tap()
         XCTAssertTrue(app.segmentedControls["typography.pdfZoom"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["typography.pdfRotate"].isHittable)
         XCTAssertFalse(app.segmentedControls["typography.mode"].exists)
     }
 

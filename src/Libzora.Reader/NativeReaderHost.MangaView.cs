@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Threading;
 using SkiaSharp;
 
@@ -8,11 +9,17 @@ namespace Libzora;
 public sealed partial class NativeReaderHost
 {
     public event Action<double>? MangaZoomChanged;
+    public event Action<bool>? AutoScrollChanged;
     public event Action<bool>? MangaAutoScrollChanged;
-    public bool IsMangaAutoScrolling => _mangaTimer?.IsEnabled == true;
-    private DispatcherTimer? _mangaTimer;
-    private long _mangaTick;
-    private long _mangaEdgeSince;
+    public bool IsAutoScrolling => _autoScrollActive;
+    public bool IsMangaAutoScrolling => _autoScrollActive && _settings.MangaMode;
+    public bool CanContinueAutoScrollPastEnd { get; set; }
+    private bool _autoScrollActive;
+    private long _autoScrollGeneration;
+    private DispatcherTimer? _autoScrollTimer;
+    private long _autoScrollTick;
+    private long _autoScrollLastFrameTick;
+    private long _autoScrollEdgeSince;
 
     // Fit is a display transform, independent of manual zoom. It never changes
     // page count or turns an especially tall image into multiple logical pages.
@@ -73,7 +80,7 @@ public sealed partial class NativeReaderHost
             ? Math.Clamp(_settings.MangaZoom, 1, 4) : 1;
         if (_mangaZoom <= 1.01) _mangaZoom = 1;
         ResetMangaPan();
-        if (!IsScroll || !_settings.MangaMode || _mangaZoom > 1) SetMangaAutoScroll(false);
+        if (!IsScroll || (_settings.MangaMode && _mangaZoom > 1)) SetAutoScroll(false);
     }
 
     private void ResetMangaPan()
@@ -107,7 +114,7 @@ public sealed partial class NativeReaderHost
 
     private void PublishMangaZoom()
     {
-        SetMangaAutoScroll(false);
+        SetAutoScroll(false);
         _settings = _settings with { MangaZoom = _mangaZoom };
         RememberMangaPan();
         Emit(new { type = "mangaZoom", zoom = _mangaZoom });
@@ -137,49 +144,81 @@ public sealed partial class NativeReaderHost
     }
 
     // A timer belongs to a live reading session, never to saved book settings.
-    public void SetMangaAutoScroll(bool enabled)
+    public void SetMangaAutoScroll(bool enabled) => SetAutoScroll(enabled && _settings.MangaMode);
+
+    public void SetAutoScroll(bool enabled)
     {
-        enabled &= !_disposed && _settings.MangaMode && IsScroll && _mangaZoom <= 1.01;
-        if (enabled == IsMangaAutoScrolling) return;
+        enabled &= !_disposed && IsScroll && (!_settings.MangaMode || _mangaZoom <= 1.01);
+        if (enabled == _autoScrollActive) return;
+        var generation = ++_autoScrollGeneration;
+        _autoScrollActive = enabled;
         if (enabled)
         {
-            _mangaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000d / 30) };
-            _mangaTimer.Tick += AdvanceMangaScroll;
-            _mangaTick = Stopwatch.GetTimestamp();
-            _mangaEdgeSince = 0;
-            _mangaTimer.Start();
+            var now = Stopwatch.GetTimestamp();
+            _autoScrollTick = now;
+            _autoScrollEdgeSince = 0;
+            var topLevel = TopLevel.GetTopLevel(this);
+            _autoScrollLastFrameTick = topLevel is not null ? now : 0;
+            void OnFrame(TimeSpan _)
+            {
+                if (generation != _autoScrollGeneration || _disposed || !_autoScrollActive) return;
+                _autoScrollLastFrameTick = Stopwatch.GetTimestamp();
+                AdvanceAutoScroll();
+                if (generation == _autoScrollGeneration && _autoScrollActive)
+                    topLevel?.RequestAnimationFrame(OnFrame);
+            }
+            _autoScrollTimer ??= new DispatcherTimer(DispatcherPriority.Render);
+            _autoScrollTimer.Stop();
+            _autoScrollTimer.Interval = TimeSpan.FromMilliseconds(topLevel is not null ? 32 : 16);
+            _autoScrollTimer.Tick -= OnAutoScrollTimer;
+            _autoScrollTimer.Tick += OnAutoScrollTimer;
+            _autoScrollTimer.Start();
+            topLevel?.RequestAnimationFrame(OnFrame);
         }
-        else if (_mangaTimer is { } timer)
+        else if (_autoScrollTimer is { } timer)
         {
             timer.Stop();
-            timer.Tick -= AdvanceMangaScroll;
-            _mangaTimer = null;
+            timer.Tick -= OnAutoScrollTimer;
+            _autoScrollTimer = null;
+            _autoScrollLastFrameTick = 0;
         }
-        MangaAutoScrollChanged?.Invoke(enabled);
+        AutoScrollChanged?.Invoke(enabled);
+        MangaAutoScrollChanged?.Invoke(enabled && _settings.MangaMode);
     }
 
-    private void AdvanceMangaScroll(object? sender, EventArgs args)
+    private void OnAutoScrollTimer(object? sender, EventArgs args)
     {
-        if (!IsMangaAutoScrolling) return;
-        if (_disposed || !IsEffectivelyVisible || !_settings.MangaMode || !IsScroll || _pointerDown)
+        if (!_autoScrollActive) return;
+        if (_autoScrollLastFrameTick > 0
+            && Stopwatch.GetElapsedTime(_autoScrollLastFrameTick, Stopwatch.GetTimestamp()).TotalSeconds < 0.050)
+            return;
+        AdvanceAutoScroll();
+    }
+
+    private void AdvanceAutoScroll()
+    {
+        if (!_autoScrollActive) return;
+        if (_disposed || !IsEffectivelyVisible || !IsScroll || _pointerDown
+            || (_settings.MangaMode && _mangaZoom > 1.01))
         {
-            SetMangaAutoScroll(false);
+            SetAutoScroll(false);
             return;
         }
         var now = Stopwatch.GetTimestamp();
-        var seconds = Math.Min(0.1, Stopwatch.GetElapsedTime(_mangaTick, now).TotalSeconds);
-        _mangaTick = now;
+        var seconds = Math.Min(0.1, Stopwatch.GetElapsedTime(_autoScrollTick, now).TotalSeconds);
+        _autoScrollTick = now;
         if (_composePending || IsContinuousScrollHandoffPending || _layout is null) return;
         var atEnd = _layout.IsComplete && !HasNextContinuousPreview && _scrollOffset >= MaxScrollOffset - 0.01;
-        if (!atEnd) _mangaEdgeSince = 0;
-        else if (string.IsNullOrEmpty(_scrollNextChapterPath)
-            || (_mangaEdgeSince != 0 && Stopwatch.GetElapsedTime(_mangaEdgeSince, now).TotalSeconds > 2))
+        if (!atEnd) _autoScrollEdgeSince = 0;
+        else if ((string.IsNullOrEmpty(_scrollNextChapterPath) && !CanContinueAutoScrollPastEnd)
+            || (_autoScrollEdgeSince != 0 && Stopwatch.GetElapsedTime(_autoScrollEdgeSince, now).TotalSeconds > 2))
         {
-            SetMangaAutoScroll(false);
+            SetAutoScroll(false);
             return;
         }
-        else if (_mangaEdgeSince != 0) return;
-        else _mangaEdgeSince = now;
-        ScrollByPixelCore(seconds * Math.Clamp(_settings.MangaAutoScrollSpeed, 10, 200), userInitiated: true);
+        else if (_autoScrollEdgeSince != 0) return;
+        else _autoScrollEdgeSince = now;
+        var configuredSpeed = _settings.MangaMode ? _settings.MangaAutoScrollSpeed : _settings.AutoScrollSpeed;
+        ScrollByPixelCore(seconds * Math.Clamp(configuredSpeed, 10, 200), userInitiated: true);
     }
 }

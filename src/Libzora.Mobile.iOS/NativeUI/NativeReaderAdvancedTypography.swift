@@ -61,19 +61,6 @@ struct NativeReaderAdvancedTypography: View {
                 else if isManga { mangaOptions }
                 else { proseOptions }
                 displayOptions
-                if !isPdf {
-                    Section {
-                        Button {
-                            var value = store.preferences
-                            value.mangaMode = !isManga
-                            store.setPreferences(value)
-                            close()
-                        } label: {
-                            Label(isManga ? L("切换到正文模式") : L("切换到漫画模式"),
-                                  systemImage: isManga ? "text.alignleft" : "photo")
-                        }.accessibilityIdentifier("typography.mangaMode")
-                    }
-                }
             }
             .listStyle(.insetGrouped)
             .accessibilityIdentifier("advancedTypography.list")
@@ -93,13 +80,6 @@ struct NativeReaderAdvancedTypography: View {
     }
 
     @ViewBuilder private var proseOptions: some View {
-        Section {
-            row(L("阅读方式")) {
-                Picker(L("阅读方式"), selection: preference(\.readerFlowMode)) {
-                    Text(L("翻页")).tag(1); Text(L("滚动")).tag(0)
-                }.disabled(store.preferences.readerVerticalWriting).accessibilityIdentifier("typography.flowMode")
-            }
-        }
         Section(header: Text(L("段落与间距"))) {
             row(L("排版模式")) {
                 Picker(L("排版模式"), selection: preference(\.readerTypographyMode)) {
@@ -136,15 +116,6 @@ struct NativeReaderAdvancedTypography: View {
             }
         }
         Section(header: Text(L("混排与分页"))) {
-            row(L("排版方向")) {
-                Picker(L("排版方向"), selection: automatic(\.readerVerticalWriting, \.readerAutomaticDirection)) {
-                    Text(L("自动")).tag(-1); Text(L("横排")).tag(0); Text(L("竖排")).tag(1)
-                }.accessibilityIdentifier("typography.direction")
-            }
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                toggle(L("横屏双栏"), \.readerTwoPageInLandscape, "twoColumn")
-                    .disabled(store.preferences.readerVerticalWriting || store.preferences.readerFlowMode == 0)
-            }
             Button { latinFontPicker = true } label: {
                 HStack {
                     Text(L("英文字体"))
@@ -161,23 +132,17 @@ struct NativeReaderAdvancedTypography: View {
 
     private var pdfOptions: some View {
         Section(header: Text(L("显示设置"))) {
-            toggle(L("自动裁边"), \.pdfAutoCrop, "pdfAutoCrop")
             row(L("缩放")) {
                 Picker(L("缩放"), selection: preference(\.pdfZoom)) {
                     Text(L("1 倍")).tag(1.0); Text(L("1.5 倍")).tag(1.5)
                     Text(L("2 倍")).tag(2.0); Text(L("3 倍")).tag(3.0)
                 }.accessibilityIdentifier("typography.pdfZoom")
             }
-            Button { store.perform { try await store.command("reader.pdfRotate") } } label: {
-                Label(L("顺时针旋转 90°"), systemImage: "rotate.right")
-            }.accessibilityIdentifier("typography.pdfRotate")
         }
     }
 
     private var mangaOptions: some View {
         Section(header: Text(L("显示设置"))) {
-            toggle(L("自动裁边"), \.mangaAutoCrop, "mangaAutoCrop")
-            toggle(L("纯黑背景"), \.mangaBlackBackground, "mangaBlackBg")
             mangaDisplaySettings
         }
     }

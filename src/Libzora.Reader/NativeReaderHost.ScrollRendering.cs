@@ -124,7 +124,7 @@ public sealed partial class NativeReaderHost
         {
             ReaderCacheMode.Compact => Math.Min(rows * bytes, 16L * MiB),
             ReaderCacheMode.Performance => NativeReaderScrollTileCache.DefaultBudget,
-            _ => Math.Min((rows + 2) * bytes, (UseCachedScrollRendering ? 24L : 32L) * MiB)
+            _ => Math.Min((rows + (IsWebtoonScroll ? 4 : 2)) * bytes, (UseCachedScrollRendering ? 32L : 32L) * MiB)
         };
         if (rows * bytes > budget) return false;
         _scrollTiles ??= new NativeReaderScrollTileCache();
@@ -237,7 +237,7 @@ public sealed partial class NativeReaderHost
         {
             _scrollTilePrewarmTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                Interval = TimeSpan.FromMilliseconds(260)
+                Interval = TimeSpan.FromMilliseconds(IsWebtoonScroll ? 140 : 260)
             };
             _scrollTilePrewarmTimer.Tick += (_, _) =>
             {

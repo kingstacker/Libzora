@@ -25,6 +25,7 @@ public sealed record NativeReaderState(
     public bool IsManga { get; init; }
     public bool IsMangaVerticalScroll { get; init; }
     public bool IsMangaAutoScrolling { get; init; }
+    public bool IsAutoScrolling { get; init; }
     public bool PresentationFrameReady { get; init; }
     public long PresentationFrameRevision { get; init; }
     public int SpeechSegmentIndex { get; init; }
@@ -350,6 +351,7 @@ public partial class ReaderPage
             IsManga = IsMangaMode,
             IsMangaVerticalScroll = IsMangaVerticalScroll,
             IsMangaAutoScrolling = IsMangaVerticalScroll && _readerHost is NativeReaderHost { IsMangaAutoScrolling: true },
+            IsAutoScrolling = IsContinuousVerticalScroll && _readerHost is NativeReaderHost { IsAutoScrolling: true },
             SpeechSegmentIndex = hideSpeechControls ? 0 : (_tts?.SegmentIndex ?? 0),
             SpeechSegmentCount = hideSpeechControls ? 0 : (_tts?.SegmentCount ?? 0),
             SpeechSpeed = _speechSpeed,
@@ -459,7 +461,38 @@ public partial class ReaderPage
         host.SetMangaAutoScroll(enabled);
     }
 
-    private void OnMangaAutoScrollChanged(bool enabled) => NotifyNativeState();
+    public async Task NativeSetAutoScrollAsync(bool enabled)
+    {
+        if (_disposed || !_ready || _isPdf || _readerHost is not NativeReaderHost host) return;
+        if (!enabled)
+        {
+            StopScrollInertia();
+            host.SetAutoScroll(false);
+            return;
+        }
+        if (!_isReaderForeground) return;
+        if (IsMangaMode)
+        {
+            if (!IsMangaVerticalScroll) return;
+            StopScrollInertia();
+            if (host.MangaZoom > 1.01) host.ResetMangaZoom();
+            host.SetAutoScroll(true);
+            return;
+        }
+        if (_layout.VerticalWriting) return;
+        if (!IsEpubScrollMode)
+        {
+            _shell.Preferences.Update(value => value with { ReaderFlowMode = 0 });
+            await ApplyReaderSettingsAsync();
+            if (_disposed || !_ready || !_isReaderForeground || _isPdf || IsMangaMode || !IsEpubScrollMode) return;
+            if (_readerHost is not NativeReaderHost updatedHost) return;
+            host = updatedHost;
+        }
+        StopScrollInertia();
+        host.SetAutoScroll(true);
+    }
+
+    private void OnAutoScrollChanged(bool enabled) => NotifyNativeState();
 
     public Task NativeSeekAsync(double percent)
     {

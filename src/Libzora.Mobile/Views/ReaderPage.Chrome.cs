@@ -332,11 +332,12 @@ public partial class ReaderPage
     {
         // These display-only changes do not alter pagination. Keep exact counts (or
         // their pending worker) rather than falling back to byte estimates after a pinch.
-        if (layout.MangaMode && _bookPageCountLayout == _layout && layout == (_layout with
+        if (_bookPageCountLayout == _layout && layout == (_layout with
             {
                 MangaZoom = layout.MangaZoom, MangaFitMode = layout.MangaFitMode,
                 MangaContrast = layout.MangaContrast, MangaSharpness = layout.MangaSharpness,
-                MangaAutoScrollSpeed = layout.MangaAutoScrollSpeed
+                MangaAutoScrollSpeed = layout.MangaAutoScrollSpeed,
+                AutoScrollSpeed = layout.AutoScrollSpeed
             }))
             _bookPageCountLayout = layout;
         _layout = layout;

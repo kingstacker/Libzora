@@ -36,7 +36,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        SetMangaAutoScroll(false);
+        SetAutoScroll(false);
         // Only a genuine double-click supersedes the deferred first click.
         // Cancelling on every press swallowed the first of two independent
         // single clicks that happened to land within the double-click window.
@@ -459,7 +459,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
-        SetMangaAutoScroll(false);
+        SetAutoScroll(false);
         _longPress.Cancel();
         CancelPendingPageClick();
         _lastImageTapAt = DateTimeOffset.MinValue;
@@ -514,7 +514,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        SetMangaAutoScroll(false);
+        SetAutoScroll(false);
         _longPress.Cancel();
         CancelPendingPageClick();
         _lastImageTapAt = DateTimeOffset.MinValue;

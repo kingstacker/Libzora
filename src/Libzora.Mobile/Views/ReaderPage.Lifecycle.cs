@@ -90,8 +90,8 @@ public partial class ReaderPage
                 {
                     epub.LayoutCompleted -= OnReaderLayoutCompleted;
                     epub.MangaZoomChanged -= OnMangaZoomChanged;
-                    epub.MangaAutoScrollChanged -= OnMangaAutoScrollChanged;
-                    epub.SetMangaAutoScroll(false);
+                    epub.AutoScrollChanged -= OnAutoScrollChanged;
+                    epub.SetAutoScroll(false);
                     epub.SetAnnotations([]);
                     epub.SetPreviewAnnotations([]);
                 }
@@ -121,7 +121,7 @@ public partial class ReaderPage
     {
         var now = DateTimeOffset.UtcNow;
         _isReaderForeground = false;
-        NativeSetMangaAutoScroll(false);
+        if (_readerHost is NativeReaderHost autoScrollingHost) autoScrollingHost.SetAutoScroll(false);
         CancelActiveTransition();
         CancelSurfaceGesture(clearTouches: true);
         (_readerHost as NativePdfReaderHost)?.CancelPointerInteraction();

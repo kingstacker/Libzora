@@ -75,9 +75,9 @@ public partial class MainWindow
     {
         if (e.GetCurrentPoint(ReaderProgressSlider).Properties.IsLeftButtonPressed)
         {
+            _readerAutoScrollHost?.SetAutoScroll(false);
             if (IsReaderMangaMode)
             {
-                _readerMangaHost?.SetMangaAutoScroll(false);
                 _mangaDragCounts = GetMangaProgressCounts().ToArray();
                 _mangaDragDocument = _readerDocument;
                 _mangaDragMoved = false;
@@ -222,6 +222,9 @@ public partial class MainWindow
             ReaderLineHeightSlider.Value = baseLayout.LineHeight;
             ReaderMaxWidthSlider.Value = baseLayout.MaxWidth;
             ReaderBodyPaddingSlider.Value = baseLayout.BodyPadding;
+            ReaderProseAutoScrollSpeedSlider.Value = Math.Clamp(baseLayout.AutoScrollSpeed, 10, 200);
+            ReaderProseAutoScrollPanel.IsEnabled = !baseLayout.VerticalWriting;
+            ReaderProseAutoScrollPanel.Opacity = baseLayout.VerticalWriting ? 0.5 : 1;
             ReaderTypographySmartOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Smart;
             ReaderTypographyOriginalOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Original;
             ReaderTypographyCleanOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Clean;
@@ -298,7 +301,10 @@ public partial class MainWindow
         && ReaderParagraphIndentCheck is not null
         && ReaderHyphenationCheck is not null
         && ReaderCjkLatinSpacingCheck is not null
-        && ReaderAvoidWidowsCheck is not null;
+        && ReaderAvoidWidowsCheck is not null
+        && ReaderProseAutoScrollPanel is not null
+        && ReaderProseAutoScrollButton is not null
+        && ReaderProseAutoScrollSpeedSlider is not null;
 
     private bool _suppressReaderLayoutChange;
     private CancellationTokenSource? _readerLayoutApplyCancellation;
@@ -312,7 +318,8 @@ public partial class MainWindow
             FontScale = ReaderFontScaleSlider.Value,
             LineHeight = ReaderLineHeightSlider.Value,
             MaxWidth = ReaderMaxWidthSlider.Value,
-            BodyPadding = ReaderBodyPaddingSlider.Value
+            BodyPadding = ReaderBodyPaddingSlider.Value,
+            AutoScrollSpeed = (int)Math.Round(ReaderProseAutoScrollSpeedSlider.Value)
         });
     }
 
@@ -364,7 +371,10 @@ public partial class MainWindow
     private void ReaderVerticalWritingCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()) return;
-        ScheduleReaderLayoutApply(_readerBaseLayout with { VerticalWriting = ReaderVerticalWritingCheck.IsChecked == true }, immediate: true);
+        var vertical = ReaderVerticalWritingCheck.IsChecked == true;
+        ReaderProseAutoScrollPanel.IsEnabled = !vertical;
+        ReaderProseAutoScrollPanel.Opacity = vertical ? 0.5 : 1;
+        ScheduleReaderLayoutApply(_readerBaseLayout with { VerticalWriting = vertical }, immediate: true);
     }
 
     private void ReaderParagraphIndentCheck_IsCheckedChanged(object? sender, RoutedEventArgs e)
@@ -476,6 +486,7 @@ public partial class MainWindow
         ReaderLineHeightValueText.Text = ReaderLineHeightSlider.Value.ToString("0.00");
         ReaderMaxWidthValueText.Text = $"{ReaderMaxWidthSlider.Value:0} px";
         ReaderBodyPaddingValueText.Text = $"{ReaderBodyPaddingSlider.Value:0} px";
+        ReaderProseAutoScrollSpeedValue.Text = $"{(int)Math.Round(ReaderProseAutoScrollSpeedSlider.Value)}";
     }
 
     private void SelectReaderFontFamily(string family)

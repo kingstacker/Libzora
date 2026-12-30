@@ -27,6 +27,7 @@ public partial class ReaderPage : UserControl
 {
     private const double SwipeDistance = 44;
     private const double TapSlop = 12;
+    private const double VerticalScrollSlop = 5;
     private const double SwipeDominance = 1.3;
     private const string PdfPageChapterPrefix = "pdf:page:";
     private static readonly TimeSpan LongPressDelay = TimeSpan.FromMilliseconds(450);
@@ -268,6 +269,7 @@ public partial class ReaderPage : UserControl
             MangaContrast = mangaMode ? preferences.MangaContrast : 100,
             MangaSharpness = mangaMode ? preferences.MangaSharpness : 0,
             MangaAutoScrollSpeed = verticalScrollManga ? preferences.MangaAutoScrollSpeed : 40,
+            AutoScrollSpeed = preferences.ReaderAutoScrollSpeed,
             MangaZoom = mangaMode ? preferences.MangaZoom : 1
         });
         // Applied after Normalize: a phone reads better with a narrower column

@@ -101,12 +101,12 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
         var visiblePathCount = paths.Count;
         var rapid = manga && UpdateMangaMotion(pageHeight);
-        limit = Math.Min(limit, visiblePathCount + (rapid ? 6 : 4));
+        limit = Math.Min(limit, visiblePathCount + (IsWebtoonScroll ? (rapid ? 10 : 6) : (rapid ? 6 : 4)));
         if (!PowerSavingMode && !SuspendCacheWarmup)
         {
             if (IsScroll)
             {
-                var ahead = (rapid ? 2.5 : 1.2) * pageHeight;
+                var ahead = (IsWebtoonScroll ? (rapid ? 3.5 : 2.2) : (rapid ? 2.5 : 1.2)) * pageHeight;
                 if (_imageScrollDirection > 0) AddBand(bottom, bottom + ahead, false);
                 else AddBand(top - ahead, top, true);
             }

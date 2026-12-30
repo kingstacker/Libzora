@@ -34,7 +34,7 @@ public partial class ReaderPage
     {
         var now = Stopwatch.GetTimestamp();
         var age = _lastDragTicks > 0 ? (now - _lastDragTicks) / (double)Stopwatch.Frequency : 0;
-        var velocity = MobileReaderScrollPhysics.ReleaseVelocity(_dragVelocityY, age, amplifyDrag: IsEpubScrollMode);
+        var velocity = MobileReaderScrollPhysics.ReleaseVelocity(_dragVelocityY, age, amplifyDrag: IsContinuousVerticalScroll);
         if (velocity == 0)
         {
             FlushScrollPositionPresentation(notifyNative: true);
@@ -84,7 +84,7 @@ public partial class ReaderPage
         var ticks = Stopwatch.GetTimestamp();
         var elapsed = (ticks - _scrollInertiaLastTicks) / (double)Stopwatch.Frequency;
         _scrollInertiaLastTicks = ticks;
-        var step = MobileReaderScrollPhysics.Advance(_scrollInertiaVelocityY, elapsed, prose: IsEpubScrollMode);
+        var step = MobileReaderScrollPhysics.Advance(_scrollInertiaVelocityY, elapsed, prose: IsContinuousVerticalScroll);
         _scrollInertiaVelocityY = step.Velocity;
         scrollHost.ScrollByPixel(step.Distance);
         if (Math.Abs(_scrollInertiaVelocityY) < MobileReaderScrollPhysics.StopVelocity)

@@ -185,4 +185,35 @@ public sealed partial class ReaderPageTransitionTests
         Assert.Equal(new[] { true, false, true, false, true, false }, changes);
         return true;
     }, CancellationToken.None);
+
+    [Fact]
+    public Task ProseAutoScrollSwitchesToScrollModeAdvancesAndStopsOnManualInput() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([60], flow: 1, webtoon: false);
+        var host = f.Host;
+        var reader = f.Reader;
+        Assert.True(host.IsPaginated);
+        var changes = new List<bool>();
+        host.AutoScrollChanged += changes.Add;
+
+        var shell = GetField<MobileShell>(reader, "_shell");
+        shell.Preferences.Update(value => value with { ReaderAutoScrollSpeed = 120 });
+        await reader.NativeSetAutoScrollAsync(true);
+        Assert.False(host.IsPaginated);
+        Assert.True(host.IsAutoScrolling);
+        Assert.False(host.IsMangaAutoScrolling);
+        Assert.True(reader.GetNativeState().IsAutoScrolling);
+        await WaitUntil(() => host.GetScrollState().Position > 2);
+
+        host.ScrollByPixel(15);
+        Assert.False(host.IsAutoScrolling);
+        Assert.False(reader.GetNativeState().IsAutoScrolling);
+
+        await reader.NativeSetAutoScrollAsync(true);
+        Assert.True(host.IsAutoScrolling);
+        await reader.PauseAsync();
+        Assert.False(host.IsAutoScrolling);
+        Assert.Equal(new[] { true, false, true, false }, changes);
+        return true;
+    }, CancellationToken.None);
 }

@@ -1164,5 +1164,7 @@
   "前往下次位置": "Go forward",
   "轻点页面添加批注，点此取消": "Tap the page to add a note. Tap here to cancel.",
   "删除批注": "Delete annotation",
-  "应用": "Apply"
+  "应用": "Apply",
+  "开始滚动": "Start Scrolling",
+  "页面方向": "Page Rotation"
 }

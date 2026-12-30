@@ -234,7 +234,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public NativeReaderHost()
     {
         Focusable = true;
-        DetachedFromVisualTree += (_, _) => SetMangaAutoScroll(false);
+        DetachedFromVisualTree += (_, _) => SetAutoScroll(false);
         ClipToBounds = true;
         ScrollBarAutoHide.SetIsEnabled(_scrollBar, true);
         ReadyTask = _readyTcs.Task;
@@ -243,7 +243,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _scrollBar.Scroll += (_, args) =>
         {
             if (_suppressScrollBarSync) return;
-            SetMangaAutoScroll(false);
+            SetAutoScroll(false);
             _suppressScrollBarSync = true;
             try
             {
@@ -305,7 +305,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     public void Stop()
     {
-        SetMangaAutoScroll(false);
+        SetAutoScroll(false);
         _longPress.Cancel();
         ClearPaginatedPixels();
         if (UseCachedProseScrollRendering) RetireScrollTiles();
@@ -326,7 +326,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public void Dispose()
     {
         _disposed = true;
-        SetMangaAutoScroll(false);
+        SetAutoScroll(false);
         ClearPaginatedPixels();
         _pagePixelPrewarmTimer = null;
         _pagePixels = null;

@@ -17,6 +17,7 @@ public partial class MainWindow
     private MangaReadingDirection _readerDetectedMangaDirection = MangaReadingDirection.RightToLeft;
     private bool _suppressReaderMangaChange;
     private NativeReaderHost? _readerMangaHost;
+    private NativeReaderHost? _readerAutoScrollHost;
     private DispatcherTimer? _readerMangaSliderTimer;
 
     private bool IsReaderMangaMode => !_readerIsPdf && _readerMangaSettings.Enabled;
@@ -36,6 +37,7 @@ public partial class MainWindow
     {
         _readerMangaSliderTimer?.Stop();
         SetReaderMangaHost(null);
+        SetReaderAutoScrollHost(null);
         CancelMangaProgressDrag();
         if (document.Chapters.Count == 0 || _readerBookFile is null)
         {
@@ -289,13 +291,23 @@ public partial class MainWindow
         if (_readerMangaHost is { } previous)
         {
             previous.MangaZoomChanged -= ReaderMangaZoomChanged;
-            previous.MangaAutoScrollChanged -= UpdateReaderMangaAutoScrollButton;
-            previous.SetMangaAutoScroll(false);
         }
         _readerMangaHost = host;
         if (host is null) return;
         host.MangaZoomChanged += ReaderMangaZoomChanged;
-        host.MangaAutoScrollChanged += UpdateReaderMangaAutoScrollButton;
+    }
+
+    private void SetReaderAutoScrollHost(NativeReaderHost? host)
+    {
+        if (ReferenceEquals(host, _readerAutoScrollHost)) return;
+        if (_readerAutoScrollHost is { } previous)
+        {
+            previous.AutoScrollChanged -= UpdateReaderAutoScrollButtons;
+            previous.SetAutoScroll(false);
+        }
+        _readerAutoScrollHost = host;
+        if (host is null) return;
+        host.AutoScrollChanged += UpdateReaderAutoScrollButtons;
     }
 
     private void ReaderMangaZoomChanged(double zoom)
@@ -309,23 +321,67 @@ public partial class MainWindow
         UpdateReaderZoomLabel();
     }
 
-    private void UpdateReaderMangaAutoScrollButton(bool running)
+    private void UpdateReaderAutoScrollButtons(bool running)
     {
-        if (ReaderMangaAutoScrollButton is null) return;
-        ReaderMangaAutoScrollButton.IsVisible = IsReaderMangaVerticalScroll && _readerMangaHost is not null;
-        if (!ReaderMangaAutoScrollButton.IsVisible) return;
-        ReaderMangaPlayIcon.IsVisible = !running;
-        ReaderMangaPauseIcon.IsVisible = running;
         var label = running ? T("暂停自动滚动") : T("开始自动滚动");
-        ToolTip.SetTip(ReaderMangaAutoScrollButton, label);
-        AutomationProperties.SetName(ReaderMangaAutoScrollButton, label);
+        if (ReaderMangaAutoScrollButton is not null)
+        {
+            var mangaRunning = running && IsReaderMangaVerticalScroll;
+            var mangaLabel = mangaRunning ? T("暂停自动滚动") : T("开始自动滚动");
+            ReaderMangaPlayIcon.IsVisible = !mangaRunning;
+            ReaderMangaPauseIcon.IsVisible = mangaRunning;
+            if (ReaderMangaAutoScrollLabel is not null) ReaderMangaAutoScrollLabel.Text = mangaLabel;
+            ToolTip.SetTip(ReaderMangaAutoScrollButton, mangaLabel);
+            AutomationProperties.SetName(ReaderMangaAutoScrollButton, mangaLabel);
+        }
+        if (ReaderProseAutoScrollButton is not null)
+        {
+            var proseRunning = running && !_readerIsPdf && !IsReaderMangaMode;
+            var proseLabel = proseRunning ? T("暂停自动滚动") : T("开始自动滚动");
+            ReaderProsePlayIcon.IsVisible = !proseRunning;
+            ReaderProsePauseIcon.IsVisible = proseRunning;
+            if (ReaderProseAutoScrollLabel is not null) ReaderProseAutoScrollLabel.Text = proseLabel;
+            ToolTip.SetTip(ReaderProseAutoScrollButton, proseLabel);
+            AutomationProperties.SetName(ReaderProseAutoScrollButton, proseLabel);
+        }
+        _ = label;
     }
 
     private void ReaderMangaAutoScrollButton_Click(object? sender, RoutedEventArgs e)
     {
         if (!IsReaderMangaVerticalScroll || CurrentReaderHost is not NativeReaderHost host) return;
         if (host.MangaZoom > 1.01) host.ResetMangaZoom();
-        host.SetMangaAutoScroll(!host.IsMangaAutoScrolling);
+        var start = !host.IsAutoScrolling;
+        host.SetAutoScroll(start);
+        if (start && ReaderLayoutSettingsPopup is not null) ReaderLayoutSettingsPopup.IsOpen = false;
+    }
+
+    private async void ReaderProseAutoScrollButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_readerIsPdf || IsReaderMangaMode || _readerBaseLayout.VerticalWriting) return;
+        if (CurrentReaderHost is not NativeReaderHost host) return;
+        if (host.IsAutoScrolling)
+        {
+            host.SetAutoScroll(false);
+            return;
+        }
+        if (_readerBaseLayout.FlowMode != 0)
+        {
+            CancelPendingReaderLayoutApply();
+            SetReaderBaseLayout(_readerBaseLayout with { FlowMode = 0, TwoPageMode = false });
+            SyncReaderFlowMenu();
+            UpdateReaderZoomLabel();
+            await ApplyReaderLayoutToHostsAsync(ReaderToken);
+            await SaveCurrentReaderPreferencesAsync(ReaderToken);
+            if (_readerIsPdf || IsReaderMangaMode || _readerBaseLayout.VerticalWriting
+                || CurrentReaderHost is not NativeReaderHost updatedHost)
+                return;
+            host = updatedHost;
+        }
+        host.CanContinueAutoScrollPastEnd = _readerDocument is not null && _readerChapterIndex + 1 < _readerDocument.Chapters.Count;
+        SetReaderAutoScrollHost(host);
+        host.SetAutoScroll(true);
+        if (ReaderLayoutSettingsPopup is not null) ReaderLayoutSettingsPopup.IsOpen = false;
     }
 
     private async Task ApplyReaderMangaSettingsChangeAsync(MangaBookSettings next, bool persist = true)

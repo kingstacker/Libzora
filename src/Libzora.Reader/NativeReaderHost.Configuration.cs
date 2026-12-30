@@ -116,6 +116,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _settings = settings;
         _showVerticalDebugBoxes = showVerticalDebugBoxes;
         if (restoreZoom) RestoreMangaZoom();
+        if (!IsScroll || (_settings.MangaMode && _mangaZoom > 1.01)) SetAutoScroll(false);
         if (rememberAnchor)
         {
             _viewportReadingAnchor = readingAnchor;

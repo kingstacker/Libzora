@@ -346,6 +346,7 @@ public partial class MainWindow
     {
         _readerMangaSliderTimer?.Stop();
         SetReaderMangaHost(null);
+        SetReaderAutoScrollHost(null);
         CancelMangaProgressDrag();
         var activeHost = _readerActiveHost;
         var preloadHost = _readerPreloadHost;

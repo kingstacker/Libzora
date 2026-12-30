@@ -300,8 +300,8 @@ public partial class ReaderPage
         // The finger always wins: stop any coasting before selection, chrome
         // or multi-touch branches can return early.
         StopScrollInertia();
-        if (_readerHost is NativeReaderHost { IsMangaAutoScrolling: true } manga)
-            manga.SetMangaAutoScroll(false);
+        if (_readerHost is NativeReaderHost { IsAutoScrolling: true } autoScrollingHost)
+            autoScrollingHost.SetAutoScroll(false);
         TrackTouchPressed(e);
         // The native frontend draws its selection toolbar in SwiftUI, so the
         // Avalonia layer stays hidden while a selection is active.
@@ -434,7 +434,12 @@ public partial class ReaderPage
             _lastDragTicks = nowTicks;
         }
 
-        if (Math.Abs(current.X - start.X) > TapSlop || Math.Abs(current.Y - start.Y) > TapSlop)
+        var dxStart = current.X - start.X;
+        var dyStart = current.Y - start.Y;
+        var verticalSlop = IsContinuousVerticalScroll && !IsChromeVisible && Math.Abs(dyStart) >= Math.Abs(dxStart)
+            ? VerticalScrollSlop
+            : TapSlop;
+        if (Math.Abs(dxStart) > TapSlop || Math.Abs(dyStart) > verticalSlop)
         {
             _pressMoved = true;
             _longPress.Stop();
@@ -631,7 +636,7 @@ public partial class ReaderPage
                 var finalDelta = end.Y - _lastPanPoint.Y;
                 if (Math.Abs(finalDelta) > 0.01)
                 {
-                    scrollHost.ScrollByPixel(IsEpubScrollMode ? MobileReaderScrollPhysics.ScaleDragDelta(-finalDelta) : -finalDelta);
+                    scrollHost.ScrollByPixel(MobileReaderScrollPhysics.ScaleDragDelta(-finalDelta));
                     var now = Stopwatch.GetTimestamp();
                     var elapsed = (now - _lastDragTicks) / (double)Stopwatch.Frequency;
                     if (elapsed > 0.002)

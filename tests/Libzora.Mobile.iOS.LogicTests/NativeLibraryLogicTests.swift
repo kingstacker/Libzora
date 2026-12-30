@@ -147,8 +147,8 @@ struct NativeLibraryLogicTests {
               "Tablet typography sheets fit the five prose rows and advanced entry")
         check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: false, isTablet: false) == 354,
               "Phone typography leaves the page visible")
-        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: true, isTablet: false) == 218,
-              "Visual readers fit two settings and the advanced entry")
+        check(NativeAdaptiveLayout.readerSettingsHeight(maxHeight: 800, isPdf: true, isTablet: false) == 304,
+              "Visual readers fit their primary settings and the advanced entry")
         check(NativeAdaptiveLayout.assistantSidebarWidth(contentWidth: 1180) == 420,
               "Default iPad AI sidebar keeps its balanced width")
         check(NativeAdaptiveLayout.assistantSidebarWidth(contentWidth: 1180, preferredWidth: 160) == 280,

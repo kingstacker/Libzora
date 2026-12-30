@@ -184,7 +184,7 @@ public partial class AccountCenterView
             {
                 OfficialCloudUsagePanel.IsVisible = true;
                 OfficialCloudUsageUnavailableText.IsVisible = false;
-                OfficialCloudIncompleteDownloadsText.IsVisible = usage.IncompleteDownloads > 0;
+                OfficialCloudDownloadLabel.Classes.Set("measuredOnly", usage.IncompleteDownloads > 0);
                 OfficialCloudDownloadBytesText.Text = ByteSizeFormat.Format(usage.DownloadBytes);
                 decimal totalRequests = (decimal)usage.PutRequests + usage.GetRequests + usage.HeadRequests
                     + usage.ListRequests + usage.DeleteRequests;
@@ -198,7 +198,6 @@ public partial class AccountCenterView
             {
                 OfficialCloudUsagePanel.IsVisible = false;
                 OfficialCloudUsageUnavailableText.IsVisible = true;
-                OfficialCloudIncompleteDownloadsText.IsVisible = false;
                 OfficialCloudDownloadBytesText.Text = "";
                 OfficialCloudTotalRequestsText.Text = "";
                 OfficialCloudUsagePeriodText.Text = "";

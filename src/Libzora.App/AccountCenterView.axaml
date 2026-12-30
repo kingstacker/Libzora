@@ -550,12 +550,18 @@
                         Background="{DynamicResource HairlineBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
                 <StackPanel Name="OfficialCloudUsageColumn" Grid.Row="0" Grid.Column="2" Spacing="7" VerticalAlignment="Center">
                   <StackPanel Name="OfficialCloudUsagePanel" Spacing="7" IsVisible="False">
-                    <TextBlock Name="OfficialCloudIncompleteDownloadsText"
-                               Text="{DynamicResource Ui.Account.CloudIncompleteDownloads}"
-                               Classes="accountMuted" IsVisible="False" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                      <TextBlock Text="{DynamicResource Ui.Account.CloudDownloadTraffic}" FontSize="13"
-                                 Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                      <TextBlock Name="OfficialCloudDownloadLabel" FontSize="13" TextWrapping="Wrap"
+                                 Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center">
+                        <TextBlock.Styles>
+                          <Style Selector="TextBlock">
+                            <Setter Property="Text" Value="{DynamicResource Ui.Account.CloudDownloadTraffic}" />
+                          </Style>
+                          <Style Selector="TextBlock.measuredOnly">
+                            <Setter Property="Text" Value="{DynamicResource Ui.Account.CloudMeasuredDownloadTraffic}" />
+                          </Style>
+                        </TextBlock.Styles>
+                      </TextBlock>
                       <TextBlock Name="OfficialCloudDownloadBytesText" Grid.Column="1" FontSize="13" FontWeight="Medium"
                                  VerticalAlignment="Center" />
                     </Grid>

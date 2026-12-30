@@ -2833,6 +2833,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.2F3A40F3380DEDA9">Two-way USB Kindle book and annotation sync</x:String>
     <x:String x:Key="Ui.Auto.49B0BC8F0D888F60">{0} / {1} devices</x:String>
     <x:String x:Key="Ui.Auto.27379F8AA61B1BF2">{0} · Last active {1}</x:String>
+    <x:String x:Key="Ui.Auto.F1732AF99634300C">Last active {0}</x:String>
     <x:String x:Key="Ui.Auto.66F93FE5E9067CD8">{0} minutes ago</x:String>
     <x:String x:Key="Ui.Auto.09F12DA9A77F2347">{0} days ago</x:String>
     <x:String x:Key="Ui.Auto.6504A911F9E16273">{0} hours ago</x:String>
@@ -4039,6 +4040,7 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Account.CloudUsed">Used</x:String>
     <x:String x:Key="Ui.Account.CloudRemaining">Remaining</x:String>
     <x:String x:Key="Ui.Account.CloudIncompleteDownloads">Some download traffic has not been updated yet.</x:String>
+    <x:String x:Key="Ui.Account.CloudMeasuredDownloadTraffic">Recorded downloads</x:String>
     <x:String x:Key="Ui.Account.CloudDownloadTraffic">Download traffic</x:String>
     <x:String x:Key="Ui.Account.CloudRequestCount">Requests</x:String>
     <x:String x:Key="Ui.Account.CloudUsageUnavailable">Period usage statistics are currently unavailable.</x:String>

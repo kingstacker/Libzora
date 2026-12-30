@@ -33,6 +33,7 @@ struct KkCompanionBackdrop: View {
 struct KkCompanionCard: View {
     let profile: KkReadingTreeProfile
     let character: ReadingCompanion
+    var appearance: CompanionAppearance? = nil
     var customName: String? = nil
     let language: WidgetLanguage
     let medium: Bool
@@ -62,7 +63,7 @@ struct KkCompanionCard: View {
 
     private var streak: String { WidgetLocalization.streakBadge(profile.streakDays, language) }
     private var scene: some View {
-        KkReadingTreeCanvas(profile: profile, companion: character)
+        KkReadingTreeCanvas(profile: profile, companion: character, appearance: appearance)
             .accessibilityHidden(true)
     }
 

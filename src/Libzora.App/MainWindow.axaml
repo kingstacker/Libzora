@@ -2936,6 +2936,10 @@
                                             <TextBlock x:Name="ReadingCompanionNameError" TextWrapping="Wrap"
                                                        IsVisible="False" />
                                         </StackPanel>
+                                        <StackPanel x:Name="ReadingCompanionAppearancePanel" IsVisible="False" Spacing="6">
+                                            <TextBlock x:Name="ReadingCompanionAppearanceTitle" FontSize="12" />
+                                            <WrapPanel x:Name="ReadingCompanionAppearances" ItemSpacing="6" LineSpacing="6" />
+                                        </StackPanel>
                                         <WrapPanel x:Name="ReadingCompanionOptionsPanel" Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
                                     </StackPanel>
                                 </Expander>

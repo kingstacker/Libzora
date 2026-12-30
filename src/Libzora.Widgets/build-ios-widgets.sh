@@ -107,9 +107,7 @@ fi
 mkdir -p "$appex/Fonts"
 cp "$font_dir/KingHwaOldSong-v3.0.ttf" "$font_dir/KingHwaOldSong-LICENSE.txt" "$appex/Fonts/"
 mkdir -p "$appex/ReadingCompanions"
-for asset in cat dog fox; do
-  cp "${0:A:h}/CompanionAssets/$asset.png" "$appex/ReadingCompanions/"
-done
+cp "${0:A:h}/CompanionAssets/"*.png "$appex/ReadingCompanions/"
 cp "${0:A:h}/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy"
 cat > "$appex/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

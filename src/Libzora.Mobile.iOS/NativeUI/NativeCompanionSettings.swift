@@ -30,6 +30,7 @@ struct NativeCompanionSettings: View {
     static var language: WidgetLanguage { WidgetLocalization.resolve([NativeLocalization.language]) }
 
     @State private var selection: ReadingCompanion = .tree
+    @State private var appearances: [ReadingCompanion: CompanionAppearance] = [:]
     @State private var customNames: [ReadingCompanion: String] = [:]
     @State private var renaming = false
     @State private var renameRole = ReadingCompanion.tree
@@ -56,7 +57,8 @@ struct NativeCompanionSettings: View {
             Section {
                 let growth = profile
                 HStack(spacing: 14) {
-                    KkReadingTreeCanvas(profile: growth, companion: effectiveSelection)
+                    KkReadingTreeCanvas(profile: growth, companion: effectiveSelection,
+                                        appearance: appearances[effectiveSelection])
                         .frame(width: 106, height: 106)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -88,6 +90,9 @@ struct NativeCompanionSettings: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("profile.companion.preview")
+                if !effectiveSelection.appearances.isEmpty {
+                    appearancePicker(effectiveSelection)
+                }
             }
 
             Section {
@@ -130,6 +135,9 @@ struct NativeCompanionSettings: View {
         }
         .onAppear {
             selection = ReadingCompanion.load(from: Self.root)
+            for role in ReadingCompanion.allCases where !role.appearances.isEmpty {
+                appearances[role] = role.appearance(from: Self.root)
+            }
             reloadNames()
             snapshot = Self.root == nil ? nil : KkSnapshotStore.load()
             if store.accountAvatarScope != nil {
@@ -235,12 +243,67 @@ struct NativeCompanionSettings: View {
     private func icon(_ role: ReadingCompanion) -> some View {
         // Show the mature silhouette even when the current profile is a seed.
         // The live preview above still follows actual reading time.
-        KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role)
+        KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role, appearance: appearances[role])
     }
 
     private static let pickerProfile = KkReadingTreeProfile(
         totalSeconds: KkTreeStage.ancient.minimumSeconds, todaySeconds: 0,
         streakDays: 0, booksFinished: 0, annotationCount: 0, atmosphere: .standard)
+
+    private func appearancePicker(_ role: ReadingCompanion) -> some View {
+        let choices = role.appearances
+        let selected = appearances[role] ?? choices.first
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("外观"))
+                Spacer()
+                Text(selected?.title ?? "").foregroundStyle(NativeTheme.secondary)
+            }
+            .font(NativeTheme.font(14, relativeTo: .subheadline))
+            ViewThatFits(in: .horizontal) {
+                appearanceRow(role, choices: choices, selected: selected)
+                VStack(spacing: 6) {
+                    appearanceRow(role, choices: Array(choices.prefix(3)), selected: selected)
+                    appearanceRow(role, choices: Array(choices.dropFirst(3)), selected: selected)
+                }
+            }
+        }
+    }
+
+    private func appearanceRow(_ role: ReadingCompanion, choices: [CompanionAppearance],
+                               selected: CompanionAppearance?) -> some View {
+        HStack(spacing: 4) {
+            ForEach(choices, id: \.self) { choice in
+                let active = choice == selected
+                Button { chooseAppearance(choice, for: role) } label: {
+                    KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role, appearance: choice)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(minWidth: 44, idealWidth: 44, maxWidth: 68, minHeight: 44)
+                        .background(Color.accentColor.opacity(active ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? Color.accentColor : .clear, lineWidth: 1.5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(choice.title)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier("profile.companion.appearance.\(choice.rawValue)")
+            }
+        }
+    }
+
+    private func chooseAppearance(_ choice: CompanionAppearance, for role: ReadingCompanion) {
+        guard role == effectiveSelection, choice != appearances[role] else { return }
+        do {
+            try role.selectAppearance(choice, in: Self.root) {
+                WidgetCenter.shared.reloadTimelines(ofKind: ReadingCompanion.widgetKind)
+            }
+            appearances[role] = choice
+            UISelectionFeedbackGenerator().selectionChanged()
+        } catch {
+            failureMessage = L("请稍后重试。")
+            failed = true
+        }
+    }
 
     private func choose(_ role: ReadingCompanion) {
         guard store.memberPerksUnlocked || !role.isMemberRole, role != effectiveSelection else { return }
@@ -252,6 +315,25 @@ struct NativeCompanionSettings: View {
             UISelectionFeedbackGenerator().selectionChanged()
         } catch {
             failed = true
+        }
+    }
+}
+
+private extension CompanionAppearance {
+    var title: String {
+        switch self {
+        case .gray: return L("灰猫")
+        case .orange: return L("橘猫")
+        case .tabby: return L("狸花猫")
+        case .tuxedo: return L("奶牛猫")
+        case .calico: return L("三花猫")
+        case .ragdoll: return L("布偶猫")
+        case .golden: return L("金毛")
+        case .shiba: return L("柴犬")
+        case .corgi: return L("柯基")
+        case .samoyed: return L("萨摩耶")
+        case .collie: return L("边牧")
+        case .labrador: return L("拉布拉多")
         }
     }
 }

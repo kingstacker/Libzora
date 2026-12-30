@@ -11,6 +11,7 @@ struct KkProvider: TimelineProvider {
         if showsCompanion {
             let companion = ReadingCompanion.allowed(from: KkSnapshotStore.rootURL, at: entry.date)
             result.companion = companion
+            result.companionAppearance = companion.appearance(from: KkSnapshotStore.rootURL)
             result.companionCustomName = companion.customName(from: KkSnapshotStore.rootURL)
         }
         return result

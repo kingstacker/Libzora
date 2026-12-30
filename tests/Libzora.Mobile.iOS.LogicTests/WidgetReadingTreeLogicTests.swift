@@ -234,8 +234,47 @@ struct WidgetReadingTreeLogicTests {
         }
     }
 
+    private static func checkCompanionAppearances() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let cat = ReadingCompanion.cat, dog = ReadingCompanion.dog
+        check(cat.appearance(from: root) == .gray && dog.appearance(from: nil) == .golden,
+              "Upgrades keep the two original portraits")
+        check(cat.appearances.map(\.rawValue) == ["cat", "cat-orange", "cat-tabby", "cat-tuxedo", "cat-calico", "cat-ragdoll"],
+              "Stable cat assets")
+        check(dog.appearances.map(\.rawValue) == ["dog", "dog-shiba", "dog-corgi", "dog-samoyed", "dog-collie", "dog-labrador"],
+              "Stable dog assets")
+        for role in ReadingCompanion.allCases where role != cat && role != dog {
+            check(role.appearances.isEmpty && role.appearance(from: root) == nil, "No picker on other roles")
+        }
+        try cat.select(in: root) {}
+        _ = try cat.saveCustomName("Mochi", in: root) {}
+        var reloads = 0
+        try cat.selectAppearance(.calico, in: root) { reloads += 1 }
+        try cat.selectAppearance(.calico, in: root) { reloads += 1 }
+        try dog.selectAppearance(.corgi, in: root) { reloads += 1 }
+        check(reloads == 2, "Repeated taps do not invalidate timelines")
+        check(cat.appearance(from: root) == .calico && dog.appearance(from: root) == .corgi, "Separate pet choices")
+        check(ReadingCompanion.load(from: root) == .cat && ReadingCompanion.loadCustomNames(from: root)[cat] == "Mochi",
+              "Changing a coat never changes the role or nickname")
+        check(ReadingCompanion.allowed(from: root, at: Date()) == .tree, "A saved coat does not grant perks")
+        let path = root.appendingPathComponent("companion-cat-appearance.txt")
+        for invalid in ["dog-shiba", "retired", "../dog"] {
+            try Data(invalid.utf8).write(to: path)
+            check(cat.appearance(from: root) == .gray, "Reject unknown or cross-species portraits")
+        }
+        do {
+            try dog.selectAppearance(.orange, in: root) { reloads += 1 }
+            check(false, "Do not persist a cat as a dog")
+        } catch {
+            check(reloads == 2 && dog.appearance(from: root) == .corgi, "Rejected changes keep the old portrait")
+        }
+    }
+
     static func main() throws {
         try checkCompanions()
+        try checkCompanionAppearances()
 
         // Stage boundary thresholds.
         check(KkTreeStage.stage(forTotalSeconds: -100) == .seed, "Negative duration clamps to seed")

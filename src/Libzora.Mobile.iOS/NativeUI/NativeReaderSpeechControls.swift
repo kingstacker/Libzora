@@ -5,42 +5,43 @@ extension ReaderSnapshot {
     var speechPaused: Bool { speechState == 3 }
 }
 
-struct NativeSpeechCacheJob: Decodable, Equatable {
-    let running: Bool
-    let completed: Int
-    let total: Int
-
-    var status: String {
-        total > 0 ? L("正在缓存：{0} / {1} 章", completed, total) : L("正在准备章节缓存…")
-    }
-}
-
-/// The cache sheet owns its detailed snapshot. Once it closes, only follow the
-/// current job, without enumerating chapters or waking the reader when idle.
+/// The picker owns detailed progress. While reading, follow just the accepted
+/// batch, including jobs that finished before the sheet dismissed.
 struct NativeSpeechCacheObserver: ViewModifier {
     let store: NativeStore
-    let showingCache: Bool
+    let sessionID: String
+    let suspended: Bool
+    @Binding var pendingID: String?
     @Binding var job: NativeSpeechCacheJob?
-    @State private var needsRefresh = false
 
     func body(content: Content) -> some View {
-        content.task(id: showingCache) {
-            if showingCache {
-                needsRefresh = true
-                return
-            }
-            guard needsRefresh || job != nil else { return }
-            do {
-                while !Task.isCancelled {
-                    let current: NativeSpeechCacheJob = try await store.request("reader.speechCacheJob")
-                    guard !Task.isCancelled else { return }
-                    if needsRefresh { needsRefresh = false }
-                    guard current.running else { job = nil; return }
+        let activeID = suspended ? nil : pendingID
+        return content.task(id: activeID) {
+            guard let id = activeID else { return }
+            // Allow the dismissal animation to reveal the reader's toast layer.
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            while !Task.isCancelled, pendingID == id, store.session.appearanceSessionId == sessionID {
+                do {
+                    let current: NativeSpeechCacheJob = try await store.request(
+                        "reader.speechCacheJob", ["sessionId": sessionID], timeoutNanoseconds: 10_000_000_000)
+                    guard !Task.isCancelled, pendingID == id, store.session.appearanceSessionId == sessionID else { return }
+                    let outcome = current.outcome(for: id)
+                    if outcome != .running {
+                        job = nil
+                        pendingID = nil
+                        if outcome == .completed {
+                            store.showToast(L("听书缓存完成，共 {0} 章", current.total), success: true)
+                        } else if outcome == .failed {
+                            store.showToast(L("听书缓存未完成，请查看缓存列表。"))
+                        }
+                        return
+                    }
                     if job != current { job = current }
-                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                } catch {
+                    // A transient bridge timeout does not mean the reader's job failed.
+                    if Task.isCancelled { return }
                 }
-            } catch {
-                if !Task.isCancelled { job = nil }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
     }
@@ -55,6 +56,7 @@ struct NativeReaderSpeechControls: View {
     let cacheJob: NativeSpeechCacheJob?
     let presented: Bool
     let showingSettings: Bool
+    let suspended: Bool
     let expand: () -> Void
     let collapse: () -> Void
     let contents: () -> Void
@@ -62,8 +64,14 @@ struct NativeReaderSpeechControls: View {
     let offline: (() -> Void)?
     @Environment(\.locale) private var uiLocale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @Environment(\.dynamicTypeSize) private var typeSize
     @GestureState private var dragOffset: CGFloat = 0
+    @GestureState private var touchingBar = false
+    @State private var docked = false
+    // This UIKit-hosted reader's SwiftUI scenePhase can remain inactive while visible.
+    @State private var appActive = UIApplication.shared.applicationState == .active
     @State private var previewProgress: Double?
     @State private var starting = false
     @State private var idleSpeed: Double?
@@ -81,20 +89,48 @@ struct NativeReaderSpeechControls: View {
 
     var body: some View {
         let _ = uiLocale
-        Group {
-            if presented {
-                player
-                    .offset(y: reduceMotion ? 0 : dragOffset)
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        let dockPolicy = NativeReaderSpeechDockPolicy(
+            speechState: reader.speechState, presented: presented, hasCacheJob: cacheJob != nil,
+            needsPersistentControls: voiceOver || switchControl,
+            suspended: suspended || !appActive || touchingBar, docked: docked)
+        ZStack(alignment: .bottomLeading) {
+            if dockPolicy == .edge {
+                edgeButton
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
             } else {
-                miniBar.transition(.opacity)
+                Group {
+                    if presented {
+                        player
+                            .offset(y: reduceMotion ? 0 : dragOffset)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        miniBar.transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: 540)
+                .frame(maxWidth: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(NativeGlassToolbarButtonStyle())
-        .padding(.horizontal, 8)
-        .frame(maxWidth: 540)
-        .frame(maxWidth: .infinity)
         .padding(.bottom, 8)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: dockPolicy == .edge)
+        .onAppear { appActive = UIApplication.shared.applicationState == .active }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            appActive = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            appActive = false
+        }
+        .onChange(of: dockPolicy) { if $0 == .pinned { docked = false } }
+        .task(id: dockPolicy) {
+            guard dockPolicy == .countdown else { return }
+            do { try await Task.sleep(nanoseconds: NativeReaderSpeechDockPolicy.delayNanoseconds) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            docked = true
+        }
     }
 
     private var playerBody: some View {
@@ -365,8 +401,25 @@ struct NativeReaderSpeechControls: View {
         .padding(.leading, 15)
         .padding(.trailing, 6)
         .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
+        .contentShape(Capsule())
+        .simultaneousGesture(DragGesture(minimumDistance: 0)
+            .updating($touchingBar) { _, touching, _ in touching = true })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.speech.bar")
+    }
+
+    private var edgeButton: some View {
+        Button { docked = false } label: {
+            Image(systemName: "waveform")
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 26, height: 42)
+                .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape(), compact: true))
+                .frame(width: 44, height: 48, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(L("展开朗读控制"))
+        .accessibilityValue(reader.speechStatus)
+        .accessibilityIdentifier("reader.speech.edge")
     }
 
     private func cacheProgress(_ job: NativeSpeechCacheJob) -> some View {
@@ -441,6 +494,13 @@ struct NativeReaderSpeechControls: View {
             })
         }
         return options
+    }
+}
+
+private struct NativeSpeechDockShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topRight, .bottomRight],
+                          cornerRadii: CGSize(width: 14, height: 14)).cgPath)
     }
 }
 

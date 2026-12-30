@@ -23,7 +23,8 @@ FIXTURES = (
      "<p>第二段注释内容。<br/>换行后的内容也应保留。</p></aside>"
      "<aside epub:type='footnote' id='note2'><p>不属于本条的另一条注释。</p></aside></section>"),
     ("图片数据", "<p>原文<a epub:type='noteref' href='notes.xhtml#note1'><img class='duokan-footnote' "
-     "src='cover.jpg' alt='' data-footnote-text='图片数据属性中的完整注释。'/></a>。</p>",
+     "src='cover.jpg' alt='' data-footnote-text='图片数据属性中的完整注释。'/></a>。插图请参见图 1-4。</p>"
+     "<figure><img src='cover.jpg' alt=''/><figcaption>图 1-4 封面示例</figcaption></figure>",
      "<aside epub:type='footnote' id='note1'><p>图片数据属性中的完整注释。</p></aside>"),
     ("普通链接", "<p>普通<a href='notes.xhtml#chapter2'>章节链接</a>。</p>",
      "<h2 id='chapter2'>第二章</h2><p>这是普通章节，不是脚注。</p>"),

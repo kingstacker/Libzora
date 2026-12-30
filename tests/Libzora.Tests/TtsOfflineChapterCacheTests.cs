@@ -118,8 +118,9 @@ public sealed class TtsOfflineChapterCacheTests
                 calls++;
                 return Task.CompletedTask;
             }
+            var tooManySegments = Document("1", string.Concat(Enumerable.Repeat("Read.\n", 3001)));
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.PrepareOfflineChaptersAsync(
-                [first, Document("1", "   ")], Settings(), beforeSynthesis: BeforeSynthesis));
+                [first, tooManySegments], Settings(), beforeSynthesis: BeforeSynthesis));
             Assert.Empty(engine.Options);
             Assert.Equal(0, calls);
             await service.PrepareOfflineChaptersAsync([first], Settings(), beforeSynthesis: BeforeSynthesis);
@@ -128,6 +129,131 @@ public sealed class TtsOfflineChapterCacheTests
             await service.PrepareOfflineChaptersAsync([first], Settings(), beforeSynthesis: BeforeSynthesis);
             Assert.Equal(1, calls);
             Assert.Equal(generated, engine.Options.Count);
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task ParagraphProgressFollowsSpokenRangesAcrossSplitsDuplicatesAndCacheHits()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(root);
+            var speech = new FixtureEngine();
+            var settings = Settings();
+            using var service = new TtsService(speech, cache, null, static () => null);
+            // Two sentences in the first paragraph. The second reuses the last
+            // sentence's audio and has an implicit end at the end of the text.
+            var first = Document("a", "第一句。第二句。第二句。") with { ParagraphEndOffsets = [8, 8, -1, 50] };
+            // With no snapshot boundaries the Unicode paragraph separator falls
+            // inside a single request. CRLF and unspoken lines are not paragraphs.
+            var second = Document("b", "Alpha\u2029Beta\r\n--\nGamma");
+            var events = new List<string>();
+            var requests = new List<int>();
+            Task Prepare() => service.PrepareOfflineChaptersAsync([first, second], settings, completed =>
+            {
+                Assert.True(TtsService.IsOfflineChapterPrepared(cache, "book", completed == 1 ? "a" : "b", settings, speech.Id));
+                events.Add($"ready:{completed}");
+            }, paragraphProgress: (index, ready, total) =>
+            {
+                events.Add($"{index}:{ready}/{total}");
+                requests.Add(speech.Options.Count);
+            });
+
+            await Prepare();
+            string[] expected = ["0:0/2", "0:1/2", "0:2/2", "ready:1", "1:0/3", "1:1/3", "1:2/3", "1:3/3", "ready:2"];
+            Assert.Equal(expected, events);
+            Assert.Equal([0, 2, 2, 2, 3, 3, 4], requests);
+            events.Clear();
+            requests.Clear();
+            await Prepare();
+            Assert.Equal(expected, events);
+            Assert.All(requests, count => Assert.Equal(4, count));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task SystemSpeechSkipsEmptyChaptersAndPunctuationWithoutLosingDocumentIndices()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(root);
+            var speech = new FixtureEngine(system: true);
+            var settings = Settings();
+            settings.AudioFormat = "wav";
+            using var service = new TtsService(speech, cache, null, static () => null, networkMonitor: new FixtureNetwork());
+            var empty = Document("empty", " \n ");
+            var punctuation = Document("punctuation", "…… ——！？\n***");
+            var title = Document("title", "01 大背景");
+            var body = Document("body", "——\n𠀀\n……\n正文。") with { ParagraphEndOffsets = [2, 5, 8, 12] };
+            Assert.False(TtsService.HasOfflineSpeechText(punctuation.Text));
+            Assert.True(TtsService.HasOfflineSpeechText(title.Text));
+            Assert.True(TtsService.HasOfflineSpeechText("𠀀"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PrepareOfflineChaptersAsync(
+                [empty, punctuation], settings));
+            Assert.Empty(speech.Options);
+            var chapters = new List<int>();
+            var updates = new List<(int, int, int)>();
+            await service.PrepareOfflineChaptersAsync([empty, title, punctuation, body], settings, chapters.Add,
+                paragraphProgress: (index, ready, total) => updates.Add((index, ready, total)));
+            Assert.Equal([(0, 0, 0), (1, 0, 1), (1, 1, 1), (2, 0, 0), (3, 0, 2), (3, 1, 2), (3, 2, 2)], updates);
+            Assert.Equal([1, 2], chapters);
+            Assert.Equal(["01 大背景", "𠀀", "正文。"], speech.Texts);
+            Assert.All(speech.Options, options => Assert.Equal("wav", options.AudioFormat));
+            bool Prepared(string chapter) => TtsService.IsOfflineChapterPrepared(cache, "book", chapter, settings, speech.Id);
+            Assert.False(Prepared("empty"));
+            Assert.False(Prepared("punctuation"));
+            Assert.True(Prepared("title"));
+            Assert.True(Prepared("body"));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task FailedLastFragmentDoesNotCountItsParagraphOrPublishTheChapter()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(root);
+            var speech = new FixtureEngine { FailOn = "Failed." };
+            var settings = Settings();
+            using var service = new TtsService(speech, cache, null, static () => null);
+            var doc = Document("0", "Complete.\nPartial. Failed.");
+            var updates = new List<(int, int)>();
+            var chapters = new List<int>();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PrepareOfflineChaptersAsync(
+                [doc], settings, chapters.Add, paragraphProgress: (_, ready, total) => updates.Add((ready, total))));
+            Assert.Equal([(0, 2), (1, 2)], updates);
+            Assert.Empty(chapters);
+            Assert.False(TtsService.IsOfflineChapterPrepared(cache, "book", "0", settings, speech.Id));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task AllParagraphsReadyDoesNotPublishAChapterIfManifestIsCancelled()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(root);
+            var speech = new FixtureEngine();
+            var settings = Settings();
+            using var service = new TtsService(speech, cache, null, static () => null);
+            using var cts = new CancellationTokenSource();
+            var chapters = new List<int>();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.PrepareOfflineChaptersAsync(
+                [Document("0", "Ready.")], settings, chapters.Add, cts.Token, paragraphProgress: (_, ready, total) =>
+                {
+                    if (ready == total) cts.Cancel();
+                }));
+            Assert.Single(speech.Options);
+            Assert.Empty(chapters);
+            Assert.False(TtsService.IsOfflineChapterPrepared(cache, "book", "0", settings, speech.Id));
         }
         finally { TestHelpers.TryDelete(root); }
     }
@@ -173,10 +299,16 @@ public sealed class TtsOfflineChapterCacheTests
         finally { TestHelpers.TryDelete(root); }
     }
 
-    private sealed class FixtureEngine : ITtsEngine
+    private sealed class FixtureEngine(bool system = false) : ITtsEngine, ITtsEngineCapabilities
     {
-        public string Id => FishAudioTtsEngine.ProviderId;
+        public string Id => system ? TtsSettings.DefaultProvider : FishAudioTtsEngine.ProviderId;
         public bool IsAvailable => true;
+        public bool SupportsSsml => false;
+        public int MaxCharactersPerRequest => system ? 600 : TtsTextSegmenter.DefaultMaximumCharacters;
+        public bool IsNetworkEngine => !system;
+        public TtsEnginePausePolicy PausePolicy => TtsEnginePausePolicy.NaturalPunctuation;
+        public string? FailOn { get; init; }
+        public List<string> Texts { get; } = [];
         public List<TtsOptions> Options { get; } = [];
         public Task<TtsAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new TtsAvailability(true, "ready"));
@@ -185,9 +317,11 @@ public sealed class TtsOfflineChapterCacheTests
         public async Task<TtsResult> SynthesizeAsync(string text, TtsOptions options, CancellationToken cancellationToken = default)
         {
             Options.Add(options);
-            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".mp3");
+            Texts.Add(text);
+            if (text == FailOn) return TtsResult.Failure("Fixture synthesis failed.");
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + "." + options.AudioFormat);
             await File.WriteAllBytesAsync(path, [1, 2, 3], cancellationToken);
-            return TtsResult.Success(path);
+            return TtsResult.Success(path, options.AudioFormat);
         }
         public void Dispose() { }
     }

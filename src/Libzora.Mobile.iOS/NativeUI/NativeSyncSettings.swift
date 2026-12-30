@@ -260,7 +260,7 @@ struct NativeSyncSettings: View {
                         }
                         if selectedOfficial && savedEnabled {
                             NavigationLink { NativeCloudHistory(store: store) } label: {
-                                NativeSettingsRow(title: L("历史快照"), verticalPadding: 2)
+                                NativeSettingsRow(title: L("历史快照"), chevron: false, verticalPadding: 2)
                             }.disabled(transferBlocked).accessibilityIdentifier("sync.history")
                         }
                         if !managed {
@@ -409,6 +409,19 @@ struct NativeSyncSettings: View {
                 footerCaption(run.message)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("sync.status")
+            }
+            if !run.running, !run.missingBookIDs.isEmpty {
+                let missing = run.missingBooks(in: store.library)
+                if !missing.isEmpty {
+                    DisclosureGroup(L("查看缺失文件的书籍（{0}）", missing.count)) {
+                        ForEach(missing) { book in
+                            Text(verbatim: book.title).font(NativeTheme.font(13)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .font(NativeTheme.font(13))
+                    .accessibilityIdentifier("sync.missingBooks")
+                }
             }
         }
     }

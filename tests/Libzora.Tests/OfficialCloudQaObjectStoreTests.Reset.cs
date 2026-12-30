@@ -28,7 +28,10 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         var file = Assert.Single(book.Files);
         var bytes = await File.ReadAllBytesAsync(library.GetAbsoluteFilePath(file));
         var request = ResetRequest();
-        var result = await fixture.Engine.ResetOfficialCloudAsync(scope, request);
+        var stages = new List<OfficialCloudResetStage>();
+        var result = await fixture.Engine.ResetOfficialCloudAsync(scope, request,
+            progress: new TestHelpers.InlineProgress<OfficialCloudResetStage>(stages.Add));
+        Assert.Equal(new[] { OfficialCloudResetStage.ResettingCloud, OfficialCloudResetStage.UpdatingDevice }, stages);
         Assert.Equal(1, result.SyncGeneration);
         Assert.True(result.CleanupPending);
         var state = await fixture.Engine.LoadLocalConnectionProfileAsync(default);
@@ -56,7 +59,10 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         var scope = await fixture.Login();
         var device = Guid.NewGuid().ToString("N");
         await new S3SyncSettingsStore(fixture.Paths, fixture.Protector).SaveAsync(device, fixture.Settings(scope));
-        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Engine.ResetOfficialCloudAsync(scope, ResetRequest()));
+        var stages = new List<OfficialCloudResetStage>();
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Engine.ResetOfficialCloudAsync(scope, ResetRequest(),
+            progress: new TestHelpers.InlineProgress<OfficialCloudResetStage>(stages.Add)));
+        Assert.Equal(OfficialCloudResetStage.ResettingCloud, Assert.Single(stages));
         Assert.False((await fixture.Engine.LoadLocalConnectionProfileAsync(default)).Settings.Enabled);
     }
 

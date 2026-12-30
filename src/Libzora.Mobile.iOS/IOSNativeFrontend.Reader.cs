@@ -39,11 +39,10 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<object> DispatchReaderAsync(string command, JsonElement args, CancellationToken token)
     {
+        if (command == "reader.speechCacheProgress")
+            return SpeechCacheProgress(Text(args, "expectedConfigurationId", ""));
         if (command == "reader.speechCacheJob")
-        {
-            var job = _reader?.NativeGetSpeechCacheState();
-            return Data(("running", job?.Running ?? false), ("completed", job?.Completed ?? 0), ("total", job?.Total ?? 0));
-        }
+            return SpeechCacheJobForSession(Text(args, "sessionId", ""));
         if (command is "reader.speechCacheStatus" or "reader.speechCacheStart" or "reader.speechCacheCancel" or "reader.speechCacheDelete")
             return await DispatchSpeechCacheAsync(command, args, token);
         if (command == "reader.aiInfo")
@@ -221,7 +220,10 @@ internal sealed partial class IOSNativeFrontend
                     args.TryGetProperty("searchId", out var searchId) ? searchId.GetString() : null, session.Token)));
                 case "reader.searchClearHighlight": reader.NativeClearSearchHighlight(); break;
                 case "reader.showChrome": reader.SetChromeVisible(true); break;
-                case "reader.hideChrome": reader.SetChromeVisible(false); break;
+                case "reader.hideChrome":
+                    if (!args.TryGetProperty("sessionId", out _) || _readerSessionId == Text(args, "sessionId"))
+                        reader.SetChromeVisible(false);
+                    break;
                 case "reader.speechPause": reader.NativePauseSpeech(); break;
                 case "reader.speechStop": await reader.NativeStopSpeechAsync(); break;
                 case "reader.speechSkip": reader.NativeSkipSpeechSegment(Number(args, "direction", 1)); break;
@@ -242,9 +244,12 @@ internal sealed partial class IOSNativeFrontend
                 case "reader.footnoteReturn": await reader.NativeReturnFromFootnoteAsync(); break;
                 case "reader.pageTabSave":
                 case "reader.pageTabDelete":
+                case "reader.pageTabJump":
                     if (!string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
                         throw new InvalidOperationException(UiText.Get("请先打开一本书。"));
-                    if (command == "reader.pageTabDelete")
+                    if (command == "reader.pageTabJump")
+                        await reader.NativeJumpToPageTabAsync(Id(args, "id"), session.Token);
+                    else if (command == "reader.pageTabDelete")
                         await reader.NativeDeletePageTabAsync(Id(args, "id"));
                     else
                         await reader.NativeSavePageTabAsync(OptionalText(args, "id"), Text(args, "title"),

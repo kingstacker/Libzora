@@ -5,21 +5,24 @@ using SkiaSharp;
 
 namespace Libzora.Infrastructure;
 
-public sealed class FontLibraryService
+public sealed partial class FontLibraryService
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly SemaphoreSlim CatalogInstallGate = new(1, 1);
-    private static readonly HttpClient DownloadClient = new(new HttpClientHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-    })
-    {
-        Timeout = TimeSpan.FromMinutes(10),
-    };
-
+    private static readonly SemaphoreSlim ManifestGate = new(1, 1);
     private readonly AppPaths _paths;
-    public FontLibraryService(AppPaths paths) => _paths = paths;
+    private readonly AccountService? _accounts;
+    private readonly HttpClient? _testWorker;
+
+    public FontLibraryService(AppPaths paths, AccountService? accounts = null)
+    {
+        _paths = paths;
+        _accounts = accounts;
+    }
+
+    internal FontLibraryService(AppPaths paths, AccountService accounts, HttpClient testWorker) : this(paths, accounts) =>
+        _testWorker = testWorker;
+
     private string ManifestPath => Path.Combine(_paths.Fonts, "manifest.json");
 
     public async Task<IReadOnlyList<ManagedFont>> ListAsync(CancellationToken cancellationToken = default)
@@ -47,6 +50,13 @@ public sealed class FontLibraryService
 
     public async Task<ManagedFont> ImportAsync(string sourcePath, CancellationToken cancellationToken = default)
     {
+        await ManifestGate.WaitAsync(cancellationToken);
+        try { return await ImportCoreAsync(sourcePath, cancellationToken); }
+        finally { ManifestGate.Release(); }
+    }
+
+    private async Task<ManagedFont> ImportCoreAsync(string sourcePath, CancellationToken cancellationToken)
+    {
         DataRootMigrationState.ThrowIfActive(_paths);
         var extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         if (extension is not (".ttf" or ".otf" or ".woff" or ".woff2")) throw new InvalidDataException("仅支持 TTF、OTF、WOFF 和 WOFF2 字体。");
@@ -65,114 +75,7 @@ public sealed class FontLibraryService
         return item;
     }
 
-    /// <summary>
-    /// Downloads (or copies) one optional catalog font, validates it and adds
-    /// it to the same manifest used by imported fonts. The catalog id is kept
-    /// stable so the reader preference survives app updates.
-    /// </summary>
-    public async Task<ManagedFont> InstallCatalogAsync(
-        ReaderFontCatalogEntry entry,
-        CancellationToken cancellationToken = default)
-    {
-        DataRootMigrationState.ThrowIfActive(_paths);
-        await CatalogInstallGate.WaitAsync(cancellationToken);
-        try
-        {
-            return await InstallCatalogCoreAsync(entry, cancellationToken);
-        }
-        finally
-        {
-            CatalogInstallGate.Release();
-        }
-    }
-
-    private async Task<ManagedFont> InstallCatalogCoreAsync(
-        ReaderFontCatalogEntry entry,
-        CancellationToken cancellationToken)
-    {
-        var extension = Path.GetExtension(entry.FileName).ToLowerInvariant();
-        if (extension is not (".ttf" or ".otf"))
-        {
-            throw new InvalidDataException("阅读字体仅支持 TTF 或 OTF 文件。");
-        }
-
-        _paths.EnsureDirectories();
-        var manifest = (await ListAsync(cancellationToken)).ToList();
-        var installed = manifest.FirstOrDefault(font => string.Equals(font.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
-        if (installed is not null && File.Exists(GetAbsolutePath(installed)))
-        {
-            return installed;
-        }
-
-        var relative = "catalog-" + entry.Id + extension;
-        var destination = Path.Combine(_paths.Fonts, relative);
-        var temporary = destination + ".download";
-        try
-        {
-            await FetchCatalogFontAsync(entry, temporary, cancellationToken);
-            Validate(entry, temporary);
-            File.Move(temporary, destination, true);
-        }
-        finally
-        {
-            if (File.Exists(temporary))
-            {
-                File.Delete(temporary);
-            }
-        }
-
-        manifest.RemoveAll(font => string.Equals(font.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
-        var item = new ManagedFont(
-            entry.Id,
-            entry.DisplayName,
-            ReaderFontDefaults.CatalogFamilyPrefix + entry.Id,
-            relative,
-            DateTimeOffset.UtcNow);
-        manifest.Add(item);
-        await SaveAsync(manifest, cancellationToken);
-        Publish(manifest);
-        return item;
-    }
-
-    private static async Task FetchCatalogFontAsync(
-        ReaderFontCatalogEntry entry, string path, CancellationToken cancellationToken)
-    {
-#if DEBUG
-        var localPath = ReaderFontCatalog.ResolveLocalPath(ReaderFontCatalog.LocalBaseUrl + entry.FileName);
-        if (File.Exists(localPath))
-        {
-            await using var local = File.OpenRead(localPath);
-            await using var copy = File.Create(path);
-            await local.CopyToAsync(copy, cancellationToken);
-            return;
-        }
-#endif
-        // ResponseHeadersRead ends the HttpClient timeout before the body arrives.
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(DownloadClient.Timeout);
-        using var response = await DownloadClient.GetAsync(
-            ReaderFontCatalog.ResolveUrl(entry), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength is long total && total != entry.Bytes)
-        {
-            throw new InvalidDataException("字体文件大小与目录记录不一致。");
-        }
-
-        await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
-        await using var output = File.Create(path);
-        var buffer = new byte[64 * 1024];
-        int count;
-        while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
-        {
-            if (output.Position + count > entry.Bytes)
-            {
-                throw new InvalidDataException("字体文件大小与目录记录不一致。");
-            }
-            await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-        }
-    }
-
-    private static void Validate(ReaderFontCatalogEntry entry, string path)
+    internal static void Validate(ReaderFontCatalogEntry entry, string path)
     {
         var info = new FileInfo(path);
         if (entry.Bytes > 0 && info.Length != entry.Bytes)
@@ -198,6 +101,13 @@ public sealed class FontLibraryService
     }
 
     public async Task RemoveAsync(string id, CancellationToken cancellationToken = default)
+    {
+        await ManifestGate.WaitAsync(cancellationToken);
+        try { await RemoveCoreAsync(id, cancellationToken); }
+        finally { ManifestGate.Release(); }
+    }
+
+    private async Task RemoveCoreAsync(string id, CancellationToken cancellationToken)
     {
         DataRootMigrationState.ThrowIfActive(_paths);
         var manifest = (await ListAsync(cancellationToken)).ToList();

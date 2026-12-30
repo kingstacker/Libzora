@@ -13,9 +13,7 @@ internal sealed partial class IOSNativeFrontend
     {
         var library = _shell.Modules.Library.Fonts;
         var installed = await library.ListAsync(token);
-        var installedIds = installed
-            .Select(font => font.Id)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var catalogDownloads = _shell.Modules.DataRegion == AccountRegion.International;
 
         var catalogPostScriptNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in ReaderFontCatalog.Entries)
@@ -81,11 +79,12 @@ internal sealed partial class IOSNativeFrontend
                 string.Equals(font.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
             var isInstalled = installedFont is not null
                 && ReaderFontRegistry.IsInstalled(ReaderFontDefaults.CatalogFamilyPrefix + entry.Id);
+            if (!catalogDownloads && !isInstalled) continue;
             var installedPath = isInstalled && installedFont is not null
                 ? library.GetAbsolutePath(installedFont)
                 : null;
             var previewName = installedPath is not null
-                ? ReadPostScriptName(installedPath) ?? entry.PostScriptName
+                ? await Task.Run(() => ReadPostScriptName(installedPath), token) ?? entry.PostScriptName
                 : entry.PostScriptName;
             var size = FormatFontSize(entry.Bytes);
             var detail = isInstalled
@@ -93,7 +92,7 @@ internal sealed partial class IOSNativeFrontend
                 : $"{UiText.Localize(entry.Description)} · {size} · {entry.License}";
             options.Add(new ReaderFontOption(
                 ReaderFontDefaults.CatalogFamilyPrefix + entry.Id,
-                entry.DisplayName,
+                UiText.Localize(entry.DisplayName),
                 detail,
                 "download",
                 isInstalled,
@@ -103,21 +102,48 @@ internal sealed partial class IOSNativeFrontend
                 installedPath));
         }
 
-        return new ReaderFontList(_shell.Preferences.Current.ReaderFontFamily, options.ToArray());
+        return new ReaderFontList(_shell.Preferences.Current.ReaderFontFamily, options.ToArray(), catalogDownloads);
     }
 
-    private async Task<object> InstallReaderFontAsync(string id, CancellationToken token)
+    private void RequireFontDownloadRegion()
+    {
+        if (_shell.Modules.DataRegion != AccountRegion.International)
+            throw new InvalidOperationException(UiText.Get("字体下载暂不可用。"));
+    }
+
+    private async Task<object> InstallReaderFontAsync(string id, string channel, CancellationToken token)
+    {
+        RequireFontDownloadRegion();
+        var entry = ReaderFontCatalog.Find(id)
+            ?? throw new InvalidOperationException(UiText.Get("字体不存在或已下架。"));
+        using var operation = BeginOperation();
+        var library = _shell.Modules.Library.Fonts;
+        // File validation and typeface inspection must stay off the reader's UI thread.
+        return await Task.Run(async () =>
+        {
+            var font = await library.InstallCatalogAsync(entry, new FontDownloadProgress(channel), token);
+            var path = library.GetAbsolutePath(font);
+            return new ReaderFontInstall(ReaderFontDefaults.CatalogFamilyPrefix + entry.Id,
+                path, ReadPostScriptName(path) ?? entry.PostScriptName);
+        }, token);
+    }
+
+    private sealed class FontDownloadProgress(string channel) : IProgress<double>
+    {
+        public void Report(double value)
+        {
+            if (!double.IsFinite(value)) return;
+            Publish(IOSNativeJson.Data(("type", "fontDownloadProgress"), ("channel", channel), ("progress", value)));
+        }
+    }
+
+    private async Task<object> RemoveReaderFontAsync(string id, CancellationToken token)
     {
         var entry = ReaderFontCatalog.Find(id)
             ?? throw new InvalidOperationException(UiText.Get("字体不存在或已下架。"));
         using var operation = BeginOperation();
-        var font = await _shell.Modules.Library.Fonts.InstallCatalogAsync(entry, token);
-        var path = _shell.Modules.Library.Fonts.GetAbsolutePath(font);
-        var key = ReaderFontDefaults.CatalogFamilyPrefix + entry.Id;
-        return new ReaderFontInstall(
-            key,
-            path,
-            ReadPostScriptName(path) ?? entry.PostScriptName);
+        await _shell.Modules.Library.Fonts.RemoveAsync(entry.Id, token);
+        return IOSNativeJson.Data();
     }
 
     private static string? ReadPostScriptName(string path)

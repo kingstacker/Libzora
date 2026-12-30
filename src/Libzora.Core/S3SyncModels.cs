@@ -264,6 +264,10 @@ public sealed record S3SyncResult(
     string? Warning = null)
 {
     public bool IsPartial { get; init; }
+
+    // Resolve titles only in the local UI, never in sync messages or serialized results.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Guid> MissingBookIds { get; init; } = [];
 }
 
 /// <summary>Local view of the persisted sync baseline for the details dialog.</summary>

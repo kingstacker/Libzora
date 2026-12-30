@@ -70,6 +70,13 @@ struct NativeBookPreviewOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let request: NativeBookPreviewRequest
     @ObservedObject var center: NativeBookPreviewCenter
+    @ObservedObject var store: NativeStore
+    private var syncBadge: NativeShelfSyncBadge? {
+        guard request.showSyncStatus else { return nil }
+        if let series = request.series { return store.seriesSyncBadge(for: store.seriesSnapshot(for: series.id)?.books ?? series.books) }
+        let book = store.library.first { $0.id == request.book.id } ?? request.book
+        return store.shelfSyncBadge(for: book.id, status: book.syncStatus)
+    }
     @State private var expanded = false
     @State private var cardHeight: CGFloat = 0
     @State private var measuredMenuHeight: CGFloat = 0
@@ -133,18 +140,18 @@ struct NativeBookPreviewOverlay: View {
                         NativeBookSeriesTile(title: series.title, seriesID: series.id, volumes: series.books,
                                              front: request.book, width: request.coverWidth, muted: request.muted,
                                              galleryMode: request.galleryMode, showRating: request.showRating,
-                                             showSyncStatus: request.showSyncStatus, enabled: false, lifted: false,
+                                             syncBadge: syncBadge, enabled: false, lifted: false,
                                              previewing: true, open: {}, expand: { _ in }, longPress: { _ in })
                             .frame(width: request.coverWidth)
                     } else if request.isListRow {
                         BookRow(book: request.book, showRating: request.showRating,
-                                showSyncStatus: request.showSyncStatus, muted: request.muted,
+                                syncBadge: syncBadge, muted: request.muted,
                                 previewing: true)
                             .frame(width: request.sourceFrame.width, alignment: .leading)
                     } else {
                         NativeBookTile(book: request.book, width: request.coverWidth, muted: request.muted,
                                        galleryMode: request.galleryMode,
-                                       showRating: request.showRating, showSyncStatus: request.showSyncStatus,
+                                       showRating: request.showRating, syncBadge: syncBadge,
                                        previewing: true)
                             .frame(width: request.coverWidth)
                     }

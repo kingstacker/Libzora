@@ -428,7 +428,7 @@ internal sealed partial class IOSNativeFrontend
                         ("systemVoice", IOSFishAudioSettings.Selected ? IOSFishAudioSettings.SystemVoice : savedSpeech.Voice),
                         ("hasApiKey", paidSpeech && !string.IsNullOrWhiteSpace(IOSFishAudioSettings.ReadKey())));
             case "settings.speech.save":
-                _reader?.NativeCancelSpeechCache();
+                InvalidateSpeechCacheConfiguration();
                 CancelSpeechPreview();
                 var speech = await modules.Reader.TtsSettings.LoadAsync(token);
                 var selectFish = Text(args, "provider", IOSFishAudioSettings.EffectiveSelected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
@@ -467,7 +467,7 @@ internal sealed partial class IOSNativeFrontend
                 break;
             case "settings.speech.model":
                 RequireMemberPerks();
-                _reader?.NativeCancelSpeechCache();
+                InvalidateSpeechCacheConfiguration();
                 CancelSpeechPreview();
                 var selectedModel = FishAudioModelCatalog.Normalize(Text(args, "model", IOSFishAudioSettings.Model));
                 if (IOSFishAudioSettings.Selected && _reader is { } readerBeforeModel)
@@ -487,7 +487,7 @@ internal sealed partial class IOSNativeFrontend
                 return Data(("customVoices", customVoices));
             case "settings.speech.custom.delete":
                 RequireMemberPerks();
-                _reader?.NativeCancelSpeechCache();
+                InvalidateSpeechCacheConfiguration();
                 var deleteId = Text(args, "id", "");
                 var remainingCustomVoices = FishAudioCustomVoiceCatalog.Remove(IOSFishAudioSettings.CustomVoices, deleteId);
                 IOSFishAudioSettings.SaveCustomVoices(remainingCustomVoices);
@@ -504,7 +504,7 @@ internal sealed partial class IOSNativeFrontend
                 }
                 return Data(("customVoices", remainingCustomVoices));
             case "settings.speech.voice":
-                _reader?.NativeCancelSpeechCache();
+                InvalidateSpeechCacheConfiguration();
                 var speechForVoice = await modules.Reader.TtsSettings.LoadAsync(token);
                 if (!IOSMemberPerks.IsUnlocked && IOSFishAudioSettings.Selected)
                 {

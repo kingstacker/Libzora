@@ -103,7 +103,7 @@ public sealed partial class S3SyncService : ISyncService
         return keys.Where(key => key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
-    private async Task<(string? Warning, bool DeferSnapshot)> UploadLocalObjectsAsync(
+    private async Task<(string? Warning, bool DeferSnapshot, Guid[] MissingBookIds, int Restored)> UploadLocalObjectsAsync(
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot snapshot,
@@ -116,7 +116,9 @@ public sealed partial class S3SyncService : ISyncService
         var objectIndexByHash = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var bookIdsByHash = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var missing = new ConcurrentBag<string>();
+        var missingBodies = new List<S3SyncBookFile>();
+        var missingCovers = new HashSet<string>(LocalFilePathComparer);
+        var vanished = new ConcurrentBag<LocalSyncObject>();
         var invalid = new ConcurrentBag<string>();
         var unconfirmed = new ConcurrentBag<string>();
         var deferSnapshot = false;
@@ -139,7 +141,7 @@ public sealed partial class S3SyncService : ISyncService
                 // absence into a failed upload warning.
                 if (remoteOnlyFileHashes.Contains(file.Sha256)) continue;
                 unconfirmed.Add(file.Sha256);
-                missing.Add(path ?? relativePath);
+                missingBodies.Add(file);
                 continue;
             }
             if (!bookIdsByHash.TryGetValue(file.Sha256, out var ids))
@@ -167,7 +169,7 @@ public sealed partial class S3SyncService : ISyncService
             var path = ResolveDataPath(relativePath);
             if (path is null || !File.Exists(path))
             {
-                missing.Add(path ?? relativePath);
+                missingCovers.Add(path ?? relativePath);
                 continue;
             }
             if (seen.Add(book.CoverHash!))
@@ -218,7 +220,8 @@ public sealed partial class S3SyncService : ISyncService
         var candidates = objects.Where(item =>
             item.ForceVerify || !BlobKeys(settings, item.Hash).Any(known.Contains)).ToArray();
         var unresolved = unconfirmed.Any(hash => !BlobKeys(settings, hash).Any(known.Contains));
-        var existingKeys = candidates.Length == 0 && !unresolved
+        var usingHints = candidates.Length == 0 && !unresolved;
+        var existingKeys = usingHints
             ? new ConcurrentDictionary<string, byte>(known.Select(key => new KeyValuePair<string, byte>(key, 0)), StringComparer.OrdinalIgnoreCase)
             : await TryListBlobKeysAsync(client, settings, cancellationToken);
         if (cacheable && existingKeys is not null) known.IntersectWith(existingKeys.Keys);
@@ -266,7 +269,7 @@ public sealed partial class S3SyncService : ISyncService
                 catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
                 {
                     unconfirmed.Add(item.Hash);
-                    missing.Add(item.Path);
+                    vanished.Add(item);
                 }
                 catch (InvalidDataException exception)
                 {
@@ -285,22 +288,107 @@ public sealed partial class S3SyncService : ISyncService
 
         if (cacheable) known.UnionWith(confirmed);
 
-        // Covers are optional. A missing local body is also harmless if its
-        // immutable object already exists (including a duplicate uploaded above).
+        // Distinguish a vanished body from e.g. a missing temporary upload file.
+        var otherMissing = 0;
+        foreach (var item in vanished)
+        {
+            var body = item.BookIds is null ? null : snapshot.Files.FirstOrDefault(file =>
+                string.Equals(file.Sha256, item.Hash, StringComparison.OrdinalIgnoreCase)
+                && ResolveDataPath(snapshot.LocalFilePaths.GetValueOrDefault(file.Id)) is { } path
+                && PathsEqual(path, item.Path));
+            if (body is not null && !File.Exists(item.Path)) missingBodies.Add(body);
+            else otherMissing++;
+        }
+
+        // Covers are optional. Never publish a body with no confirmed copy, even if
+        // an earlier run uploaded it. A duplicate uploaded above also counts.
+        var absent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!unconfirmed.IsEmpty)
         {
             foreach (var hash in snapshot.Files.Select(file => file.Sha256)
                          .Intersect(unconfirmed, StringComparer.OrdinalIgnoreCase))
             {
-                if (await BlobExistsAsync(client, settings, hash, existingKeys, cancellationToken)) continue;
+                if (await BlobExistsAsync(client, settings, hash, usingHints ? null : existingKeys, cancellationToken)) continue;
+                absent.Add(hash);
+                known.ExceptWith(BlobKeys(settings, hash));
                 deferSnapshot = true;
-                break;
             }
         }
 
-        if (!missing.IsEmpty)
-            invalid.Add(UiText.Get("有 {0} 个本地文件缺失，已跳过上传。", missing.Distinct(StringComparer.OrdinalIgnoreCase).Count()));
-        return (invalid.IsEmpty ? null : string.Join(" ", invalid.Distinct()), deferSnapshot);
+        var missingBookIds = new HashSet<Guid>();
+        var unavailable = 0;
+        var onDemand = 0;
+        var failed = 0;
+        var restored = 0;
+        foreach (var file in missingBodies)
+        {
+            if (absent.Contains(file.Sha256)) unavailable++;
+            else if (settings.Provider != SyncProvider.OfficialCloud || !settings.DownloadBookFilesOnSync) onDemand++;
+            else if (await TryRestoreMissingBodyAsync(client, settings, snapshot, file, cancellationToken))
+            {
+                restored++;
+                continue;
+            }
+            else
+            {
+                // The row changed, or the listed object was lost or failed verification.
+                // Do not publish this view based on its earlier presence check.
+                failed++;
+                deferSnapshot = true;
+            }
+            missingBookIds.Add(file.BookId);
+        }
+
+        if (unavailable > 0)
+            invalid.Add(UiText.Get("有 {0} 个书籍文件在本机缺失，云端也未找到副本。请先在保留原文件的设备上同步，或从备份恢复后重试。", unavailable));
+        if (onDemand > 0)
+            invalid.Add(UiText.Get("有 {0} 个书籍文件在本机缺失，云端仍有副本。请打开对应书籍重新下载。", onDemand));
+        if (failed > 0)
+            invalid.Add(UiText.Get("有 {0} 个书籍文件未能安全恢复。请检查本机空间和云端副本后重试。", failed));
+        if (missingCovers.Count > 0)
+            invalid.Add(UiText.Get("有 {0} 个本地封面文件缺失，请重新设置封面后同步。", missingCovers.Count));
+        if (otherMissing > 0)
+            invalid.Add(UiText.Get("有 {0} 个本地文件缺失，已跳过上传。", otherMissing));
+        return (invalid.IsEmpty ? null : string.Join(" ", invalid.Distinct()), deferSnapshot, missingBookIds.ToArray(), restored);
+    }
+
+    private async Task<bool> TryRestoreMissingBodyAsync(ISyncObjectStore client, S3SyncSettings settings,
+        S3SyncSnapshot snapshot, S3SyncBookFile file, CancellationToken token)
+    {
+        // Only restore into the managed book directory captured from SQLite. Never
+        // invent a write target from a remote filename or search other libraries.
+        if (!snapshot.LocalFilePaths.TryGetValue(file.Id, out var relative)
+            || relative != Path.Combine("library", file.BookId.ToString("N"), Path.GetFileName(relative)))
+            return false;
+        StagedSyncBlob? staged = null;
+        try
+        {
+            var target = ResolveCleanupPath(relative);
+            if (target != ResolveDataPath(relative) || File.Exists(target)) return false;
+            staged = await DownloadBlobToStagingAsync(client, settings, file.Sha256, target, token);
+
+            // As for on-demand downloads, verify the live row after the authenticated
+            // download under the library writer lease. A concurrent edit always wins.
+            using var lease = await AppDataProcessLock.AcquireAsync(_paths, token);
+            var expected = new BookFile { Id = file.Id, BookId = file.BookId, Sha256 = file.Sha256 };
+            if (!await BookFileMatchesAsync(expected, target, token) || ResolveCleanupPath(relative) != target)
+                return false;
+            token.ThrowIfCancellationRequested();
+            PublishStagedSyncBlob(staged.Path, target, overwrite: false);
+            return true;
+        }
+        catch (Exception error) when (error is InvalidDataException or CryptographicException or SyncObjectNotFoundException
+            or FileNotFoundException or DirectoryNotFoundException or PathTooLongException
+            || error.GetType() == typeof(IOException) || error.GetType() == typeof(UnauthorizedAccessException))
+        {
+            // Keep provider-specific failures (session, quota, throttling) and
+            // cancellation intact; local I/O diagnostics can contain private paths.
+            return false;
+        }
+        finally
+        {
+            if (staged is not null) TryDeleteSyncPartialFile(staged.Path);
+        }
     }
 
     private async Task<bool> BlobExistsAsync(
@@ -516,8 +604,7 @@ public sealed partial class S3SyncService : ISyncService
         CloudDeltaHead? head = null;
         if (settings.Provider == SyncProvider.OfficialCloud)
         {
-            if (client is not IOfficialCloudDeltaStore { DeltaProtocol: 7 } delta)
-                throw new InvalidDataException("Official cloud requires protocol 7.");
+            var delta = RequireCloudDeltaStore(client);
             if (client is not ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true })
                 throw new InvalidDataException("Cloud delta publication requires atomic references.");
             head = await StageDeltaHeadAsync(client, settings, snapshot, publicationState, cancellationToken);

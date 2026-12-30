@@ -90,3 +90,29 @@ internal static class IOSNativeBookLibraryPolicy
         }
     }
 }
+
+/// One instance per sync run. Only body transfers have a book ID. Concurrent
+/// formats share one badge; sending the last byte is not a server receipt.
+internal sealed class IOSBookUploadProgress
+{
+    private readonly Dictionary<Guid, Dictionary<string, (long Sent, long Size, bool Confirmed)>> _books = [];
+
+    internal (double Ratio, bool Confirmed)? Update(S3SyncFileProgress value)
+    {
+        if (value.BookId is not { } id || value.TotalBytes <= 0 || string.IsNullOrEmpty(value.FileName)
+            || value.Stage is not (S3SyncFileStage.Uploading or S3SyncFileStage.Checked)) return null;
+        lock (_books)
+        {
+            if (!_books.TryGetValue(id, out var files)) _books[id] = files = new(StringComparer.Ordinal);
+            var confirmed = value.Stage == S3SyncFileStage.Checked;
+            files[value.FileName] = (Math.Clamp(value.CompletedBytes, 0, value.TotalBytes), value.TotalBytes, confirmed);
+            if (confirmed && files.Values.All(file => file.Confirmed))
+            {
+                _books.Remove(id);
+                return (1, true);
+            }
+            var total = files.Values.Sum(file => (double)file.Size);
+            return (Math.Min(0.99, files.Values.Sum(file => (double)file.Sent) / total), false);
+        }
+    }
+}

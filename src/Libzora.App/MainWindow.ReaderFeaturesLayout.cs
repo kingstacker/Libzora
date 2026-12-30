@@ -534,7 +534,7 @@ public partial class MainWindow
             {
                 var key = ReaderFontDefaults.CatalogFamilyPrefix + entry.Id;
                 if (ReaderFontRegistry.IsInstalled(key))
-                    AddBodyItem($"{entry.DisplayName} · {T("已下载")}", key);
+                    AddBodyItem($"{T(entry.DisplayName)} · {T("已下载")}", key);
             }
 
             foreach (var font in ManagedFonts)
@@ -549,7 +549,10 @@ public partial class MainWindow
             foreach (var face in SystemFontCatalog.CjkFonts)
                 AddBodyItem($"{T("系统")} · {face.DisplayName}", ReaderFontDefaults.SystemFamilyPrefix + face.Family);
 
-            if (!string.IsNullOrWhiteSpace(activeBodyFamily) && !seen.Contains(activeBodyFamily.Trim()))
+            // A synced book profile may name a catalog font that is absent on this device.
+            // Show the normal fallback until installed, never the internal catalog key.
+            if (!string.IsNullOrWhiteSpace(activeBodyFamily) && !seen.Contains(activeBodyFamily.Trim())
+                && !activeBodyFamily.StartsWith(ReaderFontDefaults.CatalogFamilyPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 var trimmed = activeBodyFamily.Trim();
                 var display = trimmed.StartsWith(ReaderFontDefaults.SystemFamilyPrefix, StringComparison.OrdinalIgnoreCase)
@@ -579,13 +582,15 @@ public partial class MainWindow
 
             foreach (var font in ManagedFonts)
             {
-                if (ReaderFontRegistry.IsInstalled(font.CssFamily))
-                    AddLatinItem($"{font.DisplayName} · {T("已导入")}", font.CssFamily);
+                if (!ReaderFontRegistry.IsInstalled(font.CssFamily)) continue;
+                var entry = ReaderFontCatalog.Find(font.Id);
+                AddLatinItem(entry is null ? $"{font.DisplayName} · {T("已导入")}" : $"{T(entry.DisplayName)} · {T("已下载")}", font.CssFamily);
             }
 
             if (!string.IsNullOrWhiteSpace(activeLatinFamily)
                 && !string.Equals(activeLatinFamily.Trim(), "auto", StringComparison.OrdinalIgnoreCase)
-                && !seenLatin.Contains(activeLatinFamily.Trim()))
+                && !seenLatin.Contains(activeLatinFamily.Trim())
+                && !activeLatinFamily.StartsWith(ReaderFontDefaults.CatalogFamilyPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 var trimmed = activeLatinFamily.Trim();
                 var display = trimmed.StartsWith(ReaderFontDefaults.SystemFamilyPrefix, StringComparison.OrdinalIgnoreCase)

@@ -63,6 +63,8 @@ struct MessageResult: Decodable {
     let message: String
     let warning: String?
     var retryAfterSeconds: Int? = nil
+    var syncRunId: String?
+    var missingBookIds: [String]?
     var paused: Bool? = nil
     var success: Bool? = nil
 }
@@ -101,7 +103,7 @@ struct ReaderFontOption: Decodable, Identifiable, Equatable {
     let path: String?
     var id: String { key }
 }
-struct ReaderFontList: Decodable { let current: String; let fonts: [ReaderFontOption] }
+struct ReaderFontList: Decodable { let current: String; let fonts: [ReaderFontOption]; let catalogDownloads: Bool }
 struct ReaderFontInstall: Decodable { let key: String; let path: String; let previewName: String }
 struct ProfileSummary: Decodable { let version: String; let sync: String; let ai: String; let kindle: String; let storage: String; let account: AccountStatus }
 struct AccountUser: Decodable, Equatable {

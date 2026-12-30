@@ -90,19 +90,33 @@ struct NativeCloudHistory: View {
         }
         .disabled(busy)
         .nativePageBar(title: L("历史快照"))
-        .task(id: store.account?.scope) { requestRevision += 1; busy = false; versions = nil; chosen = nil; preview = nil; await load() }
+        .task(id: store.account?.scope) {
+            requestRevision += 1; busy = false
+            clearHistory()
+            await load()
+        }
         .accessibilityIdentifier("sync.cloudHistory")
+    }
+
+    @MainActor private func clearHistory() {
+        loadedScope = nil; versions = nil; chosen = nil; preview = nil; book = ""; message = ""
     }
 
     @MainActor private func load() async {
         guard !busy, let scope = store.account?.scope else { return }
         requestRevision += 1; let revision = requestRevision
         busy = true; defer { if revision == requestRevision { busy = false } }
+        message = ""
         do {
             let result: NativeCloudVersions = try await store.request("settings.sync.history.list", scope.bridgeArguments)
-            guard !Task.isCancelled, scope == store.account?.scope else { return }
-            loadedScope = scope; versions = result; message = ""; chosen = nil; preview = nil
-        } catch { if scope == store.account?.scope { message = error.localizedDescription } }
+            guard !Task.isCancelled, revision == requestRevision, scope == store.account?.scope else { return }
+            loadedScope = scope; versions = result; chosen = nil; preview = nil
+        } catch {
+            guard !Task.isCancelled, revision == requestRevision, scope == store.account?.scope else { return }
+            // A failed refresh confirms neither an empty history nor the previous action targets.
+            clearHistory()
+            message = error.localizedDescription
+        }
     }
     private func select(_ item: NativeCloudVersions.Entry) {
         guard !busy, let scope = loadedScope, scope == store.account?.scope else { return }
@@ -114,9 +128,10 @@ struct NativeCloudHistory: View {
             defer { if revision == requestRevision { busy = false } }
             do {
                 let value: NativeCloudVersionPreview = try await store.request("settings.sync.history.preview", scope.bridgeArguments.merging(["id": item.id]) { _, b in b })
-                guard scope == store.account?.scope, value.cursor == versions?.cursor, value.epoch == versions?.epoch else { return }
+                guard revision == requestRevision, scope == store.account?.scope,
+                      value.cursor == versions?.cursor, value.epoch == versions?.epoch else { return }
                 preview = value; message = ""
-            } catch { if scope == store.account?.scope { message = error.localizedDescription } }
+            } catch { if revision == requestRevision, scope == store.account?.scope { message = error.localizedDescription } }
         }
     }
     private func act(_ command: String, mode: String? = nil) {

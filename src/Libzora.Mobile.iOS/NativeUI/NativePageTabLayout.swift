@@ -1,94 +1,58 @@
 import CoreGraphics
 
-/// All coordinates are reader points. A tab's anchor is the outer edge of
-/// its page and the centre of the source line, not the centre of the paper.
-enum NativePageTabLayout {
-    static let height: CGFloat = 52
+/// A book-ordered row, independent of the current page and its text geometry.
+struct NativePageTab: Identifiable, Decodable, Equatable {
+    let id: String
+    let title: String
+    let color: String
+    let quote: String
+
+    /// Only follow a newly inserted tab, never an initial load, edit or reorder.
+    static func insertedID(from previous: [Self], to current: [Self]) -> String? {
+        guard !previous.isEmpty, current.count == previous.count + 1 else { return nil }
+        let known = Set(previous.map(\.id))
+        return current.first { !known.contains($0.id) }?.id
+    }
+}
+
+/// Only activity on the rail restarts the delay. Turning pages and consuming
+/// the scroll target must leave a running countdown alone.
+struct NativePageTabAutoCollapse: Equatable {
+    static let delayNanoseconds: UInt64 = 4_000_000_000
+    let revision: Int
+
+    init?(mode: Int, chrome: Bool, touching: Bool, scrolling: Bool, assisted: Bool, revision: Int) {
+        guard mode == 0, !chrome, !touching, !scrolling, !assisted else { return nil }
+        self.revision = revision
+    }
+}
+
+struct NativePageTabLayout {
     static let spacing: CGFloat = 4
+    let frame: CGRect
+    let rowHeight: CGFloat
+    let paperWidth: CGFloat
+    let showsTitle: Bool
+    var hitWidth: CGFloat { min(frame.maxX, frame.width + 8) }
 
-    struct Placement: Identifiable {
-        let tabs: [NativePageTab]
-        let hitFrame: CGRect
-        let paperWidth: CGFloat
+    /// The parent sets the safe trailing edge. Only the occupied portion of the
+    /// margin should take touches, even when the book has just one tab.
+    init?(count: Int, in size: CGSize, mode: Int, collapsed: Bool = false,
+          margin: CGFloat, top: CGFloat, bottom: CGFloat) {
+        guard count > 0, mode != 3, size.width > 0, size.width.isFinite, size.height.isFinite,
+              top.isFinite, bottom.isFinite, margin.isFinite else { return nil }
+        let start = max(0, top)
+        let available = size.height - max(0, bottom) - start
+        guard available >= 44 else { return nil }
 
-        var id: String { tabs[0].id }
-    }
-
-    static func placements(_ tabs: [NativePageTab], in size: CGSize, expanded: Bool,
-                           margin: CGFloat, top: CGFloat, bottom: CGFloat) -> [Placement] {
-        let first = max(0, top) + height / 2
-        let last = size.height - max(0, bottom) - height / 2
-        guard first <= last, size.width > 0, size.width.isFinite, size.height.isFinite else { return [] }
-
-        let paperWidth = min(size.width, expanded ? min(22, max(15, margin - 2)) : 4)
-        let hitWidth = min(size.width, max(paperWidth, min(margin, expanded ? 32 : 20)))
-        let visible = tabs.filter {
-            $0.x.isFinite && $0.y.isFinite && $0.y >= 0 && $0.y <= size.height
-        }
-        var result: [Placement] = []
-        for left in [true, false] {
-            let ordered = visible.filter { $0.left == left }.sorted {
-                $0.y == $1.y ? $0.id < $1.id : $0.y < $1.y
-            }
-            let groups = group(ordered, first: first, last: last)
-            let centers = pack(groups, first: first, last: last)
-            for (group, y) in zip(groups, centers) {
-                let edge = CGFloat(group.tabs[0].x)
-                let x = min(size.width - hitWidth, max(0, left ? edge : edge - hitWidth))
-                let frame = CGRect(x: x, y: y - height / 2, width: hitWidth, height: height)
-                result.append(Placement(tabs: group.tabs, hitFrame: frame, paperWidth: paperWidth))
-            }
-        }
-        return result
-    }
-
-    private struct Group {
-        var tabs: [NativePageTab]
-        let anchor: CGFloat
-    }
-
-    /// Reserve the earliest feasible slot on this edge. If adding another
-    /// paper would push it too far from its line, share the adjacent slot.
-    /// This also keeps a dense paragraph from moving distant, isolated tabs.
-    private static func group(_ tabs: [NativePageTab], first: CGFloat, last: CGFloat) -> [Group] {
-        let step = height + spacing
-        var next = first
-        var groups: [Group] = []
-        for tab in tabs {
-            let y = min(last, max(first, CGFloat(tab.y)))
-            let earliest = max(next, y - step / 2)
-            if earliest <= min(last, y + step / 2) {
-                groups.append(Group(tabs: [tab], anchor: y))
-                next = earliest + step
-            } else {
-                groups[groups.count - 1].tabs.append(tab)
-            }
-        }
-        return groups
-    }
-
-    /// Subtract one pitch per slot. Non-overlap now means nondecreasing
-    /// values, so pooling adjacent violations centres each colliding run
-    /// around its source lines without a directional bias or frame history.
-    private static func pack(_ groups: [Group], first: CGFloat, last: CGFloat) -> [CGFloat] {
-        let step = height + spacing
-        var runs: [(mean: CGFloat, count: Int)] = []
-        for (index, group) in groups.enumerated() {
-            var mean = group.anchor - CGFloat(index) * step
-            var count = 1
-            while let previous = runs.last, previous.mean > mean {
-                runs.removeLast()
-                count += previous.count
-                mean += (previous.mean - mean) * CGFloat(previous.count) / CGFloat(count)
-            }
-            runs.append((mean, count))
-        }
-        let limit = last - CGFloat(groups.count - 1) * step
-        var centers: [CGFloat] = []
-        for run in runs {
-            let base = min(limit, max(first, run.mean))
-            for _ in 0..<run.count { centers.append(base + CGFloat(centers.count) * step) }
-        }
-        return centers
+        // Automatic mode retracts only the paper. Keep the scroll view and
+        // touch targets stationary when a finger lands on a narrow strip.
+        let titleWidth = min(22, max(15, margin - 2))
+        showsTitle = mode != 2 && !(mode == 0 && collapsed)
+        paperWidth = min(size.width, showsTitle ? titleWidth : 4)
+        let width = min(size.width, mode == 2 ? max(4, min(margin, 20)) : max(titleWidth, min(margin, 32)))
+        rowHeight = min(52, available)
+        let contentHeight = CGFloat(count) * rowHeight + CGFloat(count - 1) * Self.spacing
+        frame = CGRect(x: size.width - width, y: start, width: width, height: min(contentHeight, available))
     }
 }

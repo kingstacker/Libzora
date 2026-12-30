@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Fetches the optional reader body fonts into the local (git-ignored) catalog.
-# Debug iOS builds can use these files offline. Without them, Debug uses the
-# same public download host as Release. Check the reported sizes and SHA-256
-# against ReaderFontCatalog before publishing a new version.
+# Maintainer staging only. Compare sizes and SHA-256 against ReaderFontCatalog
+# before publishing the four unchanged files to the private v1/ prefix.
+# Clients bundle previews and license texts, never these font binaries.
 #
 # GitHub is often slow or unreachable from mainland networks. Each fetch tries
 # public GitHub mirrors first and falls back to the origin, resuming partial

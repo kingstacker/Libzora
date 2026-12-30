@@ -52,19 +52,35 @@ public sealed partial class S3SyncService
         if (bytes > MaxSnapshotBytes + MaxDeltaReplayBytes) throw new InvalidDataException("Cloud delta replay exceeds limit.");
     }
 
+    private static IOfficialCloudDeltaStore RequireCloudDeltaStore(ISyncObjectStore store) =>
+        store is IOfficialCloudDeltaStore { DeltaProtocol: 7 } delta ? delta
+            : throw new InvalidDataException(UiText.Get("官方云服务未提供同步协议 v7，已停止同步。"));
+
+    private static InvalidDataException InvalidCloudManifest(Exception? cause = null) =>
+        new(UiText.Get("云端设备快照缺少有效的 v7 清单，已停止同步。"), cause);
+
     private async Task<S3SyncSnapshot> ResolveCloudHeadAsync(ISyncObjectStore store, S3SyncSettings settings,
         string key, S3SyncSnapshot envelope, CancellationToken token, bool historical = false)
     {
         if (settings.Provider != SyncProvider.OfficialCloud) return envelope;
-        if (store is not IOfficialCloudDeltaStore { DeltaProtocol: 7 } || envelope.Version != 7
-            || envelope.ExtensionData is null || !envelope.ExtensionData.TryGetValue(DeltaHeadField, out var manifest))
-            throw new InvalidDataException("Official cloud requires an authenticated v7 manifest.");
-        if (envelope.MinimumReaderVersion != 7 || envelope.ExtensionData.Count != 1
+        var delta = RequireCloudDeltaStore(store);
+        if (envelope.Version != 7)
+            throw new InvalidDataException(UiText.Get("云端存在不受支持的设备快照版本，已停止同步。官方云仅支持 v7 快照。"));
+        if (envelope.MinimumReaderVersion != 7 || envelope.ExtensionData is not { Count: 1 }
+            || !envelope.ExtensionData.TryGetValue(DeltaHeadField, out var manifest)
             || !TryReadSnapshotDeviceId(settings, key, out var device) || device != envelope.DeviceId)
-            throw new InvalidDataException("Invalid cloud delta head.");
-        var head = manifest.Deserialize<CloudDeltaHead>(JsonOptions) ?? throw new InvalidDataException();
-        ValidateDeltaHead(head, settings, device);
-        if (!historical && head.Epoch != ((IOfficialCloudDeltaStore)store).RestoreEpoch)
+            throw InvalidCloudManifest();
+        CloudDeltaHead head;
+        try
+        {
+            head = manifest.Deserialize<CloudDeltaHead>(JsonOptions) ?? throw new InvalidDataException();
+            ValidateDeltaHead(head, settings, device);
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException)
+        {
+            throw InvalidCloudManifest(error);
+        }
+        if (!historical && head.Epoch != delta.RestoreEpoch)
             throw new InvalidDataException("Cloud restore epoch does not match the authenticated head.");
         // Reuse only an exact prefix of this authenticated chain. The cached
         // bytes are sealed under the sync key and yield a fresh mutable object.

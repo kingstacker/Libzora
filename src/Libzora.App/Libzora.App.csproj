@@ -48,6 +48,8 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\Icons\*" />
     <AvaloniaResource Include="Assets\Images\*" />
+    <AvaloniaResource Include="Assets\Fonts\catalog\previews\*.png" />
+    <Content Include="Assets\Fonts\catalog\licenses\*.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <AvaloniaResource Include="..\Libzora.Widgets\CompanionAssets\cat.png" Link="Assets\ReadingCompanions\cat.png" />
     <AvaloniaResource Include="..\Libzora.Widgets\CompanionAssets\dog.png" Link="Assets\ReadingCompanions\dog.png" />
     <AvaloniaResource Include="..\Libzora.Widgets\CompanionAssets\fox.png" Link="Assets\ReadingCompanions\fox.png" />

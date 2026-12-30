@@ -771,6 +771,11 @@ struct WidgetReadingTreeLogicTests {
         check(mondayFirst.last?.date == "2026-11-29" && mondayFirst.last?.seconds == 0,
               "Monday-first week ends on Sunday with 0 for future days")
 
+        check(!KkFormat.shouldHighlightStreak(0), "A reset streak hides the stats badge dot")
+        check(!KkFormat.shouldHighlightStreak(2), "Two days do not show the stats badge dot")
+        check(KkFormat.shouldHighlightStreak(3), "The stats badge dot appears on the third day")
+        check(KkFormat.shouldHighlightStreak(17), "Longer streaks keep the stats badge dot")
+
         // Stale widget snapshots roll over cleanly across days, weeks, and years.
         let rolloverReading = KkReading(
             todaySeconds: 900,

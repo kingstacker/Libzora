@@ -46,13 +46,17 @@ struct NativeShell: View {
                 } else {
                     TabView(selection: $selectedTab) {
                         NavigationView { NativeLibraryPage(store: store, isActive: selectedTab == 0) }.navigationViewStyle(.stack)
-                            .tabItem { NativeTabLabel(title: L("书库"), symbol: "book") }.tag(0)
+                            .tabItem { NativeTabLabel(title: L("书库"), tab: .library, selection: selectedTab) }
+                            .tag(NativeRootTab.library.rawValue)
                         NavigationView { NativeMaterials(store: store) }.navigationViewStyle(.stack)
-                            .tabItem { NativeTabLabel(title: L("资料"), symbol: "note.text") }.tag(1)
+                            .tabItem { NativeTabLabel(title: L("资料"), tab: .materials, selection: selectedTab) }
+                            .tag(NativeRootTab.materials.rawValue)
                         NavigationView { NativeReadingDashboard(store: store) }.navigationViewStyle(.stack)
-                            .tabItem { NativeTabLabel(title: L("统计"), symbol: "chart.bar") }.tag(2)
+                            .tabItem { NativeTabLabel(title: L("统计"), tab: .statistics, selection: selectedTab) }
+                            .tag(NativeRootTab.statistics.rawValue)
                         NavigationView { NativeProfilePage(store: store) }.navigationViewStyle(.stack)
-                            .tabItem { NativeTabLabel(title: L("我的"), symbol: "person") }.tag(3)
+                            .tabItem { NativeTabLabel(title: L("我的"), tab: .profile, selection: selectedTab) }
+                            .tag(NativeRootTab.profile.rawValue)
                     }
                 }
             }
@@ -246,7 +250,7 @@ struct NativeShell: View {
         }
         .overlay {
             if let request = previewCenter.request {
-                NativeBookPreviewOverlay(request: request, center: previewCenter)
+                NativeBookPreviewOverlay(request: request, center: previewCenter, store: store)
             }
         }
         .overlay {
@@ -388,18 +392,15 @@ private enum NativeTabIconCache {
         scale: .medium
     )
 
-    static func outlineImage(symbol: String, scale: CGFloat) -> UIImage {
+    static func image(symbol: String, scale: CGFloat) -> UIImage {
         let resolvedScale = max(scale, activeScreenScale)
         let key = "\(symbol)@\(Int(resolvedScale.rounded()))x"
         if let cached = images[key] { return cached }
         guard let source = UIImage(systemName: symbol, withConfiguration: symbolConfiguration) else {
             return UIImage()
         }
-        // Rasterize the outline glyph into a non-symbol template image
-        // (isSymbolImage == false). Passing a raw UIImage(systemName:) still
-        // carries SF Symbol metadata, which allows iOS 26's Liquid Glass
-        // UITabBar to transiently render filled variants (e.g. book.fill,
-        // chart.bar.fill, person.fill) on launch before settling to outline.
+        // Freeze each explicit variant as a template. This keeps the native glass tint
+        // without letting UIKit transiently fill the other three icons on launch.
         let size = source.size
         guard size.width > 0, size.height > 0 else { return UIImage() }
         let format = UIGraphicsImageRendererFormat()
@@ -429,12 +430,14 @@ private enum NativeTabIconCache {
 struct NativeTabLabel: View {
     @Environment(\.displayScale) private var displayScale
     let title: String
-    let symbol: String
+    let tab: NativeRootTab
+    let selection: Int
+
     var body: some View {
         Label {
             Text(title)
         } icon: {
-            Image(uiImage: NativeTabIconCache.outlineImage(symbol: symbol, scale: displayScale))
+            Image(uiImage: NativeTabIconCache.image(symbol: tab.symbol(selection: selection), scale: displayScale))
                 .renderingMode(.template)
         }
         .environment(\.symbolVariants, .none)

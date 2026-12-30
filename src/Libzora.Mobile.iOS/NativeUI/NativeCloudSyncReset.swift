@@ -10,12 +10,13 @@ struct NativeCloudSyncResetSheet: View {
     @ObservedObject var store: NativeStore
     @Binding var isPresented: Bool
     let scope: NativeAccountScope
-    var onReset: () -> Void
+    var onReset: (String) -> Void
     @State private var capability: Capability?
     @State private var currentPassword = ""
     @State private var confirmation = ""
     @State private var useApple = false
-    @State private var busy = false
+    @State private var progress: NativeCloudResetProgress?
+    private var busy: Bool { progress != nil }
     @State private var loading = true
     @State private var error = ""
     @State private var finalConfirmation = false
@@ -116,6 +117,16 @@ struct NativeCloudSyncResetSheet: View {
             }
         }
         .navigationViewStyle(.stack).interactiveDismissDisabled(busy)
+        .accessibilityHidden(busy)
+        .overlay {
+            if let progress {
+                NativeCloudResetDialog(stage: progress.stage)
+            }
+        }
+        .onReceive(store.cloudResetProgress) { event in
+            guard scope == store.account?.scope else { return }
+            progress?.receive(channel: event.channel, stage: event.stage)
+        }
         .alert(L("确认永久删除云端同步数据？"), isPresented: $finalConfirmation) {
             Button(L("取消"), role: .cancel) { }
             Button(L("永久删除并重置"), role: .destructive) { submit() }
@@ -151,10 +162,11 @@ struct NativeCloudSyncResetSheet: View {
     }
     private func submit() {
         guard canSubmit, let capability else { return }
-        busy = true
+        let attempt = NativeCloudResetProgress()
+        progress = attempt
         error = ""
         actionTask = Task { @MainActor in
-            defer { busy = false }
+            defer { progress = nil }
             do {
                 var args: [String: Any]
                 if let preparedRequest { args = preparedRequest }
@@ -174,17 +186,63 @@ struct NativeCloudSyncResetSheet: View {
                     guard !Task.isCancelled, scope == store.account?.scope, foreground else { return }
                     preparedRequest = args
                 }
+                // The display channel never becomes part of the retained idempotent request.
+                args["progressChannel"] = attempt.channel.uuidString
                 let result: MessageResult = try await store.request("settings.sync.reset", args)
                 guard !Task.isCancelled, scope == store.account?.scope else { return }
+                guard result.success == true else {
+                    self.error = result.message
+                    return
+                }
                 store.syncRun = nil
                 store.syncHistory.removeAll()
                 clearSecrets()
+                onReset(result.message)
                 isPresented = false
-                onReset()
-                store.showToast(result.message, success: result.success == true)
             } catch {
                 if !Task.isCancelled, scope == store.account?.scope { self.error = error.localizedDescription }
             }
+        }
+    }
+}
+
+/// Stage counts describe the reset transaction, not bytes removed by deferred cloud cleanup.
+private struct NativeCloudResetDialog: View {
+    let stage: NativeCloudResetProgress.Stage
+
+    private var detail: String {
+        switch stage {
+        case .verification: return L("正在验证账号…")
+        case .cloud: return L("正在重置云端数据…")
+        case .device: return L("正在更新本机同步设置…")
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.22).ignoresSafeArea().accessibilityHidden(true)
+            VStack(spacing: 14) {
+                ProgressView().controlSize(.large).accessibilityHidden(true)
+                Text(L("正在重置云端同步数据"))
+                    .font(NativeTheme.font(17, relativeTo: .headline).weight(.semibold))
+                HStack(spacing: 5) {
+                    ForEach(1...NativeCloudResetProgress.Stage.allCases.count, id: \.self) { step in
+                        Capsule().fill(step <= stage.step ? Color.accentColor : Color.secondary.opacity(0.2))
+                            .frame(height: 4)
+                    }
+                }.accessibilityHidden(true)
+                Text(L("第 {0} / {1} 步 · {2}", stage.step, NativeCloudResetProgress.Stage.allCases.count, detail))
+                    .font(NativeTheme.font(14, relativeTo: .subheadline))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("sync.reset.stage")
+            }
+            .multilineTextAlignment(.center)
+            .padding(24).frame(maxWidth: 310)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 24)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityIdentifier("sync.reset.progress")
         }
     }
 }

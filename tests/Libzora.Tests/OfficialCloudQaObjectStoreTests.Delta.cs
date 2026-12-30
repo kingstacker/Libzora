@@ -125,6 +125,111 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         Assert.False(await fixture.Store.ExistsAsync(keys[0], default));
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(4, 0)]
+    [InlineData(4, 11)]
+    public async Task HistoryListAcceptsExplicitEmptyViewInCurrentGeneration(long generation, long cursor)
+    {
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, true, generation, cursor,
+            () => Reply(new { cursor, epoch = 0, sharedBytes = 0, items = Array.Empty<object>() }));
+        var view = await fixture.Store.HistoryAsync(null, default);
+        Assert.Empty(view.Items);
+        Assert.Equal(cursor, view.Cursor);
+        Assert.Equal(0, view.Epoch);
+        Assert.Empty(fixture.Remote.Published);
+    }
+
+    [Fact]
+    public async Task HistoryListReturnsVerifiedVersionAndUsage()
+    {
+        var id = Guid.NewGuid();
+        var item = new CloudHistoryItem(id, new string('a', 32), $"{OfficialObjectNamespace}history/{id:N}.bin",
+            DateTimeOffset.UnixEpoch, "auto", 128);
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, true, 4, 11,
+            () => Reply(new { cursor = 11, epoch = 0, sharedBytes = 256, items = new[] { item } }));
+        var view = await fixture.Store.HistoryAsync(null, default);
+        Assert.Equal(item, Assert.Single(view.Items));
+        Assert.Equal(256, view.SharedBytes);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent)]
+    [InlineData(HttpStatusCode.PartialContent)]
+    public async Task HistoryListRequiresCompleteResponse(HttpStatusCode status)
+    {
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, true, 4, 0, () =>
+        {
+            var reply = Reply(new { cursor = 0, epoch = 0, sharedBytes = 0, items = Array.Empty<object>() });
+            reply.StatusCode = status;
+            return reply;
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Store.HistoryAsync(null, default));
+    }
+
+    [Theory]
+    [InlineData(0, "{\"items\":[],\"sharedBytes\":0}")]
+    [InlineData(0, "{\"cursor\":0,\"epoch\":0,\"sharedBytes\":0,\"items\":null}")]
+    [InlineData(0, "{\"cursor\":0,\"epoch\":1,\"sharedBytes\":0,\"items\":[]}")]
+    [InlineData(1, "{\"cursor\":0,\"epoch\":0,\"sharedBytes\":0,\"items\":[]}")]
+    [InlineData(0, "not-json-private")]
+    public async Task HistoryListNeverTreatsMalformedOrStaleViewAsEmpty(long cursor, string json)
+    {
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, true, 4, cursor,
+            () => new(HttpStatusCode.OK) { Content = new StringContent(json) });
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Store.HistoryAsync(null, default));
+        Assert.Equal(UiText.Get("官方云同步暂不可用，请稍后重试。"), error.Message);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    [InlineData(HttpStatusCode.BadGateway, true)]
+    [InlineData(HttpStatusCode.OK, true)]
+    public async Task HistoryListPreservesHttpStatusWithoutTrustingUnverifiedResponses(HttpStatusCode status, bool invalidMarker)
+    {
+        if (invalidMarker && !AccountServerEndpoints.IsFullBetaBuild) return;
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, true, 4, 0, () =>
+        {
+            var reply = Reply(new { cursor = 0, epoch = 0, sharedBytes = 0, items = Array.Empty<object>(), detail = "private" });
+            reply.StatusCode = status;
+            // The fixture also supplies the correct marker; any additional value must fail closed.
+            if (invalidMarker) reply.Headers.Add("X-Libzora-Full-Beta", "0");
+            return reply;
+        });
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => fixture.Store.HistoryAsync(null, default));
+        Assert.Equal(status, error.StatusCode);
+        Assert.Equal(HttpRequestError.InvalidResponse, error.HttpRequestError);
+        Assert.Equal(status == HttpStatusCode.OK ? UiText.Get("官方云同步暂不可用，请稍后重试。")
+            : UiText.Get("官方云服务暂不可用（HTTP {0}），请稍后重试。", (int)status), error.Message);
+    }
+
+    [Theory]
+    [InlineData(HttpRequestError.NameResolutionError, "无法解析官方云服务器地址，请检查网络或代理设置。")]
+    [InlineData(HttpRequestError.ConnectionError, "无法连接官方云服务器，请检查网络或代理设置。")]
+    [InlineData(HttpRequestError.Unknown, "官方云同步暂不可用，请稍后重试。")]
+    public async Task HistoryListOnlyReportsKnownNetworkFailuresAsConnectionErrors(HttpRequestError reason, string expected)
+    {
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, true, 4, 0,
+            () => throw new HttpRequestException(reason, "private"));
+        var error = await Assert.ThrowsAnyAsync<IOException>(() => fixture.Store.HistoryAsync(null, default));
+        Assert.Equal(UiText.Get(expected), error.Message);
+        Assert.Null(error.InnerException);
+    }
+
+    [Fact]
+    public async Task HistoryListPreservesResetFenceRatherThanReturningEmpty()
+    {
+        await using var fixture = await DeltaTransportFixture.CreateAsync(_root, true, 4, 0, () =>
+        {
+            var reply = new HttpResponseMessage(HttpStatusCode.Conflict);
+            reply.Headers.Add("X-Libzora-Error", "cloud_sync_generation_mismatch");
+            return reply;
+        });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Store.HistoryAsync(null, default));
+        Assert.Equal(UiText.Get("云端同步已重置，请设置新密钥并重新确认同步。"), error.Message);
+    }
+
     [Fact]
     public async Task DeltaPageUsesCamelCaseAndPreservesAuthorizedOrder()
     {
@@ -434,7 +539,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         public string DeviceId { get; } = "33333333333333333333333333333333";
 
         public static async Task<DeltaTransportFixture> CreateAsync(string root, bool v7,
-            long generation, long cursor)
+            long generation, long cursor, Func<HttpResponseMessage>? history = null)
         {
             var owner = Guid.NewGuid();
             var remote = new DuplexQaFixture
@@ -444,7 +549,15 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                 DeltaProtocol = v7 ? 7 : 0,
                 DeltaCursor = cursor
             };
-            var http = CreateAccountClient(owner, remote.VpsAsync);
+            var http = CreateAccountClient(owner, (request, token) =>
+            {
+                if (history is null || request.RequestUri!.AbsolutePath != "/api/cloud-sync/history")
+                    return remote.VpsAsync(request, token);
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal(generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Assert.Single(request.Headers.GetValues("X-Libzora-Sync-Generation")));
+                return Task.FromResult(history());
+            });
             var directory = Path.Combine(root, "delta-transport-" + Guid.NewGuid().ToString("N"));
             var paths = new AppPaths(directory);
             var protector = new TestHelpers.PlaintextSecretProtector();

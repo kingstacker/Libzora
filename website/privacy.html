@@ -66,6 +66,7 @@
 
           <h2>三、何时会联网，以及传输什么</h2>
           <p><strong>检查更新与资源下载。</strong>当应用检查新版本，或下载你选择的朗读语音模型、Calibre 安装指引等资源时，会向 GitHub 和 Libzora 官网发起请求。与访问常规网站相同，目标服务器会收到你的 IP 地址及基础请求信息（如应用版本和系统类型）。此类请求不包含你的书库内容或任何阅读数据。</p>
+          <p><strong>可选阅读字体。</strong>在国际区点击下载字体时，应用会向账号服务发送专用于字体下载的随机安装标识。为限制下载次数和流量、防止滥用，游客按安装标识和来源 IP 或网段计量，已登录用户按账号和有效权益计量。下载时，账号服务会短期处理字体编号和请求编号；由 Cloudflare 提供的分发服务会收到来源 IP、字体编号和临时下载凭证，不会收到你的登录令牌。下载不发送书名、正文或阅读进度。浏览字体列表、预览和使用已安装字体无需联网。</p>
           <p><strong>跨设备同步。</strong>开启同步功能后，应用会将书籍、封面、阅读进度、书签和批注直接传输至你自行选择的存储：自备的 S3 兼容存储、WebDAV 服务，或你个人 Apple 账户下的 iCloud。上述数据不经过也不保存在我们的服务器上。设置同步密钥后，数据会先在你的设备上完成加密再上传；同步密钥仅保存在你的设备上，我们不持有且无法找回。需要说明的是，即便启用端到端加密，存储服务提供方仍可能看到文件数量、大致体积和同步时间。</p>
           <p><strong>AI 功能。</strong>当你使用 AI 阅读助手、翻译等功能时，应用仅会将完成该请求所必需的内容（例如你选中的文字、相关书籍片段和你的提问）直接发送至你自行配置的 AI 服务商，我们不会中转或留存这些内容。</p>
           <p><strong>在线朗读服务。</strong>当你选择使用自行配置的第三方在线朗读服务（例如 Fish Audio）时，应用仅会将当前朗读所需的一段文字以及你的语音与模型参数直接发送至你配置的服务商接口，用于生成朗读音频，我们不会中转或留存这些内容。</p>
@@ -148,6 +149,7 @@
 
           <h2>3. When the app goes online and what it sends</h2>
           <p><strong>Update checks and resource downloads.</strong> When the app checks for a new version, or downloads resources you choose such as voice models or Calibre setup information, it contacts GitHub and the Libzora website. As with any web request, those servers receive your IP address and basic request details such as the app version and operating system. These requests contain nothing from your library or reading data.</p>
+          <p><strong>Optional reading fonts.</strong> In the International region, requesting a font download sends a random, font-specific installation ID to the account service to check your daily allowance. To limit downloads and data transfer and prevent abuse, the service meters guests by installation and source IP address or network, and signed-in users by account and current entitlements. It briefly processes the font and request IDs for downloads. Our delivery provider, Cloudflare, receives your IP address, the font ID and a temporary download ticket, not your sign-in token. Downloads do not include book titles, text or reading progress. Browsing, previewing and using installed fonts work offline.</p>
           <p><strong>Sync across devices.</strong> When you turn on sync, the app transfers books, covers, reading progress, bookmarks and annotations directly to storage you choose: your own S3-compatible storage, WebDAV, or iCloud under your Apple Account. The data does not pass through and is not stored on our servers. If you set a sync key, data is encrypted on your device before upload; the key stays on your devices, and we neither hold it nor can recover it. Even with end-to-end encryption, your storage provider may still see the number of files, their approximate sizes and when syncs happen.</p>
           <p><strong>AI features.</strong> When you use the AI reading assistant, translation or similar features, the app sends only the content needed for that request — such as the text you selected, relevant passages from the book and your question — directly to the AI provider you configured. We do not relay or store this content.</p>
           <p><strong>Online text-to-speech.</strong> When you choose to use a third-party online text-to-speech provider that you configured (such as Fish Audio), the app sends only the passage being read aloud together with your selected voice and model settings directly to that provider to synthesize audio. We do not relay or store this content.</p>
@@ -230,6 +232,7 @@
 
           <h2>三、何時會聯網，以及傳輸什麼</h2>
           <p><strong>檢查更新與資源下載。</strong>當應用檢查新版本，或下載你選擇的朗讀語音模型、Calibre 安裝指引等資源時，會向 GitHub 和 Libzora 官網發起請求。與訪問常規網站相同，目標伺服器會收到你的 IP 地址及基礎請求資訊（如應用版本和系統類型）。此類請求不包含你的書庫內容或任何閱讀資料。</p>
+          <p><strong>選用閱讀字型。</strong>在國際區點選下載字型時，應用程式會向帳號服務傳送專用於字型下載的隨機安裝識別碼。為限制下載次數和流量並防範濫用，訪客依安裝識別碼及來源 IP 位址或網段計量，已登入的使用者依帳號及有效權益計量。下載時，帳號服務會短期處理字型與請求識別碼；由 Cloudflare 提供的傳遞服務會收到來源 IP 位址、字型識別碼和臨時下載憑證，不會收到登入權杖。下載不會傳送書名、正文或閱讀進度。瀏覽字型清單、預覽和使用已安裝的字型均可離線進行。</p>
           <p><strong>跨設備同步。</strong>開啓同步功能後，應用會將書籍、封面、閱讀進度、書籤和批註直接傳輸至你自行選擇的存儲：自備的 S3 兼容存儲、WebDAV 服務，或你個人 Apple 賬戶下的 iCloud。上述資料不經過也不儲存在我們的伺服器上。設定同步密鑰後，資料會先在你的設備上完成加密再上傳；同步密鑰僅儲存在你的設備上，我們不持有且無法找回。需要說明的是，即便啓用端到端加密，存儲服務提供方仍可能看到檔案數量、大致體積和同步時間。</p>
           <p><strong>AI 功能。</strong>當你使用 AI 閱讀助手、翻譯等功能時，應用僅會將完成該請求所必需的內容（例如你選中的文字、相關書籍片段和你的提問）直接發送至你自行配置的 AI 服務商，我們不會中轉或留存這些內容。</p>
           <p><strong>線上朗讀服務。</strong>當你選擇使用自行配置的第三方線上朗讀服務（例如 Fish Audio）時，應用僅會將當前朗讀所需的一段文字以及你的語音與模型參數直接發送至你配置的服務商介面，用於產生朗讀音訊，我們不會中轉或留存這些內容。</p>

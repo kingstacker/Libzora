@@ -3111,6 +3111,9 @@
                                                 </ListBox>
                                                 <StackPanel Orientation="Horizontal" Spacing="12">
                                                     <Button Content="{DynamicResource Ui.Auto.50751AA95894C7DB}" Classes="localResourceImport" ToolTip.Tip="{DynamicResource Ui.Auto.8ACD464842C7EACB}" Click="ImportFontButton_Click" />
+                                                    <Button x:Name="SettingsMoreFontsButton" Classes="quiet" IsVisible="False"
+                                                            Content="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}" Click="MoreFontsButton_Click" />
                                                     <Button Content="{DynamicResource Ui.Auto.AEE88743413144A2}" Classes="quiet" IsVisible="False" Click="RefreshLocalResourcesButton_Click" />
                                                     <TextBlock x:Name="FontManagementStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                 </StackPanel>
@@ -6973,7 +6976,13 @@
                                                 <Slider x:Name="ReaderFontScaleSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.F71561B5AF0ABCED}" Minimum="0.8" Maximum="1.8" TickFrequency="0.1" IsSnapToTickEnabled="True" Value="1.4" ValueChanged="ReaderLayoutSettingChanged" />
                                             </StackPanel>
                                             <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}" FontSize="12" />
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}" FontSize="12" VerticalAlignment="Center" />
+                                                    <Button x:Name="ReaderMoreFontsButton" Grid.Column="1" Classes="readerSettingsAction"
+                                                            IsVisible="False" FontSize="12" MinHeight="24" Padding="6,2" Cursor="Hand"
+                                                            Content="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}" Click="MoreFontsButton_Click" />
+                                                </Grid>
                                                 <ComboBox x:Name="ReaderFontFamilyBox"
                                                           Classes="readerSettingsFont"
                                                           AutomationProperties.Name="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}"

@@ -31,7 +31,8 @@ public sealed partial class AccountService
             || !regions.SequenceEqual(["international"])
             || uri.GetLeftPart(UriPartial.Authority) != AccountServerEndpoints.AppleStoreKitSandboxServerUrl
             || !(uri.AbsolutePath.StartsWith("/api/accounts/", StringComparison.Ordinal)
-                || uri.AbsolutePath.StartsWith("/api/cloud-sync/", StringComparison.Ordinal))
+                || uri.AbsolutePath.StartsWith("/api/cloud-sync/", StringComparison.Ordinal)
+                || uri.AbsolutePath == "/api/reader-fonts/downloads")
             || request.Headers.Contains("X-Libzora-Official-Cloud-QA"))
         {
             var error = new HttpRequestException("Unexpected Beta account route.");
@@ -47,11 +48,14 @@ public sealed partial class AccountService
         var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (IsBetaResponse(response)) return response;
         Volatile.Write(ref _betaRouteVerified, 0);
-        var statusCode = (int)response.StatusCode;
+        var statusCode = response.StatusCode;
         response.Dispose();
-        var markerError = new HttpRequestException("Unexpected Beta response.");
+        // A response from an unverified route is not a connection failure.
+        // Keep only its status, never its content or other headers.
+        var markerError = new HttpRequestException(HttpRequestError.InvalidResponse,
+            UiText.Get("账号服务暂时不可用，请稍后重试。"), statusCode: statusCode);
         SoftwareLog.ErrorWithoutMessage("account.beta.response", markerError,
-            ("status", statusCode),
+            ("status", (int)statusCode),
             ("reason", "missing_marker"));
         throw markerError;
     }
@@ -66,7 +70,8 @@ public sealed partial class AccountService
         using var result = await _http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, token);
         if (result.StatusCode != HttpStatusCode.NoContent || !IsBetaResponse(result))
         {
-            var error = new HttpRequestException("Beta service unavailable.");
+            var error = new HttpRequestException(HttpRequestError.InvalidResponse,
+                UiText.Get("账号服务暂时不可用，请稍后重试。"), statusCode: result.StatusCode);
             SoftwareLog.ErrorWithoutMessage("account.beta.probe", error,
                 ("status", (int)result.StatusCode),
                 ("marker", IsBetaResponse(result)));

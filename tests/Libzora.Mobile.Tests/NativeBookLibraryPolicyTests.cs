@@ -9,6 +9,26 @@ namespace Libzora.Mobile.Tests;
 
 public sealed class NativeBookLibraryPolicyTests
 {
+    [Fact]
+    public void UploadBadgeFollowsOnlyActiveBodiesAndWaitsForEveryConcurrentReceipt()
+    {
+        var progress = new IOSBookUploadProgress();
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var item = new S3SyncFileProgress(S3SyncFileStage.Uploading, 0, 5, "book.epub", 100, a, 40, 100);
+        Assert.Null(progress.Update(item with { BookId = null }));
+        Assert.Null(progress.Update(item with { Stage = S3SyncFileStage.Encrypting }));
+        Assert.Null(progress.Update(item with { Stage = S3SyncFileStage.Downloading }));
+        Assert.Null(progress.Update(new(S3SyncFileStage.Checked, 1, 5)));
+        Assert.Equal((0.4, false), progress.Update(item));
+        Assert.Equal((0.99, false), progress.Update(item with { BookId = b, CompletedBytes = 100 }));
+        Assert.Equal((1d, true), progress.Update(item with { BookId = b, Stage = S3SyncFileStage.Checked, CompletedBytes = 100 }));
+        var second = item with { FileName = "book.pdf", CompletedBytes = 60, TotalBytes = 300 };
+        Assert.Equal((0.25, false), progress.Update(second));
+        Assert.Equal((0.4, false), progress.Update(item with { Stage = S3SyncFileStage.Checked, CompletedBytes = 100 }));
+        Assert.Equal((1d, true), progress.Update(second with { Stage = S3SyncFileStage.Checked, CompletedBytes = 300 }));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

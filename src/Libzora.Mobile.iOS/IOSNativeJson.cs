@@ -49,7 +49,7 @@ internal sealed record ReaderFontOption(
     string PreviewName,
     string? Path);
 
-internal sealed record ReaderFontList(string Current, ReaderFontOption[] Fonts);
+internal sealed record ReaderFontList(string Current, ReaderFontOption[] Fonts, bool CatalogDownloads);
 
 internal sealed record ReaderFontInstall(string Key, string Path, string PreviewName);
 
@@ -323,6 +323,15 @@ internal static class IOSNativeJson
 {
     internal static Dictionary<string, object?> Data(params (string Key, object? Value)[] fields) =>
         fields.ToDictionary(field => field.Key, field => field.Value);
+
+    internal static Dictionary<string, object?> SpeechCacheJob(NativeSpeechCacheJobState job) =>
+        Data(("jobId", job.JobId), ("running", job.Running), ("completed", job.Completed),
+            ("total", job.Total), ("error", job.Error), ("cancelled", job.Cancelled));
+
+    internal static Dictionary<string, object?> SpeechCacheProgress(string configurationId, NativeSpeechCacheJobState job) =>
+        Data(("configurationId", configurationId), ("running", job.Running), ("completed", job.Completed),
+            ("total", job.Total), ("workingChapterId", job.WorkingChapterId), ("error", job.Error),
+            ("chapters", job.Chapters));
 
     internal static Dictionary<string, object?> MembershipSnapshot(DeviceFeatureStatus status, DateTimeOffset now)
     {

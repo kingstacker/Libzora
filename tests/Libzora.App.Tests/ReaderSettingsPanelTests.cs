@@ -299,6 +299,29 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
     });
 
     [Fact]
+    public Task ReaderFontCatalogSelectionAndRemovalRespectBookOverride() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        using var host = await ReaderAppearanceTests.LoadChapter(scope, new());
+        var book = new Book { Id = Guid.NewGuid(), Title = "Font scope" };
+        var file = new BookFile { Id = Guid.NewGuid(), BookId = book.Id, Format = "epub", RelativePath = "scope.epub" };
+        using var card = new BookCardViewModel(book, scope.Paths.Data);
+        scope.Set("_readerBookCard", card);
+        scope.Set("_readerBookFile", file);
+        await scope.Call<Task>("LoadReaderBookProfileAsync", CancellationToken.None);
+        await scope.Call<Task>("SetReaderBookOverrideAsync", true);
+        var reader = scope.Field<ReaderDataService>("_readerData");
+        var family = ReaderFontDefaults.CatalogFamilyPrefix + ReaderFontCatalog.Entries[1].Id;
+        await scope.Call<Task>("ApplyCatalogFontAsync", true, family, false, CancellationToken.None);
+        await Until(async () => (await reader.GetBookLayoutProfileAsync(book.Id, file.Id))?.Layout.FontFamily == family);
+        Assert.Equal(ReaderFontDefaults.DefaultFamily, (await new AppSettingsStore(scope.Paths).LoadAsync()).DefaultReaderLayout.FontFamily);
+        await scope.Call<Task>("ApplyCatalogFontAsync", true, family, true, CancellationToken.None);
+        await Until(async () => (await reader.GetBookLayoutProfileAsync(book.Id, file.Id))?.Layout.FontFamily == ReaderFontDefaults.DefaultFamily);
+        Assert.True((await reader.GetBookLayoutProfileAsync(book.Id, file.Id))?.UseBookOverride);
+        Detach(scope);
+    });
+
+    [Fact]
     public Task KeyboardExpansionAndCollapsingReturnFocusToTheHeader() => Run(async () =>
     {
         await using var scope = await ReaderTestWindow.Create();

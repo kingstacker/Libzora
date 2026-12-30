@@ -1,63 +1,36 @@
 import Combine
 import SwiftUI
 
-struct NativeSpeechCacheChapter: Decodable, Identifiable {
-    let id: Int
-    let title: String
-    let cached: Bool
-}
-
-struct NativeSpeechCacheStatus: Decodable {
-    let available: Bool
-    let canStart: Bool?
-    let canSelect: Bool?
-    let requiresStop: Bool?
-    let cachedBytes: Int64?
-    let onlineEngine: Bool?
-    let currentChapterId: Int?
-    let workingChapterId: Int?
-    let playbackActive: Bool?
-    let maxChapters: Int?
-    let configurationId: String?
-    let engineName: String
-    let modelName: String
-    let voiceName: String
-    let chapters: [NativeSpeechCacheChapter]
-    let running: Bool
-    let completed: Int
-    let total: Int
-    let error: String?
-    let notice: String?
-
-    var limit: Int { max(0, maxChapters ?? chapters.count) }
-    var hasAudio: Bool { (cachedBytes ?? 0) > 0 || chapters.contains(where: \.cached) }
-}
-
 /// The managed reader owns the job. Closing this sheet stops polling, not
 /// downloading; returning to it observes the same request and cache entries.
 @MainActor
 struct NativeReaderSpeechCache: View {
     let store: NativeStore
     let onVoice: (() -> Void)?
+    let onStarted: (String, Bool) -> Void
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSize
     @State private var snapshot: NativeSpeechCacheStatus?
+    @State private var lastProgress: NativeSpeechCacheProgress?
     @State private var quickSelectionTarget: Int?
-    @State private var cachedOnly = false
+    @State private var showCacheList = false
+    @State private var batchIDs = Set<Int>()
     @State private var selected = Set<Int>()
     @State private var action: Action?
     @State private var confirmation: Action?
     @State private var localError: String?
     @State private var revision = 0
 
-    init(store: NativeStore, onVoice: (() -> Void)? = nil) {
+    init(store: NativeStore, onVoice: (() -> Void)? = nil, onStarted: @escaping (String, Bool) -> Void) {
         self.store = store
         self.onVoice = onVoice
+        self.onStarted = onStarted
     }
 
     private enum Action: Equatable {
-        case start([Int], online: Bool, configuration: String, stopPlayback: Bool)
+        case start([Int], online: Bool, configuration: String, stopPlayback: Bool, rowRetry: Bool)
         case deleteChapter(Int, title: String, configuration: String)
         case clearBook(configuration: String)
         case cancel, refresh
@@ -65,10 +38,17 @@ struct NativeReaderSpeechCache: View {
 
     private var running: Bool { snapshot?.running == true }
     private var busy: Bool { running || action != nil }
+    private var showsSelectionBar: Bool {
+        !selected.isEmpty && !showCacheList && !running && snapshot?.available == true
+    }
     private var inlineDisclosure: Bool { typeSize.isAccessibilitySize || verticalSize == .compact }
 
     private func canSelect(_ status: NativeSpeechCacheStatus) -> Bool {
         status.available && !busy && status.canSelect != false && status.limit > 0
+    }
+
+    private func canStart(_ status: NativeSpeechCacheStatus) -> Bool {
+        canSelect(status) && status.canStart != false && status.configurationId?.isEmpty == false && localError == nil
     }
 
     private func canDelete(_ status: NativeSpeechCacheStatus) -> Bool {
@@ -81,7 +61,9 @@ struct NativeReaderSpeechCache: View {
             ScrollView {
                 if let snapshot {
                     content(snapshot)
-                } else if localError == nil {
+                } else if let localError {
+                    errorRow(localError).padding()
+                } else {
                     ProgressView(L("正在读取离线缓存…"))
                         .padding(.top, 60)
                         .accessibilityIdentifier("reader.speech.cache.loading")
@@ -98,7 +80,13 @@ struct NativeReaderSpeechCache: View {
             if store.isColorfulModeActive { NativeAmbientBackground() }
             else { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showsSelectionBar, let snapshot {
+                selectionBar(snapshot)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsSelectionBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if let snapshot { managementMenu(snapshot) }
@@ -127,10 +115,10 @@ struct NativeReaderSpeechCache: View {
         .task(id: running) {
             guard running else { return }
             while !Task.isCancelled && running {
-                do { try await Task.sleep(nanoseconds: 1_250_000_000) }
+                do { try await Task.sleep(nanoseconds: 750_000_000) }
                 catch { return }
-                guard action == nil else { continue }
-                await refresh()
+                guard action == nil, running else { continue }
+                await refreshProgress()
             }
         }
         .task(id: action) {
@@ -140,10 +128,10 @@ struct NativeReaderSpeechCache: View {
     }
 
     private func content(_ status: NativeSpeechCacheStatus) -> some View {
-        let cached = status.chapters.filter(\.cached)
+        let cachedCount = status.chapters.lazy.filter(\.cached).count
         return VStack(alignment: .leading, spacing: 16) {
             VStack(spacing: 0) {
-                bookSummary(status, count: cached.count)
+                bookSummary(status, count: cachedCount)
                 Divider()
                 voiceRow(status)
             }
@@ -154,23 +142,28 @@ struct NativeReaderSpeechCache: View {
             } else if !status.available {
                 noticeRow(L("当前朗读引擎不支持章节缓存。"))
             }
+            if !showsSelectionBar, let message = errorMessage { errorRow(message) }
+            if status.running { jobControls(status) }
             if status.available {
-                if inlineDisclosure && !cachedOnly && !running { disclosure(status) }
+                if inlineDisclosure && showsSelectionBar { disclosure(status) }
                 VStack(spacing: 6) {
-                    NativeFilterPicker(selection: $cachedOnly, options: [
-                        (false, L("全部"), "list.bullet"), (true, L("已缓存"), "arrow.down.circle")
+                    NativeFilterPicker(selection: $showCacheList, options: [
+                        (false, L("全部"), "list.bullet"), (true, L("缓存列表"), "arrow.down.circle")
                     ])
                     .accessibilityIdentifier("reader.speech.cache.filter")
-                    if !cachedOnly && !running && cached.count < status.chapters.count {
+                    if !showCacheList && !running && cachedCount < status.chapters.count {
                         quickSelection(status)
-                    } else if cachedOnly && status.playbackActive == true && status.hasAudio {
+                    } else if showCacheList && status.playbackActive == true && status.hasAudio {
                         Text(L("请先停止听书，再管理缓存。"))
                             .font(NativeTheme.font(13, relativeTo: .footnote))
                             .foregroundStyle(NativeTheme.secondary)
                             .padding(.top, 6)
                     }
                 }
-                chapterList(status, chapters: cachedOnly ? cached : status.chapters)
+                if showCacheList && !running && status.onlineEngine != true && status.chapters.contains(where: \.retryable) {
+                    disclosure(status)
+                }
+                chapterList(status, chapters: showCacheList ? cacheEntries(status) : status.chapters)
             }
         }
         .padding(.horizontal, 16)
@@ -288,11 +281,18 @@ struct NativeReaderSpeechCache: View {
         .accessibilityIdentifier("reader.speech.cache.quick.\(id)")
     }
 
+    private func cacheEntries(_ status: NativeSpeechCacheStatus) -> [NativeSpeechCacheChapter] {
+        // Pin the batch, not the working chapter: finishing a chapter must not
+        // move rows beneath the user's finger or bury the job under old audio.
+        let entries = status.chapters.filter(\.inCacheList)
+        return entries.filter { batchIDs.contains($0.id) } + entries.filter { !batchIDs.contains($0.id) }
+    }
+
     @ViewBuilder private func chapterList(_ status: NativeSpeechCacheStatus, chapters: [NativeSpeechCacheChapter]) -> some View {
         if chapters.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "headphones").font(.system(size: 30, weight: .light))
-                Text(cachedOnly ? L("当前音色暂无缓存") : L("本书没有可缓存的章节。"))
+                Text(showCacheList ? L("当前音色暂无缓存") : L("本书没有可缓存的章节。"))
             }
             .foregroundStyle(NativeTheme.secondary)
             .frame(maxWidth: .infinity)
@@ -300,7 +300,10 @@ struct NativeReaderSpeechCache: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(chapters) { chapter in
-                    chapterRow(status, chapter: chapter).id(chapter.id)
+                    Group {
+                        if showCacheList { cacheRow(status, chapter: chapter) }
+                        else { chapterRow(status, chapter: chapter) }
+                    }.id(chapter.id)
                     if chapter.id != chapters.last?.id { Divider().padding(.leading, 48) }
                 }
             }
@@ -312,49 +315,92 @@ struct NativeReaderSpeechCache: View {
         let checked = selected.contains(chapter.id)
         let current = status.currentChapterId == chapter.id
         let working = status.running && status.workingChapterId == chapter.id
-        let value = chapter.cached ? L("已可离线播放") : (working ? L("正在缓存") : (checked ? L("已选择") : ""))
-        return HStack(spacing: 2) {
-            Button {
-                if checked { selected.remove(chapter.id) }
-                else { selected.insert(chapter.id) }
-            } label: {
-                HStack(spacing: 12) {
-                    Group {
-                        if chapter.cached {
-                            Image(systemName: "arrow.down.circle.fill").foregroundStyle(NativeTheme.success)
-                        } else if working {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(checked ? NativeTheme.ink : NativeTheme.faint)
-                        }
-                    }
-                    .font(.system(size: 20, weight: .regular))
-                    .frame(width: 22)
-                    Text(chapter.title)
-                        .font(NativeTheme.font(15).weight(current ? .semibold : .regular))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if current {
-                        Text(L("本章"))
-                            .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(NativeTheme.secondary)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(NativeTheme.ink.opacity(0.065), in: Capsule())
-                            .fixedSize()
+        let detail = [chapter.stateTitle, chapter.paragraphProgress ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let value = chapter.cached ? L("已可离线播放") : (detail.isEmpty && working ? L("正在缓存") : detail)
+        return Button {
+            if checked { selected.remove(chapter.id) }
+            else { selected.insert(chapter.id) }
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if chapter.cached {
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(NativeTheme.success)
+                    } else if working {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(checked ? NativeTheme.ink : NativeTheme.faint)
                     }
                 }
-                .padding(.vertical, 10)
-                .frame(minHeight: 52)
-                .contentShape(Rectangle())
+                .font(.system(size: 20))
+                .frame(width: 22)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(chapter.title).font(NativeTheme.font(15).weight(current ? .semibold : .regular))
+                    if !chapter.cached && !detail.isEmpty {
+                        Text(detail).font(NativeTheme.font(12, relativeTo: .caption)).monospacedDigit()
+                            .foregroundStyle(chapter.state == "failed" ? NativeTheme.warning : NativeTheme.secondary)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if current {
+                    Text(L("本章"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(NativeTheme.ink.opacity(0.065), in: Capsule())
+                        .fixedSize()
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(chapter.cached || !canSelect(status) || (!checked && selected.count >= status.limit))
-            .accessibilityLabel(Text(chapter.title))
-            .accessibilityValue(Text([current ? L("本章") : "", value].filter { !$0.isEmpty }.joined(separator: " · ")))
-            .accessibilityAddTraits(checked ? .isSelected : [])
-            .accessibilityIdentifier("reader.speech.cache.chapter.\(chapter.id)")
-            if cachedOnly && chapter.cached {
+            .padding(.vertical, 10)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(chapter.cached || !canSelect(status) || (!checked && selected.count >= status.limit))
+        .accessibilityLabel(Text(chapter.title))
+        .accessibilityValue(Text([current ? L("本章") : "", value, checked ? L("已选择") : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")))
+        .accessibilityAddTraits(checked ? .isSelected : [])
+        .accessibilityIdentifier("reader.speech.cache.chapter.\(chapter.id)")
+        .padding(.leading, 14).padding(.trailing, 16)
+    }
+
+    @ViewBuilder private func cacheIcon(_ chapter: NativeSpeechCacheChapter) -> some View {
+        if chapter.cached {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(NativeTheme.success)
+        } else if chapter.state == "failed" {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(NativeTheme.warning)
+        } else if chapter.state == "cancelled" {
+            Image(systemName: "xmark.circle").foregroundStyle(NativeTheme.secondary)
+        } else if chapter.state == "queued" {
+            Image(systemName: "clock").foregroundStyle(NativeTheme.secondary)
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    private func cacheRow(_ status: NativeSpeechCacheStatus, chapter: NativeSpeechCacheChapter) -> some View {
+        HStack(spacing: 12) {
+            cacheIcon(chapter).font(.system(size: 19)).frame(width: 22).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(chapter.title).font(NativeTheme.font(15).weight(.medium))
+                Text(chapter.stateTitle)
+                    .foregroundStyle(chapter.state == "failed" ? NativeTheme.warning : NativeTheme.secondary)
+                    .accessibilityIdentifier("reader.speech.cache.state.\(chapter.id)")
+                if let progress = chapter.paragraphProgress {
+                    Text(progress).monospacedDigit()
+                        .accessibilityIdentifier("reader.speech.cache.paragraphs.\(chapter.id)")
+                }
+                if chapter.retryable, let message = chapter.error, !message.isEmpty {
+                    Text(message).foregroundStyle(NativeTheme.warning)
+                        .accessibilityIdentifier("reader.speech.cache.error.\(chapter.id)")
+                }
+            }
+            .font(NativeTheme.font(13, relativeTo: .footnote))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if chapter.cached {
                 Button {
                     if let id = status.configurationId {
                         confirmation = .deleteChapter(chapter.id, title: chapter.title, configuration: id)
@@ -368,9 +414,19 @@ struct NativeReaderSpeechCache: View {
                 .disabled(!canDelete(status))
                 .accessibilityLabel(Text(L("删除") + " · " + chapter.title))
                 .accessibilityIdentifier("reader.speech.cache.delete.\(chapter.id)")
+            } else if chapter.retryable {
+                Button {
+                    start([chapter.id], status: status, retry: true)
+                } label: {
+                    Text(L("重试")).font(NativeTheme.font(14).weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .disabled(!canStart(status))
+                .accessibilityLabel(Text(L("重试") + " · " + chapter.title))
+                .accessibilityIdentifier("reader.speech.cache.retry.\(chapter.id)")
             }
         }
-        .padding(.leading, 14).padding(.trailing, cachedOnly ? 4 : 16)
+        .padding(.vertical, 11).padding(.leading, 14).padding(.trailing, 8)
     }
 
     private func managementMenu(_ status: NativeSpeechCacheStatus) -> some View {
@@ -390,34 +446,37 @@ struct NativeReaderSpeechCache: View {
         .accessibilityIdentifier("reader.speech.cache.manage")
     }
 
-    @ViewBuilder private var bottomBar: some View {
-        if running || localError != nil || (snapshot?.available == true && !cachedOnly) {
-            VStack(alignment: .leading, spacing: 10) {
-                if let message = localError ?? snapshot?.error, !message.isEmpty {
-                    HStack {
-                        Label(message, systemImage: "exclamationmark.circle")
-                            .foregroundStyle(NativeTheme.warning)
-                            .accessibilityIdentifier("reader.speech.cache.error")
-                        if localError != nil {
-                            Spacer(minLength: 0)
-                            Button(L("重试")) { action = .refresh }.disabled(action != nil)
-                        }
-                    }.font(NativeTheme.font(13, relativeTo: .footnote))
-                }
-                if let snapshot {
-                    if snapshot.running { jobControls(snapshot) }
-                    else if !cachedOnly && snapshot.available {
-                        if !inlineDisclosure { disclosure(snapshot) }
-                        startControls(snapshot)
-                    }
-                }
+    private var errorMessage: String? {
+        if let localError { return localError }
+        guard let snapshot, let message = snapshot.error, !message.isEmpty else { return nil }
+        if showCacheList && snapshot.chapters.contains(where: { $0.retryable && $0.error == message }) { return nil }
+        return message
+    }
+
+    private func errorRow(_ message: String) -> some View {
+        HStack {
+            Label(message, systemImage: "exclamationmark.circle")
+                .foregroundStyle(NativeTheme.warning)
+                .accessibilityIdentifier("reader.speech.cache.error")
+            if localError != nil {
+                Spacer(minLength: 0)
+                Button(L("重试")) { action = .refresh }.disabled(action != nil)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .modifier(NativeLiquidGlassSurface.readerToolbar(
-                shape: RoundedRectangle(cornerRadius: 26, style: .continuous), compact: true))
-            .padding(.horizontal, 12).padding(.vertical, 8)
         }
+        .font(NativeTheme.font(13, relativeTo: .footnote))
+    }
+
+    private func selectionBar(_ status: NativeSpeechCacheStatus) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let message = errorMessage { errorRow(message) }
+            if !inlineDisclosure { disclosure(status) }
+            startControls(status)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .modifier(NativeLiquidGlassSurface.readerToolbar(
+            shape: RoundedRectangle(cornerRadius: 26, style: .continuous), compact: true))
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     private var onlineDisclosure: String {
@@ -451,27 +510,30 @@ struct NativeReaderSpeechCache: View {
         }
     }
 
+    private func start(_ chapters: [Int], status: NativeSpeechCacheStatus, retry: Bool = false) {
+        guard canStart(status), let id = status.configurationId, !chapters.isEmpty, chapters.count <= status.limit else { return }
+        let online = status.onlineEngine == true
+        let request = Action.start(chapters, online: online, configuration: id,
+                                   stopPlayback: status.requiresStop == true, rowRetry: retry)
+        // A row's Retry button is not itself consent to send text to a provider.
+        if status.requiresStop == true || (retry && online) { confirmation = request }
+        else { action = request }
+    }
+
     private func startControls(_ status: NativeSpeechCacheStatus) -> some View {
         let online = status.onlineEngine == true
-        let retry = status.error?.isEmpty == false && !selected.isEmpty
-        let disabled = selected.isEmpty || status.canStart == false || !canSelect(status)
-            || status.configurationId?.isEmpty != false || localError != nil
+        let retry = status.chapters.contains { $0.retryable && selected.contains($0.id) }
+        let disabled = !canStart(status)
         return HStack(spacing: 8) {
-            if !selected.isEmpty {
-                Button { selected.removeAll() } label: {
-                    Image(systemName: "xmark.circle").font(.system(size: 21))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .disabled(busy)
-                .accessibilityLabel(L("取消全选"))
-                .accessibilityIdentifier("reader.speech.cache.quick.clear")
+            Button { selected.removeAll() } label: {
+                Image(systemName: "xmark.circle").font(.system(size: 21))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .disabled(busy)
+            .accessibilityLabel(L("取消全选"))
+            .accessibilityIdentifier("reader.speech.cache.quick.clear")
             Button {
-                guard let id = status.configurationId else { return }
-                let request = Action.start(selected.sorted(), online: online,
-                                           configuration: id, stopPlayback: status.requiresStop == true)
-                if status.requiresStop == true { confirmation = request }
-                else { action = request }
+                start(selected.sorted(), status: status)
             } label: {
                 HStack(spacing: 8) {
                     if case .start = action {
@@ -496,15 +558,12 @@ struct NativeReaderSpeechCache: View {
     }
 
     private func startTitle(online: Bool) -> String {
-        if online {
-            return selected.isEmpty ? L("发送并缓存所选章节") : L("发送并缓存所选章节（{0} 章）", selected.count)
-        }
-        return selected.isEmpty ? L("缓存所选章节") : L("缓存所选章节（{0} 章）", selected.count)
+        online ? L("发送并缓存所选章节（{0} 章）", selected.count) : L("缓存所选章节（{0} 章）", selected.count)
     }
 
     private var confirmationTitle: String {
         switch confirmation {
-        case .start: return L("停止听书并缓存？")
+        case .start(_, _, _, let stop, _): return stop ? L("停止听书并缓存？") : L("重新发送并缓存？")
         case .deleteChapter: return L("删除本章缓存？")
         case .clearBook: return L("清空本书所有音色缓存？")
         default: return ""
@@ -513,8 +572,10 @@ struct NativeReaderSpeechCache: View {
 
     @ViewBuilder private func confirmationMessage(_ request: Action) -> some View {
         switch request {
-        case .start(_, let online, _, _):
-            Text(L("开始缓存所选章节将停止当前播放。") + (online ? "\n\n" + onlineDisclosure : ""))
+        case .start(let ids, let online, _, let stop, _):
+            let title = ids.count == 1 ? snapshot?.chapters.first(where: { $0.id == ids.first })?.title : nil
+            Text([title, stop ? L("开始缓存所选章节将停止当前播放。") : nil, online ? onlineDisclosure : nil]
+                .compactMap { $0 }.joined(separator: "\n\n"))
         case .deleteChapter(_, let title, _):
             Text(L("仅删除「{0}」在当前音色下的离线音频。", title))
         case .clearBook:
@@ -530,13 +591,13 @@ struct NativeReaderSpeechCache: View {
 
     @ViewBuilder private func confirmationButtons(_ request: Action) -> some View {
         switch request {
-        case .start(_, _, let configuration, _):
-            Button(L("停止并缓存")) {
-                guard !busy, snapshot?.configurationId == configuration,
-                      snapshot?.requiresStop == true else { return }
+        case .start(_, let online, let configuration, let stop, _):
+            Button(stop ? L("停止并缓存") : L("发送并缓存")) {
+                guard let snapshot, canStart(snapshot), snapshot.configurationId == configuration,
+                      (snapshot.requiresStop == true) == stop, (snapshot.onlineEngine == true) == online else { return }
                 action = request
             }
-            .accessibilityIdentifier("reader.speech.cache.stopPlayback")
+            .accessibilityIdentifier(stop ? "reader.speech.cache.stopPlayback" : "reader.speech.cache.confirmRetry")
         case .deleteChapter(_, _, let configuration), .clearBook(let configuration):
             Button(confirmationDeleteTitle, role: .destructive) {
                 guard let snapshot, canDelete(snapshot), snapshot.configurationId == configuration else { return }
@@ -552,12 +613,40 @@ struct NativeReaderSpeechCache: View {
            [previous.configurationId, previous.engineName, previous.modelName, previous.voiceName] !=
             [value.configurationId, value.engineName, value.modelName, value.voiceName] {
             selected.removeAll()
+            batchIDs.removeAll()
             confirmation = nil
+        }
+        lastProgress = nil
+        if value.running {
+            if snapshot == nil { showCacheList = true }
+            batchIDs = Set(value.chapters.lazy.filter(\.active).map(\.id))
+        } else if batchIDs.isEmpty {
+            batchIDs = Set(value.chapters.lazy.filter(\.retryable).map(\.id))
         }
         if value.running || value.playbackActive != snapshot?.playbackActive { confirmation = nil }
         selected.formIntersection(value.chapters.lazy.filter { !$0.cached }.map(\.id))
         if selected.count > value.limit { selected.removeAll() }
         snapshot = value
+    }
+
+    private func refreshProgress() async {
+        guard let configuration = snapshot?.configurationId else { await refresh(); return }
+        let expected = revision
+        do {
+            let progress: NativeSpeechCacheProgress = try await store.request(
+                "reader.speechCacheProgress", ["expectedConfigurationId": configuration], timeoutNanoseconds: 10_000_000_000)
+            guard !Task.isCancelled, revision == expected, action == nil, running else { return }
+            // Revalidate manifests and controls once at the end. Until that
+            // snapshot arrives, never enable a retry or deletion on stale data.
+            guard progress.running, progress.configurationId == configuration else { await refresh(); return }
+            if localError != nil { localError = nil }
+            guard lastProgress != progress else { return }
+            lastProgress = progress
+            snapshot?.mergeRunningBatch(progress)
+        } catch {
+            guard !Task.isCancelled, revision == expected else { return }
+            localError = error.localizedDescription
+        }
     }
 
     private func refresh() async {
@@ -584,13 +673,18 @@ struct NativeReaderSpeechCache: View {
             case .refresh:
                 await refresh()
                 return
-            case .start(let chapters, let online, let configuration, let stopPlayback):
+            case .start(let chapters, let online, let configuration, let stopPlayback, let rowRetry):
                 // This flag records the explicit send action, not privacy permission.
                 // The reader authorizes, validates and (only if confirmed) stops playback.
                 var args: [String: Any] = ["chapterIndexes": chapters, "confirmedOnline": online,
                                            "expectedConfigurationId": configuration]
                 if stopPlayback { args["stopPlayback"] = true }
-                value = try await store.request("reader.speechCacheStart", args)
+                let result: NativeSpeechCacheStart = try await store.request("reader.speechCacheStart", args)
+                guard !Task.isCancelled, let id = result.startedJobId, !id.isEmpty else { return }
+                selected.removeAll()
+                onStarted(id, rowRetry)
+                if rowRetry { await refresh() }
+                return
             case .cancel:
                 value = try await store.request("reader.speechCacheCancel", timeoutNanoseconds: 10_000_000_000)
             case .deleteChapter(let chapter, _, let configuration):
@@ -610,67 +704,3 @@ struct NativeReaderSpeechCache: View {
         }
     }
 }
-
-#if DEBUG
-/// Isolated UI fixture; real audio generation and request authorization are
-/// tested in the managed layer, with no credentials or external connection.
-@MainActor
-enum NativeSpeechCachePreview {
-    private static var cached: Set<Int> = [0]
-    private static var playing = ProcessInfo.processInfo.arguments.contains("--libzora-test-speech-cache-playing")
-    private static var queue: [Int] = []
-    private static var polls = 0
-    private static let configuration = "offline-speech-preview"
-
-    static func reply(_ command: String, _ args: [String: Any]) throws -> NativeSpeechCacheStatus? {
-        guard Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview",
-              ProcessInfo.processInfo.arguments.contains("--libzora-test-speech-cache") else { return nil }
-        switch command {
-        case "reader.speechCacheStatus":
-            if !queue.isEmpty {
-                polls += 1
-                // Let XCTest inspect and cancel the two-chapter selection;
-                // a single-chapter request completes after a few refreshes.
-                if polls >= (queue.count == 1 ? 3 : 42) {
-                    cached.formUnion(queue)
-                    queue.removeAll()
-                }
-            }
-        case "reader.speechCacheStart":
-            guard queue.isEmpty, args["expectedConfigurationId"] as? String == configuration,
-                  args["confirmedOnline"] as? Bool == true,
-                  (playing ? args["stopPlayback"] as? Bool == true : args["stopPlayback"] == nil),
-                  let chapters = args["chapterIndexes"] as? [Int],
-                  (1...2).contains(chapters.count), cached.isDisjoint(with: chapters) else {
-                throw NativeFailure(message: "Invalid offline cache preview request")
-            }
-            playing = false
-            queue = chapters
-            polls = 0
-        case "reader.speechCacheCancel":
-            queue.removeAll()
-        case "reader.speechCacheDelete":
-            guard !playing, queue.isEmpty, args["confirmed"] as? Bool == true,
-                  args["expectedConfigurationId"] as? String == configuration else {
-                throw NativeFailure(message: "Invalid offline cache preview deletion")
-            }
-            if let index = args["chapterIndex"] as? Int, args["allVoices"] == nil { cached.remove(index) }
-            else if args["allVoices"] as? Bool == true, args["chapterIndex"] == nil { cached.removeAll() }
-            else { throw NativeFailure(message: "Invalid offline cache preview scope") }
-        default:
-            return nil
-        }
-        return NativeSpeechCacheStatus(
-            available: true, canStart: queue.isEmpty, canSelect: queue.isEmpty, requiresStop: playing,
-            cachedBytes: Int64(cached.count) * 1_500_000, onlineEngine: true, currentChapterId: 1,
-            workingChapterId: queue.first, playbackActive: playing, maxChapters: 2, configurationId: configuration, engineName: "Fish Audio",
-            modelName: "S2 Pro", voiceName: "Fixture Voice",
-            chapters: (0..<4).map {
-                NativeSpeechCacheChapter(id: $0, title: L("测试章节 {0}", $0 + 1), cached: cached.contains($0))
-            },
-            running: !queue.isEmpty, completed: 0, total: queue.count,
-            error: nil, notice: nil
-        )
-    }
-}
-#endif

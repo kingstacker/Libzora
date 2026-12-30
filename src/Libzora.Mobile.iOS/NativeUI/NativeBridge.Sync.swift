@@ -8,6 +8,22 @@ struct NativeBookTransferProgress: Equatable {
     var badgeStatus: Int { isDownload ? 2 : 0 }
 }
 
+/// Only active transfers carry a number. A pending local or remote book
+/// keeps the cloud arrow until a per-book byte event arrives.
+struct NativeShelfSyncBadge: Equatable {
+    let status: Int
+    var percent: Int?
+
+    init?(status: Int?, transfer: NativeBookTransferProgress?, uploaded: Bool) {
+        if let transfer, transfer.progress.isFinite {
+            self.status = transfer.badgeStatus
+            percent = min(transfer.isDownload ? 100 : 99, Int((min(1, max(0, transfer.progress)) * 100).rounded()))
+        } else if let status, status == 2 || (status == 0 && !uploaded) {
+            self.status = status
+        } else { return nil }
+    }
+}
+
 struct NativeSyncHistoryEntry: Identifiable, Equatable {
     let id: UUID
     let scope: NativeAccountScope
@@ -33,6 +49,16 @@ struct NativeSyncRun {
     var message: String
     var completedFiles = 0
     var totalFiles: Int?
+    // Suppress the stale pending arrow until the post-run library snapshot arrives.
+    var uploadedBookIDs: Set<String> = []
+    var missingBookIDs: [String] = []
+
+    // Resolve against the current local shelf only. Do not copy titles into the shared sync warning or log.
+    func missingBooks(in library: [LibraryBook]) -> [LibraryBook] {
+        guard !missingBookIDs.isEmpty else { return [] }
+        let ids = Set(missingBookIDs.map { $0.lowercased() })
+        return library.filter { ids.contains($0.id.lowercased()) }
+    }
     var currentFileProgress: Double = 0
     var uploadBytesPerSecond: Int64?
 }
@@ -51,11 +77,13 @@ extension NativeStore {
                 guard var current = syncRun, current.id == run.id, scope == account?.scope else { return }
                 current.running = false
                 current.paused = result.paused == true
+                if result.success != true { current.uploadedBookIDs.removeAll() }
                 current.uploadBytesPerSecond = nil
                 let message = result.message + (result.warning.map { " " + $0 } ?? "")
                 // Only pull-to-refresh shows a completion capsule; settings runs
                 // finish silently on success and keep pauses/errors in the footer.
                 current.message = result.success == true ? "" : message
+                current.missingBookIDs = result.success == true ? [] : result.missingBookIds ?? []
                 syncRun = current
                 appendSyncHistory(message, scope: scope, isError: result.success != true && result.paused != true)
                 bookTransferProgress.removeAll()
@@ -64,6 +92,7 @@ extension NativeStore {
                 guard var current = syncRun, current.id == run.id, scope == account?.scope else { return }
                 current.running = false
                 current.uploadBytesPerSecond = nil
+                current.uploadedBookIDs.removeAll()
                 current.message = L("同步失败") + " · " + error.localizedDescription
                 syncRun = current
                 appendSyncHistory(current.message, scope: scope, isError: true)
@@ -109,6 +138,12 @@ extension NativeStore {
         }
         else if let outcome, !outcome.message.isEmpty {
             let text = outcome.message + (outcome.warning.map { " " + $0 } ?? "")
+            if let runID = outcome.syncRunId, var current = syncRun, current.id == runID,
+               current.scope == expectedScope, let missing = outcome.missingBookIds, !missing.isEmpty {
+                current.message = text
+                current.missingBookIDs = missing
+                syncRun = current
+            }
             if let expectedScope { appendSyncHistory(text, scope: expectedScope, isError: outcome.success != true) }
             showToast(text, success: outcome.success == true)
         }
@@ -120,6 +155,7 @@ extension NativeStore {
         if event.busy == true {
             // A backend start is emitted only after acquiring the single
             // engine gate. It is authoritative even over a queued UI request.
+            if syncRun?.id != id { bookTransferProgress = bookTransferProgress.filter { $0.value.isDownload } }
             let startMessage = event.message ?? ""
             syncRun = NativeSyncRun(id: id, scope: scope, providerID: providerID, message: startMessage)
             appendSyncHistory(startMessage.isEmpty ? L("开始同步") : startMessage, scope: scope)
@@ -129,6 +165,8 @@ extension NativeStore {
         guard var run = syncRun, run.id == id else { return }
         run.running = false
         run.paused = event.status == "paused"
+        run.missingBookIDs = event.status == "error" ? event.missingBookIds ?? [] : []
+        if event.status != "success" && event.status != "skipped" { run.uploadedBookIDs.removeAll() }
         run.uploadBytesPerSecond = nil
         run.message = event.status == "success" || event.status == "skipped" ? "" : event.message ?? ""
         syncRun = run
@@ -171,16 +209,26 @@ extension NativeStore {
     }
 
     func applyBookSyncProgress(_ event: NativeEvent) {
-        guard let rawId = event.bookId, !rawId.isEmpty else { return }
+        guard let rawId = event.bookId, !rawId.isEmpty,
+              let direction = event.direction, direction == "upload" || direction == "download" else { return }
+        // On-demand reader downloads do not belong to a sync run. All uploads do.
+        if event.sessionId != nil || direction == "upload" {
+            guard let run = syncRun, run.running, run.id == event.sessionId,
+                  run.scope == account?.scope, !restartRequired else { return }
+        }
         let key = rawId.lowercased()
+        if direction == "upload", event.status == "uploaded" {
+            syncRun?.uploadedBookIDs.insert(key)
+            if bookTransferProgress[key]?.direction == direction { bookTransferProgress.removeValue(forKey: key) }
+            return
+        }
         if let value = event.progress, value.isFinite {
             let clamped = min(1, max(0, value))
-            let direction = event.direction == "download" ? "download" : "upload"
             let next = NativeBookTransferProgress(direction: direction, progress: clamped)
             if bookTransferProgress[key] != next {
                 bookTransferProgress[key] = next
             }
-        } else {
+        } else if bookTransferProgress[key]?.direction == direction {
             bookTransferProgress.removeValue(forKey: key)
         }
     }
@@ -189,10 +237,19 @@ extension NativeStore {
         bookTransferProgress[bookId.lowercased()]
     }
 
-    func transferProgress(forBookIDs ids: [String]) -> NativeBookTransferProgress? {
-        for id in ids {
-            if let active = bookTransferProgress[id.lowercased()] { return active }
+    func shelfSyncBadge(for id: String, status: Int?) -> NativeShelfSyncBadge? {
+        let key = id.lowercased()
+        return NativeShelfSyncBadge(status: status, transfer: bookTransferProgress[key],
+                                   uploaded: syncRun?.uploadedBookIDs.contains(key) == true)
+    }
+
+    func seriesSyncBadge(for books: [LibraryBook]) -> NativeShelfSyncBadge? {
+        var pending: NativeShelfSyncBadge?
+        for book in books {
+            guard let badge = shelfSyncBadge(for: book.id, status: book.syncStatus) else { continue }
+            if badge.percent != nil { return badge }
+            if pending == nil { pending = badge }
         }
-        return nil
+        return pending
     }
 }

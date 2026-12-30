@@ -6,6 +6,7 @@ output="$(mktemp -d "${TMPDIR:-/tmp}/libzora-ios-logic.XXXXXX")"
 trap 'rm -rf "$output"' EXIT
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeLibraryModels.swift" \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeBridge.Sync.swift" \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeSyncRunTests.swift" \
   -o "$output/native-sync-run-tests"
@@ -58,6 +59,24 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeReaderOpenLogicTests.swift" \
   -o "$output/native-reader-open-tests"
 "$output/native-reader-open-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeReaderFontPolicy.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeReaderFontLogicTests.swift" \
+  -o "$output/native-reader-font-tests"
+"$output/native-reader-font-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeReaderSpeechDockPolicy.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeReaderSpeechDockLogicTests.swift" \
+  -o "$output/native-reader-speech-dock-tests"
+"$output/native-reader-speech-dock-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeReaderSpeechCacheProgress.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeSpeechCacheProgressTests.swift" \
+  -o "$output/native-speech-cache-progress-tests"
+"$output/native-speech-cache-progress-tests"
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/src/Libzora.Mobile.iOS/NativeUI/NativeReaderPresentationPolicy.swift" \

@@ -293,6 +293,7 @@ public partial class MainWindow : Window
         ViewModel.ViewChanged += ViewModel_ViewChanged;
 
         InitializeComponent();
+        UpdateReaderFontCatalogVisibility();
         ConfigureMacWindowChrome();
         PromoteModalOverlays();
         InitializeReaderNavigation();

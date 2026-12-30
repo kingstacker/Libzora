@@ -1,5 +1,24 @@
 import Foundation
 
+/// The raw values are also used by deep links and NativeStore.requestedTab.
+enum NativeRootTab: Int, CaseIterable {
+    case library = 0, materials = 1, statistics = 2, profile = 3
+
+    func symbol(selection: Int) -> String {
+        let base: String
+        switch self {
+        case .library: base = "book"
+        case .materials:
+            // note.text has no fill variant. Use a matching pair on both sides of the switch.
+            if #available(iOS 26, *) { base = "text.rectangle" }
+            else { base = "list.bullet.rectangle" }
+        case .statistics: base = "chart.bar"
+        case .profile: base = "person"
+        }
+        return rawValue == selection ? base + ".fill" : base
+    }
+}
+
 /// Pure visibility rules for hiding the compact bottom tab bar on pushed
 /// subpages without breaking iPadOS regular-width top tab bars or causing
 /// flicker on nested pushes, modal presentations, or tab switches.

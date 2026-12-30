@@ -2,7 +2,8 @@
 
 ## Scope and user intent
 
-The iOS sync page offers a separate forgotten-key reset sheet. It never clears
+On iOS, Profile → Backup & Restore has a dedicated Reset cloud sync data action
+below the local backup controls. Opening it only checks availability. It never clears
 cloud data in response to decryption failure or an ordinary sync. Reset requires
 an authenticated owner in the same international account, endpoint, environment
 and session, a typed `RESET CLOUD SYNC` confirmation, account password or bound

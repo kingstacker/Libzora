@@ -1,11 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Avalonia;
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora.Mobile.Views;
 
-public sealed record NativePageTab(Guid Id, string Title, string Color, string Quote, double X, double Y, bool Left);
+public sealed record NativePageTab(Guid Id, string Title, string Color, string Quote);
 
 // Only the original text evidence travels with a tab. Notes, highlighting styles
 // and the source annotation's identity stay out of this local file.
@@ -20,9 +20,10 @@ public partial class ReaderPage
     // A reader being closed and another opening the same file can overlap.
     private static readonly SemaphoreSlim PageTabGate = new(1, 1);
     private List<LocalPageTab> _pageTabs = [];
-    private readonly List<(LocalPageTab Tab, ReaderAnnotation Point)> _chapterPageTabs = [];
-    private string? _pageTabBody;
-    private string? _pageTabChapter;
+    private Guid? _pageTabFileId;
+    private EpubReaderDocument? _pageTabDocument;
+    private readonly Dictionary<string, int> _pageTabChapters = new(StringComparer.Ordinal);
+    private NativePageTab[]? _nativePageTabs;
 
     public event Action? NativePageTabsChanged;
 
@@ -98,8 +99,8 @@ public partial class ReaderPage
             var tabs = await Task.Run(() => ReadAndUpdatePageTabs(path, change));
             if (_disposed || CurrentBookFileId != fileId) return;
             _pageTabs = tabs;
-            _pageTabBody = null;
-            _chapterPageTabs.Clear();
+            _pageTabFileId = fileId;
+            _nativePageTabs = null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -147,57 +148,117 @@ public partial class ReaderPage
         return tabs;
     }
 
-    private static ReaderAnnotation? ResolvePageTab(NativeReaderHost host, LocalPageTab tab)
+    private static ReaderAnnotation PageTabAnchor(LocalPageTab tab) => new()
     {
-        var anchor = new ReaderAnnotation
-        {
-            Id = tab.Id, ChapterPath = tab.ChapterPath, StartOffset = tab.StartOffset, EndOffset = tab.EndOffset,
-            SelectedText = tab.Quote, Prefix = tab.Prefix, Suffix = tab.Suffix
-        };
+        Id = tab.Id, ChapterPath = tab.ChapterPath, StartOffset = tab.StartOffset, EndOffset = tab.EndOffset,
+        SelectedText = tab.Quote, Prefix = tab.Prefix, Suffix = tab.Suffix
+    };
+
+    private static int? ResolvePageTab(NativeReaderHost host, LocalPageTab tab)
+    {
         if (string.IsNullOrWhiteSpace(tab.Quote) || host.BodyText is not { } body
-            || !host.TryGetAnnotationRange(anchor, out var start, out var end)) return null;
-        // The annotation resolver accepts bare offsets as a last resort. A tab
-        // must disappear if its quote no longer matches the text at that range.
+            || !host.TryGetAnnotationRange(PageTabAnchor(tab), out var start, out var end)) return null;
+        // The annotation resolver accepts bare offsets as a last resort. Never
+        // jump to unrelated text when the original quote has disappeared.
         var range = body.AsSpan(start, end - start);
         if (!range.Trim().Equals(tab.Quote.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase)) return null;
-        start += range.Length - range.TrimStart().Length;
-        // Only query the first character. Asking for the full selection would
-        // make its continuation acquire a second tab after a page turn.
-        return new ReaderAnnotation { Id = tab.Id, ChapterPath = tab.ChapterPath, StartOffset = start, EndOffset = start + 1 };
+        return start + (range.Length - range.TrimStart().Length);
+    }
+
+    private void IndexPageTabChapters(EpubReaderDocument document)
+    {
+        // Progressive preparation can replace the opening spine. Index its paths
+        // once, without opening any chapter or depending on the current layout.
+        if (ReferenceEquals(_pageTabDocument, document)) return;
+        _pageTabChapters.Clear();
+        for (var index = 0; index < document.Chapters.Count; index++)
+            _pageTabChapters.TryAdd(ChapterPathAt(index), index);
+        _pageTabDocument = document;
+        _nativePageTabs = null;
     }
 
     public IReadOnlyList<NativePageTab> NativeVisiblePageTabs()
     {
-        if (!SupportsPageTabs || _pageTabs.Count == 0 || _readerHost is not NativeReaderHost host
-            || host.BodyText is not { } body || host.IsNavigationPending
-            || host.Bounds is not { Width: > 0, Height: > 0 } surface
-            || host.TranslatePoint(default, this) is not { } origin) return [];
+        if (!SupportsPageTabs || _pageTabFileId != CurrentBookFileId || _pageTabs.Count == 0) return [];
+        IndexPageTabChapters(_epubDocument!);
+        // Stable sorting preserves file order for identical anchors. Keep even
+        // unresolved tabs editable, after the chapters in the current spine.
+        return _nativePageTabs ??= _pageTabs
+            .OrderBy(tab => _pageTabChapters.GetValueOrDefault(tab.ChapterPath, int.MaxValue))
+            .ThenBy(tab => tab.StartOffset)
+            .ThenBy(tab => tab.EndOffset)
+            .Select(tab => new NativePageTab(tab.Id, tab.Title, tab.Color, PageTabExcerpt(tab.Quote)))
+            .ToArray();
+    }
 
-        // During a chapter handoff the navigation index and painted body can
-        // change at different times. Never project the old text into the new chapter.
-        if (_epubDocument is not { } document || _chapterIndex < 0 || _chapterIndex >= document.Chapters.Count
-            || document.Chapters[_chapterIndex] != host.LoadedChapterPath) return [];
-        if (!ReferenceEquals(_pageTabBody, body) || _pageTabChapter != host.LoadedChapterPath)
-        {
-            var chapter = CurrentChapterPath;
-            _chapterPageTabs.Clear();
-            foreach (var tab in _pageTabs)
-                if (tab.ChapterPath == chapter && ResolvePageTab(host, tab) is { } point)
-                    _chapterPageTabs.Add((tab, point));
-            _pageTabBody = body;
-            _pageTabChapter = host.LoadedChapterPath;
-        }
+    private static string PageTabExcerpt(string quote)
+    {
+        // The editor needs only a preview; relocation uses the full local quote.
+        if (quote.Length <= 256) return quote;
+        return quote[..(char.IsHighSurrogate(quote[255]) ? 255 : 256)];
+    }
 
-        var visible = new List<NativePageTab>();
-        foreach (var (tab, point) in _chapterPageTabs)
+    public async Task NativeJumpToPageTabAsync(Guid id, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!SupportsPageTabs || _pageTabFileId != CurrentBookFileId || _turning
+            || _readerHost is not NativeReaderHost host || _epubDocument is not { } document
+            || _pageTabs.Find(item => item.Id == id) is not { } tab)
+            throw new InvalidOperationException(UiText.Get("操作失败"));
+        IndexPageTabChapters(document);
+        if (!_pageTabChapters.TryGetValue(tab.ChapterPath, out var chapter) || ChapterPathAt(chapter) != tab.ChapterPath)
+            throw new InvalidOperationException(UiText.Get("操作失败"));
+
+        StopScrollInertia();
+        var generation = _readerNavigationGeneration;
+        var navigate = chapter != _chapterIndex || host.HasLoadedFootnoteFragment || !CanUseCommittedEpubPosition();
+        int? resolved;
+        if (navigate)
         {
-            var line = host.GetAnnotationBounds(point).FirstOrDefault();
-            if (line.Width <= 0 || line.Height <= 0 || line.Right <= 0 || line.Left >= surface.Width
-                || line.Center.Y < 0 || line.Center.Y >= surface.Height) continue;
-            var left = host.IsPaginated && !host.Vertical && _layout.TwoPageMode && line.Center.X < surface.Width / 2;
-            visible.Add(new NativePageTab(tab.Id, tab.Title, tab.Color, tab.Quote,
-                origin.X + (left ? 0 : surface.Width), origin.Y + line.Center.Y, left));
+            // Validate only the requested chapter before navigation can emit any
+            // position changes. Never use a path supplied by the local tab file.
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+            if (_epubPreparationSession is { IsComplete: false } preparation)
+                await preparation.EnsureChapterReadyAsync(chapter, request.Token);
+            var indent = _layout.ParagraphIndent;
+            resolved = await Task.Run(() => NativeReaderHost.ResolveChapterQuoteOffset(
+                document.Chapters[chapter], indent, PageTabAnchor(tab), request.Token), request.Token);
+            request.Token.ThrowIfCancellationRequested();
         }
-        return visible;
+        else resolved = ResolvePageTab(host, tab);
+
+        bool Current() => generation == _readerNavigationGeneration && SupportsPageTabs && _readerHost == host
+            && _pageTabFileId == CurrentBookFileId && _pageTabs.Contains(tab) && ChapterPathAt(chapter) == tab.ChapterPath;
+        if (!Current() || resolved is not { } offset)
+            throw new InvalidOperationException(UiText.Get("操作失败"));
+        ClearSelection();
+        ClearFootnoteNavigation();
+        ClearActiveSyncedMarker();
+        _tts?.NotifyManualNavigation();
+        PauseSpeechForManualNavigation();
+        try
+        {
+            if (navigate)
+            {
+                if (!await NavigateToChapterAsync(host, chapter, new Uri(document.Chapters[chapter]), offset))
+                    throw new InvalidOperationException(UiText.Get("操作失败"));
+            }
+            else BeginReaderNavigation();
+
+            generation = _readerNavigationGeneration;
+            await EnsureLayoutCompleteAsync(token);
+            if (!Current() || _chapterIndex != chapter || !CanUseCommittedEpubPosition()
+                || host.BodyText is not { } body || offset >= body.Length
+                || !body.AsSpan(offset).StartsWith(tab.Quote.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(UiText.Get("操作失败"));
+            host.ScrollToOffset(offset);
+            UpdateEpubLabels();
+            _ = SaveProgressSoonAsync(force: true);
+            ScheduleSpeechRestartAfterNavigation();
+        }
+        finally
+        {
+            ResumePendingSpeechRestartIfIdle();
+        }
     }
 }

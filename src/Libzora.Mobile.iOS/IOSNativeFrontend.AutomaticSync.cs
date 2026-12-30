@@ -25,7 +25,8 @@ internal sealed partial class IOSNativeFrontend
             var result = await _shell.Sync.RunAutomaticAsync(stored, request, background.Token, operation, progress);
             if (result.Started)
                 await Finish(result.Result is { IsPartial: false } ? "success" : "error",
-                    result.Result is null ? UiText.Get("同步发现待确认的删除，请到同步页处理。") : NativeSyncResultMessage(result.Result));
+                    result.Result is null ? UiText.Get("同步发现待确认的删除，请到同步页处理。") : NativeSyncResultMessage(result.Result),
+                    result.Result?.MissingBookIds.ToArray());
             return result;
         }
         catch (OperationCanceledException) when (background.Expired && !token.IsCancellationRequested)
@@ -45,7 +46,7 @@ internal sealed partial class IOSNativeFrontend
             throw;
         }
 
-        async Task Finish(string status, string message)
+        async Task Finish(string status, string message, Guid[]? missingBookIds = null)
         {
             var current = await _shell.Modules.Accounts.Service.GetStatusAsync(validateSession: false);
             if (current.User?.Id != account.User?.Id || current.Region != account.Region
@@ -57,7 +58,8 @@ internal sealed partial class IOSNativeFrontend
                 { status = "skipped"; message = ""; }
             }
             Publish(Data(("type", "syncRun"), ("sessionId", runId), ("providerId", stored.Settings.EffectiveProviderId),
-                ("account", account), ("busy", false), ("status", status), ("message", message)));
+                ("account", account), ("busy", false), ("status", status), ("message", message),
+                ("missingBookIds", status == "error" ? missingBookIds : null)));
         }
     }
 

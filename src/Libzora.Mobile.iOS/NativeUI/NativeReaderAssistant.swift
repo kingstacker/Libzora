@@ -451,16 +451,22 @@ struct NativeAssistant: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            HStack(spacing: 4) {
+            let label = HStack(spacing: 4) {
                 Image(systemName: "brain")
                     .font(.system(size: 12, weight: .regular))
                 Text(chat.activeReasoningLabel)
                     .font(NativeTheme.font(12, relativeTo: .caption))
             }
-            .foregroundStyle(NativeTheme.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(NativeTheme.sunk, in: Capsule())
+
+            if #available(iOS 26.0, *), !isSidebar {
+                label.contentShape(Rectangle())
+            } else {
+                label
+                    .foregroundStyle(NativeTheme.secondary)
+                    .background(NativeTheme.sunk, in: Capsule())
+            }
         }
         .accessibilityLabel(L("思考深度"))
         .accessibilityIdentifier("reader.assistant.options")

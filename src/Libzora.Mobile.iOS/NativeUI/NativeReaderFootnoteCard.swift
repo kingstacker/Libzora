@@ -6,19 +6,21 @@ import ImageIO
 /// the rendered reader surface's coordinate space, the same space the
 /// selection toolbar maps from, so a single scale accounts for any difference
 /// between the Avalonia viewport and the SwiftUI overlay.
-enum NativeFootnoteCardLayout {
-    static func width(in size: CGSize, isMedia: Bool = false) -> CGFloat {
-        max(180, min(isMedia ? 460 : 360, size.width - 32))
-    }
+struct NativeFootnoteCardLayout {
+    let width: CGFloat
+    let center: CGPoint
 
-    static func center(anchor: ReaderFootnoteAnchor, cardHeight: CGFloat, in size: CGSize,
-                       bottomInset: CGFloat, chromeVisible: Bool, isMedia: Bool = false) -> CGPoint {
-        let width = width(in: size, isMedia: isMedia)
+    init(_ footnote: ReaderFootnote, cardHeight: CGFloat, in size: CGSize,
+         bodyInset: CGFloat, bottomInset: CGFloat, chromeVisible: Bool) {
+        let anchor = footnote.anchor
+        let anchorX = anchor.width > 0 && anchor.viewportWidth > 1
+            ? CGFloat((anchor.x + anchor.width / 2) / anchor.viewportWidth) * size.width
+            : nil
+        let horizontal = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
+            viewportWidth: size.width, bodyInset: bodyInset, anchorX: anchorX, isMedia: footnote.isMedia)
+        width = horizontal.width
         let surfaceHeight = max(1, size.height - bottomInset)
-        let scaleX = anchor.viewportWidth > 1 ? size.width / CGFloat(anchor.viewportWidth) : 1
         let scaleY = anchor.viewportHeight > 1 ? surfaceHeight / CGFloat(anchor.viewportHeight) : 1
-        var x = CGFloat(anchor.x + anchor.width / 2) * scaleX
-        if anchor.width <= 0 || anchor.viewportWidth <= 1 { x = size.width / 2 }
         let anchorTop = CGFloat(anchor.y) * scaleY
         let anchorBottom = CGFloat(anchor.y + anchor.height) * scaleY
         let minTop: CGFloat = chromeVisible ? 76 : 8
@@ -30,9 +32,7 @@ enum NativeFootnoteCardLayout {
         else if below + cardHeight <= maxBottom { top = below }
         else { top = min(max(minTop, below), max(minTop, maxBottom - cardHeight)) }
         top = min(max(minTop, top), max(minTop, maxBottom - cardHeight))
-        let half = width / 2
-        x = min(max(half + 8, x), max(half + 8, size.width - half - 8))
-        return CGPoint(x: x, y: top + cardHeight / 2)
+        center = CGPoint(x: horizontal.centerX, y: top + cardHeight / 2)
     }
 }
 

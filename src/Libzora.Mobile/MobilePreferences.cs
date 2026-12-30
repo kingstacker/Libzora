@@ -161,7 +161,7 @@ public sealed record MobilePreferences
     public double ReaderParagraphSpacing { get; init; } = ReaderLayoutDefaults.DefaultParagraphSpacing;
     /// <summary>Side margin of the reading column, in device-independent pixels.</summary>
     public double ReaderBodyPadding { get; init; } = ReaderLayoutDefaults.DefaultBodyPadding;
-    /// <summary>iOS page tabs: automatic, expanded, color only, or hidden. Never affects pagination.</summary>
+    /// <summary>iOS page tabs: smart auto-collapse, expanded titles, color strips or hidden. Never affects pagination.</summary>
     public int ReaderPageTabMode { get; init; }
     /// <summary>Indent the first line of each paragraph by two characters.</summary>
     public bool ReaderParagraphIndent { get; init; }

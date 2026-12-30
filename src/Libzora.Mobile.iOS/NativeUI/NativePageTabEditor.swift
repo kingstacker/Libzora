@@ -54,7 +54,17 @@ struct NativePageTabEditor: View {
         }
     }
 
-    private var sheet: some View {
+    @ViewBuilder private var sheet: some View {
+        // Let the sheet own the wash so navigation insets and keyboard avoidance
+        // only affect the form. The presentation clips it to the system corners.
+        if #available(iOS 16.4, *) {
+            editor.presentationBackground { NativeAmbientBackground() }
+        } else {
+            editor
+        }
+    }
+
+    private var editor: some View {
         NavigationView {
             GeometryReader { geometry in
                 ScrollView {
@@ -79,7 +89,10 @@ struct NativePageTabEditor: View {
                 }
                 .modifier(NativeScrollDismissesKeyboard())
             }
-            .background(NativeAmbientBackground())
+            .background {
+                // Older navigation views can obscure a background placed behind them.
+                if #unavailable(iOS 16.4) { NativeAmbientBackground() }
+            }
             .navigationTitle(editing ? L("编辑页边贴") : L("添加页边贴"))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarHidden(false)

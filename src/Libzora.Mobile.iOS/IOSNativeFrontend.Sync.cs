@@ -150,6 +150,7 @@ internal sealed partial class IOSNativeFrontend
                 : result.Changed ? UiText.Get("同步完成：新增 {0} 本，下载 {1} 个文件，应用 {2} 条批注。", result.BooksAdded, result.FilesDownloaded, result.AnnotationsApplied)
                 : UiText.Get("同步完成，当前已是最新。")),
                 ("warning", result?.Warning is { } warning ? UiText.Localize(warning) : null),
+                ("syncRunId", runId), ("missingBookIds", result?.MissingBookIds.ToArray()),
                 ("success", result is { IsPartial: false }));
         }
         catch (OperationCanceledException) when (background.Expired && !token.IsCancellationRequested)
@@ -169,6 +170,7 @@ internal sealed partial class IOSNativeFrontend
 
     private sealed class NativeSyncProgress(string runId) : IProgress<string>, IProgress<S3SyncFileProgress>
     {
+        private readonly IOSBookUploadProgress _uploads = new();
         private readonly object _speedGate = new();
         private readonly Queue<(long TickMs, long Bytes)> _speedWindow = new();
         private string? _speedFile;
@@ -192,9 +194,12 @@ internal sealed partial class IOSNativeFrontend
                 : null;
             if (progress.BookId is { } bookId && fileProgress is { } ratio)
             {
-                var direction = progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded ? "download" : "upload";
-                Publish(Data(("type", "bookSyncProgress"), ("bookId", bookId.ToString()),
-                    ("direction", direction), ("progress", ratio)));
+                if (_uploads.Update(progress) is { } upload)
+                    Publish(Data(("type", "bookSyncProgress"), ("sessionId", runId), ("bookId", bookId.ToString()),
+                        ("direction", "upload"), ("progress", upload.Ratio), ("status", upload.Confirmed ? "uploaded" : "uploading")));
+                else if (progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded)
+                    Publish(Data(("type", "bookSyncProgress"), ("sessionId", runId), ("bookId", bookId.ToString()),
+                        ("direction", "download"), ("progress", ratio)));
             }
             var uploadBytesPerSecond = SampleUploadSpeed(progress);
             string? historyEntry = null;

@@ -296,7 +296,7 @@ internal sealed partial class IOSNativeFrontend
         if (paid != wasPaid) CancelSpeechPreview();
         if (paid != wasPaid && IOSFishAudioSettings.Selected)
         {
-            _reader?.NativeCancelSpeechCache();
+            InvalidateSpeechCacheConfiguration();
             _speechPerkTransition = ReloadSpeechForPerksAsync(_reader, _speechPerkTransition);
         }
     }

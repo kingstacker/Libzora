@@ -157,14 +157,22 @@ public sealed record MobilePreferences
     public ReaderTypographyMode ReaderTypographyMode { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool LoadParagraphIndent => ReaderParagraphIndent || (!MangaMode && ReaderTypographyMode == ReaderTypographyMode.Original);
+    // -1 means the saved profile predates separate preset and override choices.
+    public int ReaderSpacingPreset { get; init; } = -1;
+    public bool ReaderLineHeightManual { get; init; }
+    public bool ReaderParagraphSpacingManual { get; init; }
+    public bool ReaderBodyPaddingManual { get; init; }
     public double ReaderLineHeight { get; init; } = 1.75;
-    public double ReaderParagraphSpacing { get; init; } = ReaderLayoutDefaults.DefaultParagraphSpacing;
+    public double ReaderParagraphSpacing { get; init; } = OperatingSystem.IsIOS() ? 0.5 : ReaderLayoutDefaults.DefaultParagraphSpacing;
     /// <summary>Side margin of the reading column, in device-independent pixels.</summary>
     public double ReaderBodyPadding { get; init; } = ReaderLayoutDefaults.DefaultBodyPadding;
     /// <summary>iOS page tabs: smart auto-collapse, expanded titles, color strips or hidden. Never affects pagination.</summary>
     public int ReaderPageTabMode { get; init; }
     /// <summary>Indent the first line of each paragraph by two characters.</summary>
     public bool ReaderParagraphIndent { get; init; }
+    // Explicit true on older installs wins over the automatic fallback.
+    public bool ReaderAutomaticIndent { get; init; } = true;
+    public bool ReaderAutomaticDirection { get; init; } = true;
     /// <summary>Break long English words at syllable boundaries with a display-only hyphen.</summary>
     public bool ReaderHyphenation { get; init; } = true;
     /// <summary>Left-align horizontal body prose instead of justifying both edges.</summary>
@@ -274,30 +282,41 @@ public sealed record MobilePreferences
         _ => MobileReaderProgressDisplay.Pages
     };
 
-    // Project retired iOS controls onto the supported choices, without touching the
-    // per-file history, bookmarks, zoom factors or any library records.
-    public MobilePreferences ForSimpleReader()
+    private static readonly (double Line, double Paragraph, double Margin)[] SpacingPresets =
+        [(1.5, 0, 16), (1.75, 0.5, 24), (2.1, 1, 36)];
+
+    // The renderer and old clients still read the three effective numbers. Keep
+    // the user's intent separately, even when a manual value equals the preset.
+    public MobilePreferences ResolveReaderSpacing()
     {
-        var compact = ReaderLineHeight < 1.625;
-        var loose = ReaderLineHeight > 1.925;
+        var index = ReaderSpacingPreset;
+        var legacy = (uint)index >= (uint)SpacingPresets.Length;
+        if (legacy)
+        {
+            // Infer only what the old values tell us. Preserve every deviation.
+            index = Array.FindIndex(SpacingPresets, p =>
+                (ReaderLineHeight == p.Line ? 1 : 0) + (ReaderParagraphSpacing == p.Paragraph ? 1 : 0)
+                + (ReaderBodyPadding == p.Margin ? 1 : 0) >= 2);
+            if (index < 0) index = 1;
+        }
+        var preset = SpacingPresets[index];
+        var line = ReaderLineHeightManual || (legacy && ReaderLineHeight != preset.Line);
+        var paragraph = ReaderParagraphSpacingManual || (legacy && ReaderParagraphSpacing != preset.Paragraph);
+        var margin = ReaderBodyPaddingManual || (legacy && ReaderBodyPadding != preset.Margin);
+        // Builds 62–63 forced widow protection on when saving any of these exact
+        // three profiles. Once a preset ID is present, always respect the switch.
+        var forcedProtection = ReaderSpacingPreset == -1 && !line && !paragraph && !margin
+            && ReaderTypographyMode == ReaderTypographyMode.Smart && ReaderPageAnimation == MobilePageAnimation.Push
+            && ReaderTwoPageInLandscape && ReaderPageTabMode == 0 && !ReaderVerticalWriting && !ReaderParagraphIndent
+            && ReaderPowerSavingMode == MobileReaderPowerSavingMode.System && ReaderHyphenation && ReaderCjkLatinSpacing
+            && !ReaderAlignLeft && ReaderLatinFontFamily == "auto";
         return this with
         {
-            ReaderLineHeight = compact ? 1.5 : loose ? 2.1 : 1.75,
-            ReaderParagraphSpacing = compact ? 0 : loose ? 1 : 0.5,
-            ReaderBodyPadding = compact ? 16 : loose ? 36 : 24,
-            ReaderTypographyMode = ReaderTypographyMode.Smart,
-            ReaderThemeFollowsAppearance = ReaderThemeFollowsAppearance || ReaderTheme == ReaderTheme.Green,
-            ReaderPageAnimation = MobilePageAnimation.Push,
-            ReaderProgressDisplay = NormalizeProgressDisplay(ReaderProgressDisplay) switch
-            {
-                MobileReaderProgressDisplay.Off => MobileReaderProgressDisplay.Pages,
-                var active => active
-            },
-            ReaderPowerSavingMode = MobileReaderPowerSavingMode.System,
-            ReaderPageTabMode = 0, ReaderVerticalWriting = false, ReaderTwoPageInLandscape = true,
-            ReaderHyphenation = true, ReaderCjkLatinSpacing = true, ReaderAvoidWidowsAndOrphans = true,
-            ReaderAlignLeft = false, ReaderParagraphIndent = false, ReaderLatinFontFamily = "auto",
-            PdfDisplayMode = PdfDisplayMode == 1 ? 1 : 0, PdfAutoCrop = false
+            ReaderSpacingPreset = index,
+            ReaderAvoidWidowsAndOrphans = ReaderAvoidWidowsAndOrphans && !forcedProtection,
+            ReaderLineHeightManual = line, ReaderLineHeight = line ? ReaderLineHeight : preset.Line,
+            ReaderParagraphSpacingManual = paragraph, ReaderParagraphSpacing = paragraph ? ReaderParagraphSpacing : preset.Paragraph,
+            ReaderBodyPaddingManual = margin, ReaderBodyPadding = margin ? ReaderBodyPadding : preset.Margin
         };
     }
 
@@ -477,7 +496,7 @@ public sealed class MobilePreferencesStore(AppPaths paths)
         {
             Current = new();
         }
-        if (OperatingSystem.IsIOS()) Current = Current.ForSimpleReader();
+        if (OperatingSystem.IsIOS()) Current = Current.ResolveReaderSpacing();
         Current = Current with { OnboardingAccepted = InstallationOnboardingState.IsCompleted(paths, Current.OnboardingAccepted) };
         if (Current.OnboardingAccepted) InstallationOnboardingState.MarkCompleted(paths);
     }

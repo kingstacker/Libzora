@@ -582,6 +582,81 @@ public sealed class NativeFrontendContractTests
         finally { root.Delete(recursive: true); }
     }
 
+    [Fact]
+    public void SpacingPresetOnlyUpdatesFollowingMetricsEvenWhenAnOverrideMatchedThePreviousPreset()
+    {
+        var initial = new MobilePreferences { ReaderParagraphSpacing = 0.5, ReaderAvoidWidowsAndOrphans = true }.ResolveReaderSpacing();
+        Assert.Equal(1, initial.ReaderSpacingPreset);
+        Assert.False(initial.ReaderAvoidWidowsAndOrphans);
+        using var manual = JsonDocument.Parse("""
+            {"readerLineHeightManual":true,"readerBodyPaddingManual":true,"readerBodyPadding":36,
+             "readerAvoidWidowsAndOrphans":true}
+            """);
+        var pinned = Read(manual.RootElement, initial, IOSNativeJsonContext.Default.MobilePreferences).ResolveReaderSpacing();
+        using var compact = JsonDocument.Parse("""{"readerSpacingPreset":0}""");
+        var next = Read(compact.RootElement, pinned, IOSNativeJsonContext.Default.MobilePreferences).ResolveReaderSpacing();
+        Assert.Equal((1.75, 0.0, 36.0), (next.ReaderLineHeight, next.ReaderParagraphSpacing, next.ReaderBodyPadding));
+        Assert.True(next.ReaderAvoidWidowsAndOrphans);
+        var reloaded = JsonSerializer.Deserialize<MobilePreferences>(JsonSerializer.Serialize(next))!.ResolveReaderSpacing();
+        Assert.Equal(next, reloaded);
+        var loose = (reloaded with { ReaderSpacingPreset = 2, ReaderLineHeightManual = false, ReaderParagraphSpacingManual = true }).ResolveReaderSpacing();
+        Assert.Equal((2.1, 0.0, 36.0), (loose.ReaderLineHeight, loose.ReaderParagraphSpacing, loose.ReaderBodyPadding));
+        var reset = (loose with { ReaderSpacingPreset = 1, ReaderBodyPaddingManual = false, ReaderParagraphSpacingManual = false }).ResolveReaderSpacing();
+        Assert.Equal((1.75, 0.5, 24.0), (reset.ReaderLineHeight, reset.ReaderParagraphSpacing, reset.ReaderBodyPadding));
+    }
+
+    [Fact]
+    public void LegacyNonPresetSpacingRetainsIndependentManualValues()
+    {
+        var legacy = new MobilePreferences { ReaderLineHeight = 2.1, ReaderParagraphSpacing = 0.5, ReaderBodyPadding = 24 };
+        var value = legacy.ResolveReaderSpacing();
+        Assert.Equal(1, value.ReaderSpacingPreset);
+        Assert.True(value.ReaderLineHeightManual);
+        Assert.False(value.ReaderParagraphSpacingManual);
+        Assert.False(value.ReaderBodyPaddingManual);
+        Assert.Equal(2.1, (value with { ReaderSpacingPreset = 0 }).ResolveReaderSpacing().ReaderLineHeight);
+    }
+
+    [Fact]
+    public void AdvancedReadingOptionsSurviveUnrelatedEditsAndReload()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = new AppPaths(root.FullName);
+            var store = new MobilePreferencesStore(paths);
+            var file = Guid.NewGuid();
+            var manga = new MobileMangaBookSettings { Enabled = true, FitMode = 2, Contrast = 125, Zoom = 2 };
+            var before = new MobilePreferences().WithMangaSettings(file, manga);
+            using var edits = JsonDocument.Parse("""
+                {"readerAutomaticDirection":false,"readerAutomaticIndent":false,"readerParagraphIndent":false,
+                 "readerTypographyMode":1,"readerLineHeight":1.5,"readerParagraphSpacing":1,"readerBodyPadding":24,
+                 "readerTwoPageInLandscape":false,"readerPageAnimation":4,"readerProgressDisplay":4,
+                 "readerLatinFontFamily":"system:Georgia","pdfDisplayMode":2,"pdfAutoCrop":true}
+                """);
+            var changed = Read(edits.RootElement, before, IOSNativeJsonContext.Default.MobilePreferences);
+            store.UpdateAndSave(_ => changed);
+            store.UpdateAndSave(p => p with { ReaderFontScale = 1.25 });
+            var restored = new MobilePreferencesStore(paths);
+            restored.Load();
+            var value = restored.Current;
+            Assert.False(value.ReaderAutomaticDirection);
+            Assert.False(value.ReaderAutomaticIndent);
+            Assert.False(value.ReaderParagraphIndent);
+            Assert.False(value.ReaderTwoPageInLandscape);
+            Assert.Equal(ReaderTypographyMode.Original, value.ReaderTypographyMode);
+            Assert.Equal((1.5, 1.0, 24.0), (value.ReaderLineHeight, value.ReaderParagraphSpacing, value.ReaderBodyPadding));
+            Assert.Equal(MobileReaderProgressDisplay.Off, value.ReaderProgressDisplay);
+            Assert.Equal(MobilePageAnimation.Curl, value.ReaderPageAnimation);
+            Assert.Equal("system:Georgia", value.ReaderLatinFontFamily);
+            Assert.Equal(2, value.PdfDisplayMode);
+            Assert.True(value.PdfAutoCrop);
+            Assert.True(value.TryGetMangaSettings(file, out var saved));
+            Assert.Equal(manga, saved);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData(MobileReaderProgressDisplay.Pages)]
     [InlineData(MobileReaderProgressDisplay.Chapters)]

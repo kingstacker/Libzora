@@ -72,6 +72,7 @@ public partial class ReaderPage
                     ? (int)MobileMangaDirection.LeftToRight
                     : (int)MobileMangaDirection.RightToLeft,
                 AutoCrop = false,
+                TwoPageInLandscape = OperatingSystem.IsIOS(),
                 BlackBackground = false
             };
         }
@@ -241,12 +242,6 @@ public partial class ReaderPage
         var currentPrefs = _shell.Preferences.Current;
         var hasStoredManga = currentPrefs.TryGetMangaSettings(bookFileId, out var storedManga);
         if (hasStoredManga) resolvedManga = storedManga;
-        if (OperatingSystem.IsIOS())
-            resolvedManga = new MobileMangaBookSettings
-            {
-                Enabled = resolvedManga.Enabled, Direction = resolvedManga.Direction, Zoom = resolvedManga.Zoom,
-                FitMode = resolvedManga.FitMode == 1 ? 1 : 0, TwoPageInLandscape = true
-            };
         var rememberManga = !hasStoredManga && resolvedManga.Enabled;
         if (rememberManga || currentPrefs.GetMangaSettings() != resolvedManga)
         {

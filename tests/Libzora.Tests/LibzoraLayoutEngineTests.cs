@@ -1968,6 +1968,74 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(393f)]
+    [InlineData(960f)]
+    public void EpubOrdinalAndTitleShareOneLineWithoutChangingTheSource(float width)
+    {
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter("""
+            <section xmlns:epub="http://www.idpf.org/2007/ops" id="chapter-19">
+              <header><hgroup>
+                <h3 id="ordinal" epub:type="z3998:ordinal z3998:roman">XIX</h3>
+                <p id="name" epub:type="title"><abbr epub:type="z3998:name-title">Mr.</abbr>&#160;Ferris</p>
+              </hgroup><blockquote><p>Epigraph</p></blockquote></header>
+              <p>Body text.</p>
+            </section>
+            """));
+        var heading = Assert.Single(chapter.Blocks, b => b.Kind == BlockKind.Heading);
+        Assert.Equal("XIX: Mr. Ferris", string.Concat(heading.Items.Select(i => i.Text)).Replace('\u00a0', ' '));
+        Assert.DoesNotContain("XIX:", chapter.BodyText);
+        Assert.Equal(-1, Assert.Single(heading.Items, i => i.Text == ": ").TextStart);
+        Assert.Contains("name", heading.FragmentIds);
+        Assert.Contains("ordinal", heading.FragmentIds);
+        Assert.True(heading.KeepWithNext);
+        Assert.Equal(BlockKind.Blockquote, chapter.Blocks[1].Kind);
+        using var engine = CreateEngine();
+        var layout = engine.Compose(chapter, new TypesetLayoutOptions
+        {
+            BaseFontSize = 22.4f, ViewportWidth = width, ViewportHeight = 820, InsetHorizontal = 24
+        });
+        var page = layout.Pages[0];
+        float Baseline(string word)
+        {
+            var offset = chapter.BodyText.IndexOf(word, StringComparison.Ordinal);
+            Assert.True(offset >= 0);
+            return page.Runs.First(run => run.TextStart >= 0 && run.TextStart <= offset
+                && offset < run.TextStart + run.TextLength).OriginY;
+        }
+        Assert.Equal(Baseline("XIX"), Baseline("Ferris"), 2);
+        Assert.True(Baseline("Epigraph") > Baseline("Ferris"));
+        Assert.Equal(0, layout.GetPageIndexOfFragment("name"));
+        Assert.Equal(0, layout.GetPageIndexOfFragment("chapter-19"));
+    }
+
+    [Fact]
+    public void GroupedOrdinalInNestedSpanJoinsOnlyItsExplicitTitle()
+    {
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter("""
+            <hgroup xmlns:epub="http://www.idpf.org/2007/ops">
+                <h2>Book <span epub:type="z3998:ordinal">II</span></h2>
+                <p epub:type="title">A Short Title</p><p epub:type="subtitle">Subtitle</p>
+            </hgroup><p>Introduction</p>
+            """));
+        Assert.Equal("Book II: A Short Title", string.Concat(chapter.Blocks[0].Items.Select(i => i.Text)));
+        Assert.Equal(BlockKind.Paragraph, chapter.Blocks[1].Kind);
+        Assert.Equal(BlockKind.Paragraph, chapter.Blocks[2].Kind);
+    }
+
+    [Theory]
+    [InlineData("<hgroup><h3>XIX</h3><p>Ordinary paragraph</p></hgroup>")]
+    [InlineData("<hgroup><h3 epub:type='z3998:ordinal'>XIX</h3><p epub:type='subtitle'>Subtitle</p></hgroup>")]
+    [InlineData("<h3 epub:type='z3998:ordinal'>XIX</h3><p epub:type='title'>Separate title</p>")]
+    [InlineData("<hgroup><h3 epub:type='z3998:ordinal'>XIX</h3><p style='page-break-before:always' epub:type='title'>Separate title</p></hgroup>")]
+    public void HeadingGroupingDoesNotAbsorbUnrelatedParagraphsOrCrossPageBreaks(string content)
+    {
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter(
+            $"<section xmlns:epub='http://www.idpf.org/2007/ops'>{content}</section>"));
+        Assert.Equal(2, chapter.Blocks.Count);
+        Assert.Equal(BlockKind.Paragraph, chapter.Blocks[1].Kind);
+    }
+
     [Fact]
     public void FigureCaptionHeadingDoesNotMergeIntoFollowingSectionHeading()
     {
@@ -2772,6 +2840,34 @@ public sealed class LibzoraLayoutEngineTests : IDisposable
         Assert.True(justifiedWords.Count > 20);
         foreach (var (offset, gap) in justifiedWords)
             Assert.InRange(Math.Abs(gap - raggedWords[offset]), 0, 0.01f);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompactQuoteSpacingRemovesStackedAttributionWhitespaceButKeepsSourceOffsets(bool scroll)
+    {
+        var chapter = new XhtmlChapterLoader().Load(WriteChapter(
+            "<blockquote><p>引文</p><p style='text-align:right;padding-bottom:2em'>署名<br/><br/></p></blockquote>" +
+            "<p><br/></p><p><br/></p><p style='padding-top:2em'>正文</p><p>末段</p>"));
+        using var engine = CreateEngine();
+        ChapterLayout Compose(bool compact) => engine.Compose(chapter, new TypesetLayoutOptions
+        {
+            BaseFontSize = 20, LineHeight = 1.75f, ViewportWidth = 390, ViewportHeight = 800,
+            OverridePublisherLineHeight = true, OverridePublisherParagraphSpacing = true,
+            ParagraphSpacingEm = 0.5f, ContinuousScroll = scroll, CompactQuoteSpacing = compact
+        });
+        var normal = Compose(false);
+        var dense = Compose(true);
+        float Y(ChapterLayout layout, char glyph) => layout.Pages.SelectMany(p => p.Runs)
+            .First(r => r.TextStart == chapter.BodyText.IndexOf(glyph)).OriginY;
+        var gap = Y(dense, '正') - Y(dense, '署');
+        Assert.InRange(gap, 35, 60);
+        Assert.True(Y(normal, '正') - Y(normal, '署') > gap + 60);
+        Assert.Equal(Y(normal, '末') - Y(normal, '正'), Y(dense, '末') - Y(dense, '正'), 2);
+        static IEnumerable<int> Offsets(ChapterLayout layout) => layout.Pages.SelectMany(p => p.Runs)
+            .Where(r => r.TextStart >= 0).SelectMany(r => Enumerable.Range(r.TextStart, r.TextLength));
+        Assert.Equal(Offsets(normal), Offsets(dense));
     }
 
     [Theory]

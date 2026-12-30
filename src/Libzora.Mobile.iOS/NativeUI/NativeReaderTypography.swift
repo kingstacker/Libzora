@@ -1,6 +1,16 @@
 import SwiftUI
 import UIKit
 
+struct NativePageAnimationPicker: View {
+    @Binding var selection: Int
+
+    var body: some View {
+        Picker(L("翻页动画"), selection: $selection) {
+            Text(L("无")).tag(0); Text(L("淡入")).tag(1); Text(L("平移")).tag(3); Text(L("仿真")).tag(4)
+        }.pickerStyle(.segmented).accessibilityIdentifier("typography.animation")
+    }
+}
+
 private struct NativeTypography: View {
     @ObservedObject var store: NativeStore
     let isPdf: Bool
@@ -22,20 +32,7 @@ private struct NativeTypography: View {
         if key == "京华老宋体" { return .custom("KingHwaOldSong", size: 14) }
         return NativeTheme.font(14)
     }
-    private var spacing: Binding<Int> {
-        Binding(get: {
-            let height = store.preferences.readerLineHeight
-            return height < 1.625 ? 0 : height > 1.925 ? 2 : 1
-        }, set: { index in
-            var value = store.preferences
-            // Commit all three metrics in one layout pass, including for older custom profiles.
-            value.readerTypographyMode = 0
-            value.readerLineHeight = [1.5, 1.75, 2.1][index]
-            value.readerParagraphSpacing = [0, 0.5, 1][index]
-            value.readerBodyPadding = [16.0, 24.0, 36.0][index]
-            store.setPreferences(value)
-        })
-    }
+    @State private var advanced = false
     func preference<Value>(_ key: WritableKeyPath<MobilePreferences, Value>) -> Binding<Value> {
         Binding(get: { store.preferences[keyPath: key] }, set: { newValue in
             var value = store.preferences; value[keyPath: key] = newValue
@@ -52,11 +49,12 @@ private struct NativeTypography: View {
     }
     var body: some View {
         ScrollView {
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
                 if isPdf {
                     row(L("阅读方式")) {
                         Picker(L("阅读方式"), selection: preference(\.pdfDisplayMode)) {
                             Text(L("单页")).tag(0); Text(L("滚动")).tag(1)
+                            if UIDevice.current.userInterfaceIdiom == .pad { Text(L("双页")).tag(2) }
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.pdfDisplayMode")
                     }
                     fitRow(preference(\.pdfFitMode), identifier: "typography.pdfFitMode")
@@ -79,11 +77,12 @@ private struct NativeTypography: View {
                                 .monospacedDigit().frame(maxWidth: .infinity).accessibilityIdentifier("typography.fontScale")
                             Button { changeFont(0.1) } label: { Text("A+").frame(width: 44, height: 44) }
                                 .disabled(store.preferences.readerFontScale >= 1.8).accessibilityLabel(L("增大字号"))
-                        }.buttonStyle(.plain).background(NativeTheme.sunk, in: Capsule())
+                        }.buttonStyle(.borderless).background(NativeTheme.sunk, in: Capsule())
                     }
                     row(L("纸张")) {
                         Picker(L("纸张"), selection: paperSelection) {
-                            Text(L("跟随")).tag(-1); Text(L("白")).tag(0); Text(L("米")).tag(1); Text(L("黑")).tag(5)
+                            Text(L("跟随")).tag(-1); Text(L("白")).tag(0); Text(L("米")).tag(1)
+                            Text(L("绿")).tag(2); Text(L("黑")).tag(5)
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.paper")
                     }
                     row(L("正文字体")) {
@@ -109,18 +108,32 @@ private struct NativeTypography: View {
                         .accessibilityIdentifier("typography.fontFamily")
                     }
                     row(L("排版")) {
-                        Picker(L("排版"), selection: spacing) {
+                        Picker(L("排版"), selection: preference(\.readerSpacingPreset)) {
                             Text(L("紧凑")).tag(0); Text(L("舒适")).tag(1); Text(L("宽松")).tag(2)
                         }.pickerStyle(.segmented).accessibilityIdentifier("typography.spacing")
                     }
-                    row(L("阅读方式")) {
-                        Picker(L("阅读方式"), selection: preference(\.readerFlowMode)) {
-                            Text(L("翻页")).tag(1); Text(L("滚动")).tag(0)
-                        }.pickerStyle(.segmented).accessibilityIdentifier("typography.flowMode")
+                    row(L("翻页动画")) {
+                        NativePageAnimationPicker(selection: preference(\.readerPageAnimation))
                     }
                 }
-            }.padding(.horizontal, 18).padding(.top, 2).padding(.bottom, 16)
+                Button { advanced = true } label: {
+                    HStack {
+                        Text(L("高级排版")).font(NativeTheme.font(14))
+                        Spacer()
+                        if !isPdf && !isManga && (store.preferences.readerLineHeightManual
+                            || store.preferences.readerParagraphSpacingManual || store.preferences.readerBodyPaddingManual) {
+                            Text(L("自定义")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.secondary)
+                        }
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(NativeTheme.secondary)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("typography.advanced")
+            }.padding(.horizontal, 18).padding(.bottom, 12)
         }.accessibilityIdentifier("typography.scroll")
+            .sheet(isPresented: $advanced) {
+                NativeReaderAdvancedTypography(store: store, isPdf: isPdf, isManga: isManga,
+                                               fontOptions: fontOptions, paper: paperSelection) { advanced = false }
+            }
             .task(id: isManga) { await loadFonts() }
             .onChange(of: store.preferences.readerFontFamily) { _ in Task { await loadFonts() } }
     }
@@ -128,6 +141,7 @@ private struct NativeTypography: View {
         row(L("画面适配")) {
             Picker(L("画面适配"), selection: selection) {
                 Text(L("整页")).tag(0); Text(L("适宽")).tag(1)
+                if isManga { Text(L("适高")).tag(2) }
             }.pickerStyle(.segmented).accessibilityIdentifier(identifier)
         }
     }
@@ -159,29 +173,6 @@ struct NativeTypographyPanel: View {
     let close: () -> Void
     @State private var showingFontPicker = false
 
-    @ViewBuilder private var formatAction: some View {
-        if isPdf {
-            Button {
-                store.perform { try await store.command("reader.pdfRotate") }
-            } label: {
-                Image(systemName: "rotate.right").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel(L("顺时针旋转 90°"))
-            .accessibilityIdentifier("typography.pdfRotate")
-        } else {
-            Button {
-                var value = store.preferences
-                value.mangaMode.toggle()
-                store.setPreferences(value)
-            } label: {
-                Image(systemName: isManga ? "text.alignleft" : "photo")
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel(isManga ? L("切换到正文模式") : L("切换到漫画模式"))
-            .accessibilityIdentifier("typography.mangaMode")
-        }
-    }
-
     var body: some View {
         // Animate each subpage (header + body together) as a complete sliding
         // screen so navigating to/from 正文字体 moves the whole page cleanly.
@@ -206,7 +197,7 @@ struct NativeTypographyPanel: View {
                             Button(L("完成"), action: close).font(NativeTheme.font(14)).frame(minWidth: 44, minHeight: 44)
                                 .accessibilityIdentifier("fontPicker.close")
                         }
-                    }.buttonStyle(.plain).padding(.horizontal, 24).padding(.top, 8)
+                    }.buttonStyle(.borderless).padding(.horizontal, 24).padding(.top, 8)
                     NativeReaderFontPicker(store: store) {
                         withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = false }
                     }
@@ -220,10 +211,9 @@ struct NativeTypographyPanel: View {
                     HStack {
                         Text(isPdf || isManga ? L("显示设置") : L("阅读设置")).font(NativeTheme.font(17, relativeTo: .headline))
                         Spacer()
-                        formatAction
                         Button(L("完成"), action: close).font(NativeTheme.font(14)).frame(minWidth: 44, minHeight: 44)
                             .accessibilityIdentifier("typography.done")
-                    }.buttonStyle(.plain).padding(.horizontal, 24).padding(.top, 8)
+                    }.buttonStyle(.borderless).padding(.horizontal, 24).padding(.top, 8)
                     NativeTypography(store: store, isPdf: isPdf, isManga: isManga) {
                         withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = true }
                     }
@@ -238,6 +228,7 @@ struct NativeTypographyPanel: View {
         .background(NativeTheme.page)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("typography.panel")
+        .tint(Color(uiColor: .systemBlue))
 
         if isPopover {
             panelBody

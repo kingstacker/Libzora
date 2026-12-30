@@ -122,6 +122,13 @@ public partial class MainWindow
         DashboardBooksStartedText.Text = T("{0} 本", dashboard.BooksStarted);
         DashboardBooksFinishedText.Text = T("{0} 本", dashboard.BooksFinished);
         DashboardTotalTimeText.Text = FormatReadingTime(dashboard.TotalSeconds);
+        var words = Math.Max(0, dashboard.TotalWords);
+        DashboardTotalWordsText.Text = T("{0}w 字", words is > 0 and < 100
+            ? "<0.01" : (words / 10_000m).ToString("0.00", UiText.CurrentCulture));
+        var speed = dashboard.AverageWordsPerMinute;
+        DashboardAverageSpeedText.Text = speed > 0 && double.IsFinite(speed)
+            ? T("{0} 字/分钟", speed < 1 ? "<1" : speed.ToString("0", UiText.CurrentCulture))
+            : "—";
         ToolTip.SetTip(DashboardTotalTimeText,
             dashboard.ListeningSeconds > 0
                 ? T("累计听书 {0}", FormatReadingTime(dashboard.ListeningSeconds))
@@ -332,7 +339,7 @@ public partial class MainWindow
                 .Append(',')
                 .Append(item.ListeningSeconds.ToString(CultureInfo.InvariantCulture))
                 .Append(',')
-                .AppendLine(item.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
+                .AppendLine(item.UpdatedAt == default ? string.Empty : item.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
         }
         await File.WriteAllTextAsync(path, csv.ToString(), new UTF8Encoding(true), _lifetimeCancellation.Token);
         var exportedCount = _readingDashboardItems.Count;

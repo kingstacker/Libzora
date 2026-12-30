@@ -249,7 +249,23 @@ internal sealed class S3SyncReadingStats : S3SyncVersionedData
     public int CompletedChapters { get; set; }
     public int TotalChapters { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, S3SyncPaceCounter>? PaceByDevice { get; set; }
+
+    // A counter update can advance SyncVersion without editing progress.
+    // An older client can retain this field opaquely while changing UpdatedAt.
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncReadingProgressStamp? ProgressStamp { get; set; }
+
+    internal string? EffectiveProgressVersion => ProgressStamp is { } stamp && stamp.UpdatedAt == UpdatedAt
+        ? stamp.Version : SyncVersion;
 }
+
+internal readonly record struct S3SyncReadingProgressStamp(DateTimeOffset UpdatedAt, string? Version);
+
+internal readonly record struct S3SyncPaceCounter(
+    long TotalWords, long SampleMilliseconds, long SampleWords, long KindleMilliseconds);
 
 internal sealed class S3SyncTombstone : S3SyncVersionedData
 {

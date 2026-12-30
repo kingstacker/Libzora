@@ -440,7 +440,11 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
         using var modules = MobileComposition.Create(services);
         await modules.Library.Books.InitializeAsync();
         await modules.Reader.Data.InitializeAsync();
-        await modules.Reader.Data.AddReadingTimeAsync(Guid.NewGuid(), Guid.NewGuid(), 120, 10, 0, 1);
+        var book = Guid.NewGuid();
+        var file = Guid.NewGuid();
+        await modules.Reader.Data.AddReadingTimeAsync(book, file, 120, 10, 0, 1);
+        await modules.Reader.Data.RecordReadingWordsAsync(book, file, 123_000, 0);
+        await modules.Reader.Data.RecordReadingWordsAsync(book, file, 400, 60_000);
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
         var window = new Window { Width = 411, Height = 880, Content = shell };
         try
@@ -450,6 +454,8 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
             await Until(() => Get<ItemsControl>("DaysChart").Items.Count == 7);
             var overview = Get<TextBlock>("HeroDetailText").Text;
+            Assert.Equal("12.34w 字", Get<TextBlock>("TotalWordsText").Text);
+            Assert.Equal("400 字/分钟", Get<TextBlock>("AverageSpeedText").Text);
             Assert.Null(page.FindControl<Button>("Range14"));
             Click(Get<Button>("RangeYear"));
             var bars = Get<ItemsControl>("DaysChart").Items.Cast<ReadingDayBar>().ToArray();
@@ -457,6 +463,8 @@ public sealed partial class AccountAndReadingDataTests(MobileUiSession session)
             Assert.Equal(120, bars.Sum(bar => bar.Seconds));
             Assert.Contains("on", Get<Button>("RangeYear").Classes);
             Assert.Equal(overview, Get<TextBlock>("HeroDetailText").Text);
+            Assert.Equal("12.34w 字", Get<TextBlock>("TotalWordsText").Text);
+            Assert.Equal("400 字/分钟", Get<TextBlock>("AverageSpeedText").Text);
             Click(Get<Button>("RangeMonth"));
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
             Assert.Equal(DateTime.DaysInMonth(today.Year, today.Month), Get<ItemsControl>("DaysChart").Items.Count);

@@ -398,6 +398,8 @@ public sealed record ReadingDashboard(
     IReadOnlyList<ReadingDashboardDay> DailyReading)
 {
     public long ListeningSeconds { get; init; }
+    public long TotalWords { get; init; }
+    public double AverageWordsPerMinute { get; init; }
     public int StreakDays { get; init; }
     public IReadOnlyList<ReadingDashboardBook> Books { get; init; } = RecentBooks;
     public IReadOnlyList<ReadingDashboardBook> MostReadBooks { get; init; } = RecentBooks;

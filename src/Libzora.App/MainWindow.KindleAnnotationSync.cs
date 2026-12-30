@@ -30,7 +30,8 @@ public partial class MainWindow
         ExceptionDispatchInfo? failure = null;
         var handle = BackgroundTasks.Start(title, BackgroundTaskKind.Other, async (context, token) =>
         {
-            context.ReportLocalizedProgress(() => DescribeKindleAnnotationStage(KindleAnnotationSyncStage.ReadingDevice));
+            context.ReportLocalizedProgress(isFullSyncTask && _kindleSyncOverlayStageFactory is { } stage
+                ? stage : () => DescribeKindleAnnotationStage(KindleAnnotationSyncStage.ReadingDevice));
             long processedBooks = 0;
             long totalBooks = 0;
             var progress = new Progress<KindleAnnotationSyncProgress>(value =>
@@ -397,7 +398,7 @@ public partial class MainWindow
         var messages = new List<string>();
         if (pdfTitles.Length > 0)
         {
-            messages.Add(T("PDF 批注和书签暂不支持同步，PDF 文件仍可双向传输。"));
+            messages.Add(T("未能确认以下 PDF 的版本或阅读记录，已跳过书签和笔记。"));
             messages.Add(DescribeSkippedKindleBookTitles(pdfTitles));
         }
         if (count > pdfTitles.Length)

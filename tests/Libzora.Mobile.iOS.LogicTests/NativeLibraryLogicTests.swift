@@ -105,7 +105,8 @@ struct NativeLibraryLogicTests {
             "Narrow landscape split view below 760pt stays single column")
         check(NativeAdaptiveLayout.noteWidth(viewportWidth: 1180) == 560, "An iPad note editor must not stretch across the screen")
         check(NativeAdaptiveLayout.dashboardColumns(pageWidth: 393) == 2, "Phone statistic cards remain in two columns")
-        check(NativeAdaptiveLayout.dashboardColumns(pageWidth: 980) == 4, "All four statistics fill one wide row")
+        check(NativeAdaptiveLayout.dashboardColumns(pageWidth: 980) == 3, "Six statistics fill two rows on a tablet")
+        check(NativeAdaptiveLayout.dashboardColumns(pageWidth: 1024) == 6, "All six statistics fit across a wide window")
 
         let window = CGRect(x: 0, y: 0, width: 600, height: 700)
         check(NativeAdaptiveLayout.keyboardOverlap(windowBounds: window,

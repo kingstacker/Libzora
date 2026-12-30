@@ -230,6 +230,7 @@ public partial class ReaderPage
             ? $"#page={page}&top={Math.Clamp(t, 0, 1).ToString(System.Globalization.CultureInfo.InvariantCulture)}"
             : $"#page={page}";
         HideSelectionBar();
+        var delta = spreadTurn && page > _pdfPage ? _readingWords?.CaptureTurn() ?? default : default;
         if (!await pdf.NavigateAsync(new Uri(new Uri(path).AbsoluteUri + fragment), token,
                 preserveVerticalPosition: spreadTurn && pdf.DisplayMode == PdfReaderDisplayMode.TwoPage)) return;
         if (annotation is not null)
@@ -242,6 +243,7 @@ public partial class ReaderPage
             await pdf.RefreshViewportAsync(token);
         }
         if (_disposed || token.IsCancellationRequested || pdf.PageNumber != page) return;
+        _readingWords?.Commit(delta);
         // NavigateAsync clears hand-tool mode; restore panning when zoomed or scrolling.
         pdf.SetHandToolMode(IsPdfPannable);
         _pdfPage = pdf.PageNumber;

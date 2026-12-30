@@ -84,6 +84,7 @@ public partial class ReaderPage
         UpdatePdfLabels();
         LoadingPanel.IsVisible = false;
         _ready = true;
+        StartWordSession();
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();
         NotifyNativeState();

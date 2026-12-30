@@ -222,6 +222,7 @@ public partial class ReaderPage
         UpdateEpubLabels();
         LoadingPanel.IsVisible = false;
         _ready = true;
+        StartWordSession();
         // Rotation while opening can arrive after the initial layout but before size events are enabled.
         if (IsMangaMode && _layout.TwoPageMode != ViewportLayout().TwoPageMode)
             await ApplyReaderSettingsAsync();
@@ -557,6 +558,8 @@ public partial class ReaderPage
                     _footnoteReturnSettledTop = top;
                     _footnoteReturnSettledLeft = left;
                 }
+                ObserveReadingWords(root.TryGetProperty("readingMovement", out var movement)
+                    && movement.ValueKind == JsonValueKind.True);
                 ApplyScrollUpdate(top, left);
             }
             else if (type.GetString() == "link")
@@ -655,6 +658,8 @@ public partial class ReaderPage
                     ClearActiveSyncedMarker();
                 }
                 _pdfPage = nextPdfPage;
+                ObserveReadingWords(root.TryGetProperty("readingMovement", out var pageMovement)
+                    && pageMovement.ValueKind == JsonValueKind.True);
                 UpdatePdfLabels();
                 _ = SaveProgressSoonAsync(force: false);
             }
@@ -763,7 +768,8 @@ public partial class ReaderPage
                 fromEnd: direction < 0,
                 direction,
                 carryOffset: direction > 0 ? carryOffset : 0,
-                carryUpDelta: direction < 0 ? carryUpDelta : 0);
+                carryUpDelta: direction < 0 ? carryUpDelta : 0,
+                readingTurn: true);
             ScheduleSpeechRestartAfterNavigation();
         }
         finally

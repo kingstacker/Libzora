@@ -75,7 +75,7 @@ public partial class ReaderPage
             AddCountedReadingTime(_activityClock.Pause(now), _activityClock.LastSlice);
             AddCountedReadingTime(_listeningClock.SetPlaying(false, now), _listeningClock.LastSlice, listening: true);
             _ = SaveAndSyncOnExitAsync();
-            StopReadingStatsTimer();
+            _readingWords?.Pause();
             _bookPageCountCancellation?.Cancel();
             ClearFootnoteTablePreviewCache();
             NativeCancelSearch();
@@ -114,6 +114,7 @@ public partial class ReaderPage
         // A queued save can resume after the surface was detached. Its host
         // guard must not discard time already captured during teardown.
         await PersistPendingReadingTimeAsync();
+        if (_readingWords is not null) await _readingWords.FlushAsync();
         if (saved) _shell.RequestReaderExitSync();
     }
 
@@ -121,13 +122,15 @@ public partial class ReaderPage
     {
         var now = DateTimeOffset.UtcNow;
         _isReaderForeground = false;
+        _readingWords?.Pause();
+        _readingWords?.StopBookScan();
         NativeSetMangaAutoScroll(false);
         CancelActiveTransition();
         CancelSurfaceGesture(clearTouches: true);
         (_readerHost as NativePdfReaderHost)?.CancelPointerInteraction();
         AddCountedReadingTime(_activityClock.Pause(now), _activityClock.LastSlice);
         AddCountedReadingTime(_listeningClock.CountUntil(now), _listeningClock.LastSlice, listening: true);
-        return SaveProgressSoonAsync(force: true);
+        return Task.WhenAll(SaveProgressSoonAsync(force: true), _readingWords?.FlushAsync() ?? Task.CompletedTask);
     }
 
     public void TrimReaderCaches(bool backgrounded)
@@ -142,6 +145,8 @@ public partial class ReaderPage
         (_readerHost as NativeReaderHost)?.ResumeReaderCaches();
         _isReaderForeground = true;
         CancelSurfaceGesture(clearTouches: true);
+        ObserveReadingWords();
+        if (_readingWords is not null) _ = _readingWords.LoadAsync();
         if (_ready && !_listeningClock.IsPlaying)
             _activityClock.Resume(DateTimeOffset.UtcNow);
     }

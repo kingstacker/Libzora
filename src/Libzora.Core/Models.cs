@@ -85,6 +85,12 @@ public enum KindleTransport
     Mtp
 }
 
+/// <summary>Last verified common position. Never store quotes, account IDs or hardware IDs on the reader.</summary>
+public sealed record KindleReadingBaseline(long KindlePosition, string LibzoraPositionFingerprint, string Edition,
+    long SyncRevision, DateTimeOffset LastSyncedAt, double ProgressPercent);
+
+public sealed record KindleReadingIndexUpdate(KindleBook Book, KindleReadingBaseline? Expected, KindleReadingBaseline Value);
+
 public sealed class KindleBook
 {
     public string RelativePath { get; set; } = string.Empty;
@@ -97,6 +103,14 @@ public sealed class KindleBook
     public string? CoverPath { get; set; }
     public DateTimeOffset? ModifiedAt { get; set; }
     public bool IsManagedByLibzora { get; set; }
+    // From a live scan only. Device paths and transport identifiers differ across hosts.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid ReadingDeviceId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public KindleReadingBaseline? ReadingSync { get; set; }
+    // Only a live read of the unique PDF book.sdr can establish its annotation identity.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid? PdfSidecarId { get; set; }
     public string SizeLabel => ByteSizeFormat.Format(Size, fractionFormat: "0.#");
 }
 

@@ -87,29 +87,15 @@ public sealed partial class KindleDeviceService : IKindleDeviceService, IDeviceA
                     await _scanCache.GetDeviceEntriesAsync(device.Identity, cancellationToken),
                     StringComparer.OrdinalIgnoreCase);
 
-            KindleDeviceIndexDocument? deviceIndex = null;
-            if (device.Profile.SupportsRootIndex)
+            KindleDeviceIndex.Store? indexStore = device.Transport switch
             {
-                if (device.Transport == KindleTransport.Wpd)
-                {
-                    if (nativeSession is not null)
-                    {
-                        var indexText = await Task.Run(
-                            () => nativeSession.TryReadRootFileText(
-                                KindleDeviceIndex.FileName,
-                                KindleDeviceIndex.MaximumIndexBytes,
-                                cancellationToken),
-                            cancellationToken).ConfigureAwait(false);
-                        deviceIndex = KindleDeviceIndex.TryParse(indexText);
-                    }
-                }
-                else
-                {
-                    deviceIndex = await Task.Run(
-                        () => KindleDeviceIndex.TryRead(device.RootPath),
-                        cancellationToken).ConfigureAwait(false);
-                }
-            }
+                KindleTransport.Wpd when nativeSession is not null => new WpdIndex(nativeSession),
+                KindleTransport.MassStorage => new KindleDeviceIndex.Mounted(device.RootPath),
+                _ => null
+            };
+            var deviceIndex = device.Profile.SupportsRootIndex && indexStore is not null
+                ? await Task.Run(() => indexStore.Read(cancellationToken), cancellationToken).ConfigureAwait(false)
+                : null;
             var deviceIndexMap = KindleDeviceIndex.ToDictionary(deviceIndex, device.Profile.BooksDirectory);
 
             var currentEntries = new List<KindleScanCacheEntry>(enumerated.Count);
@@ -262,35 +248,10 @@ public sealed partial class KindleDeviceService : IKindleDeviceService, IDeviceA
                 }
             }
 
-            if (device.Profile.SupportsRootIndex && !wpdDisconnected)
+            if (device.Profile.SupportsRootIndex && !wpdDisconnected && indexStore is not null)
             {
-                var (updatedIndex, changed) = KindleDeviceIndex.BuildUpdated(
-                    deviceIndex,
-                    currentEntries,
-                    device.Profile.BooksDirectory,
-                    enumerated);
-                if (changed)
-                {
-                    var serialized = KindleDeviceIndex.Serialize(updatedIndex);
-                    if (device.Transport == KindleTransport.Wpd)
-                    {
-                        if (nativeSession is not null)
-                        {
-                            await Task.Run(
-                                () => nativeSession.TryWriteRootFileText(
-                                    KindleDeviceIndex.FileName,
-                                    serialized,
-                                    cancellationToken),
-                                cancellationToken).ConfigureAwait(false);
-                        }
-                    }
-                    else
-                    {
-                        await Task.Run(
-                            () => KindleDeviceIndex.TryWriteMassStorage(device.RootPath, updatedIndex),
-                            cancellationToken).ConfigureAwait(false);
-                    }
-                }
+                await Task.Run(() => indexStore.FinishScan(device, deviceIndex, currentEntries, enumerated,
+                    visibleBooks, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
 
             return visibleBooks;

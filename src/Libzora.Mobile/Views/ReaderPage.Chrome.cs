@@ -227,15 +227,13 @@ public partial class ReaderPage
         _powerSavingActive = powerSaving;
         if (powerSaving)
         {
-            // Stop the two background jobs that can keep the CPU and radios
-            // awake; both are restarted from the exit path below.
             _bookPageCountCancellation?.Cancel();
-            StopReadingStatsTimer();
+            _readingWords?.StopBookScan();
             return;
         }
         if (!wasPowerSaving) return;
-        ResumeReadingStatsTimer();
         ResumeBookPageCountsAfterPowerSaving();
+        RefreshPaceLabel();
     }
 
     public void RefreshPowerSavingState()

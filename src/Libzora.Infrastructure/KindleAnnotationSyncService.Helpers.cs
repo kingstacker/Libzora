@@ -44,14 +44,21 @@ public sealed partial class KindleAnnotationSyncService
     {
         var key = fileId ?? Guid.Empty;
         if (context.ReaderChapters.TryGetValue(key, out var cached)) return cached;
-        var cacheKey = ReaderChapterKey(context.LocalBook, fileId);
-        if (!TryGetCachedReaderChapters(cacheKey, out var chapters))
-        {
-            chapters = await ReadReaderChaptersAsync(context.LocalBook, cancellationToken, fileId);
-            StoreReaderChapters(cacheKey, chapters);
-        }
+        var chapters = await GetCachedChaptersAsync(context.LocalBook, fileId, cancellationToken);
         context.ReaderChapters[key] = chapters;
         if (chapters.Count > 0) context.ReaderChapters[chapters[0].BookFileId] = chapters;
+        return chapters;
+    }
+
+    private async Task<IReadOnlyList<BookContentChunk>> GetCachedChaptersAsync(
+        Book book, Guid? fileId, CancellationToken cancellationToken)
+    {
+        var cacheKey = ReaderChapterKey(book, fileId);
+        if (!TryGetCachedReaderChapters(cacheKey, out var chapters))
+        {
+            chapters = await ReadReaderChaptersAsync(book, cancellationToken, fileId);
+            StoreReaderChapters(cacheKey, chapters);
+        }
         return chapters;
     }
 

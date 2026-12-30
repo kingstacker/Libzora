@@ -219,7 +219,9 @@ public sealed partial class SettingsTests
             await Render();
 
             Assert.Equal(1, scope.Field<int>("_readerPdfPage"));
-            Assert.Null(scope.Field<ReaderReadingStats?>("_readerBookReadingStats"));
+            Assert.False(scope.Field<ReaderWordSession>("_readerWords").HasPace);
+            await reader.RecordReadingWordsAsync(card.Book.Id, file.Id, 300, 60_000, readingEpoch: null, guardReset: true);
+            Assert.Equal(0, (await reader.GetReadingPaceAsync()).TotalWords);
             Assert.True(scope.Field<bool>("_readerSuppressProgressSaveAfterRemoteReset"));
 
             // Closing without reading further must not write a stale progress row into the new generation.

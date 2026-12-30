@@ -314,7 +314,14 @@ public sealed partial class ReaderDataService
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
-        var command = connection.CreateCommand();
+        return await ReadProgressAsync(connection, null, bookFileId, cancellationToken);
+    }
+
+    private static async Task<ReaderProgressRow?> ReadProgressAsync(SqliteConnection connection,
+        SqliteTransaction? transaction, Guid bookFileId, CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
                    ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
@@ -357,8 +364,9 @@ public sealed partial class ReaderDataService
         ReaderProgressRow progress, ReaderRecoveryContext? context, CancellationToken cancellationToken) =>
         SaveProgressCoreAsync(progress, true, context, cancellationToken);
 
-    private async Task SaveProgressCoreAsync(
-        ReaderProgressRow progress, bool checkReset, ReaderRecoveryContext? expectedContext, CancellationToken cancellationToken)
+    private async Task<bool> SaveProgressCoreAsync(
+        ReaderProgressRow progress, bool checkReset, ReaderRecoveryContext? expectedContext, CancellationToken cancellationToken,
+        KindleCheckpoint? kindle = null)
     {
         using var processLease = await AppDataProcessLock.AcquireAsync(_paths, cancellationToken);
         await _databaseGate.WaitAsync(cancellationToken);
@@ -368,18 +376,25 @@ public sealed partial class ReaderDataService
             if (checkReset) await MakeRecoveryCommitDurableAsync(connection, cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
             if (checkReset && await ReaderRecoveryEpoch.ReadAsync(connection, transaction, cancellationToken) != expectedContext)
-                return;
+                return false;
 
             // The comparison and write share a writer transaction, including
             // sub-millisecond timestamps and records written by sync/MCP.
-            using (var current = connection.CreateCommand())
+            if (kindle is not null)
             {
+                if (await ReadProgressAsync(connection, transaction, progress.BookFileId, cancellationToken) != kindle.Previous)
+                    return false;
+            }
+            else
+            {
+                using var current = connection.CreateCommand();
                 current.Transaction = transaction;
                 current.CommandText = "SELECT UpdatedAt FROM ReaderProgress WHERE BookFileId = $bookFileId;";
                 current.Parameters.AddWithValue("$bookFileId", progress.BookFileId.ToString());
-                if (await current.ExecuteScalarAsync(cancellationToken) is string updatedAt
-                    && DateTimeOffset.Parse(updatedAt) > progress.UpdatedAt)
-                    return;
+                var saved = await current.ExecuteScalarAsync(cancellationToken) as string;
+                var currentTime = saved is null ? (DateTimeOffset?)null : DateTimeOffset.Parse(saved);
+                if (currentTime > progress.UpdatedAt)
+                    return false;
             }
             var command = connection.CreateCommand();
             command.Transaction = transaction;
@@ -407,8 +422,12 @@ public sealed partial class ReaderDataService
             command.Parameters.AddWithValue("$updatedAt", progress.UpdatedAt.ToString("O"));
             command.Parameters.AddWithValue("$contentPosition", (object?)ReaderContentPositionJson.Serialize(progress.ContentPosition) ?? DBNull.Value);
             await command.ExecuteNonQueryAsync(cancellationToken);
+            if (kindle is not null)
+                await SaveKindleResumeAsync(connection, transaction, progress, kindle, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             NotifyDataChanged(LocalDataChangeKind.ReadingProgress);
+            if (kindle is not null) NotifyDataChanged(LocalDataChangeKind.ReadingStats);
+            return true;
         }
         finally
         {

@@ -9,7 +9,7 @@ namespace Libzora.Platform.MacOS;
 /// storage, newer models (Kindle Scribe and most 2016+ devices) only speak MTP.
 /// This service merges both transports behind the shared device interface.
 /// </summary>
-public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAttachmentProbe
+public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAttachmentProbe, IKindleReadingBatch
 {
     private readonly MassStorageKindleDeviceService _massStorage;
     private readonly MtpKindleDeviceService _mtp;
@@ -165,6 +165,22 @@ public sealed class MacOSKindleDeviceService : IKindleDeviceService, IDeviceAtta
         IReadOnlyCollection<string> clippingIds,
         CancellationToken cancellationToken = default) =>
         Service(device).DeleteClippingsAsync(device, clippingIds, cancellationToken);
+
+    public Task<IReadOnlyDictionary<KindleBook, byte[]>> ReadReadingStatesAsync(KindleDevice device,
+        IReadOnlyList<KindleBook> books, CancellationToken token) =>
+        _mtp.ReadReadingStatesAsync(device, books, token);
+
+    public Task<bool> SaveReadingIndexAsync(KindleDevice device, IReadOnlyList<KindleReadingIndexUpdate> updates,
+        CancellationToken cancellationToken = default) =>
+        Service(device).SaveReadingIndexAsync(device, updates, cancellationToken);
+
+    public Task<byte[]?> ReadReadingStateAsync(KindleDevice device, KindleBook book,
+        CancellationToken cancellationToken = default) =>
+        Service(device).ReadReadingStateAsync(device, book, cancellationToken);
+
+    public Task WriteReadingStateAsync(KindleDevice device, KindleBook book, byte[] expected, byte[] replacement,
+        CancellationToken cancellationToken = default) =>
+        Service(device).WriteReadingStateAsync(device, book, expected, replacement, cancellationToken);
 
     public Task<KindleAnnotationSnapshot?> ReadAnnotationSnapshotAsync(
         KindleDevice device,

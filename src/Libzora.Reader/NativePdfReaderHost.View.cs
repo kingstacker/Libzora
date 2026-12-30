@@ -293,7 +293,8 @@ public sealed partial class NativePdfReaderHost
     private Avalonia.Threading.DispatcherTimer? _pageEmitTimer;
     private bool _pageEmitPending;
 
-    private void SetPan(Vector pan, bool trackPage = true, bool render = true, bool allowZoomOverpan = false)
+    private void SetPan(Vector pan, bool trackPage = true, bool render = true, bool allowZoomOverpan = false,
+        bool readingMovement = false)
     {
         CloseFootnotePreview();
         var previousPan = _pan;
@@ -310,7 +311,7 @@ public sealed partial class NativePdfReaderHost
 
         UpdateAnnotationCallout();
         if (trackPage && DisplayMode == PdfReaderDisplayMode.Continuous && _layout is not null)
-            ActivatePage(_layout.PageAt(_pan.Y + PdfReaderLayout.Margin + 1));
+            ActivatePage(_layout.PageAt(_pan.Y + PdfReaderLayout.Margin + 1), readingMovement: readingMovement || _isPanning);
         if (_annotationCallout is null) ClearHover();
         InvalidateVisual();
         if (_isPanning)
@@ -426,7 +427,7 @@ public sealed partial class NativePdfReaderHost
         return true;
     }
 
-    private void ActivatePage(int page, bool emitPage = true, bool preserveSelection = false)
+    private void ActivatePage(int page, bool emitPage = true, bool preserveSelection = false, bool readingMovement = false)
     {
         page = Math.Clamp(page, 1, Math.Max(1, PageCount));
         if (PageNumber == page) return;
@@ -436,7 +437,7 @@ public sealed partial class NativePdfReaderHost
         if (!preserveSelection) ClearSelection();
         _speechHighlight = null;
         RebuildSearch(_searchQuery);
-        if (emitPage) EmitPage();
+        if (emitPage) EmitPage(readingMovement);
     }
 
     public void ScrollBy(double pixels)
@@ -452,7 +453,7 @@ public sealed partial class NativePdfReaderHost
         var pan = new Vector(
             ApplyScrollDelta(_pan.X, delta.X, maxX),
             ApplyScrollDelta(_pan.Y, delta.Y, maxY));
-        SetPan(pan, allowZoomOverpan: false);
+        SetPan(pan, allowZoomOverpan: false, readingMovement: delta.Y > 0);
     }
 
     private bool HasZoomOverpan(Vector pan) =>
@@ -504,10 +505,10 @@ public sealed partial class NativePdfReaderHost
         SetPan(pan, trackPage: false, allowZoomOverpan: preserveVerticalPosition && _allowZoomOverpan);
     }
 
-    private void EmitPage()
+    private void EmitPage(bool readingMovement = false)
     {
         if (_layout is null) return;
-        Emit(new { type = "pdfPage", page = PageNumber, top = PagePanY, left = _pan.X,
+        Emit(new { type = "pdfPage", page = PageNumber, top = PagePanY, left = _pan.X, readingMovement,
             scrollWidth = _layout.Extent.Width, scrollHeight = PageBounds.Height + PdfReaderLayout.Margin * 2,
             clientWidth = Viewport.Width, clientHeight = Viewport.Height });
     }

@@ -39,7 +39,7 @@ public sealed partial class SettingsTests
         scope.Get<Button>("ConfirmationOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => scope.Get<Control>("MessageOverlay").IsVisible);
         Assert.Contains("导入电脑 1 本", scope.Get<TextBlock>("MessageBodyText").Text);
-        Assert.Contains("PDF 批注和书签暂不支持同步，PDF 文件仍可双向传输。", scope.Get<TextBlock>("MessageBodyText").Text);
+        Assert.Contains("未能确认以下 PDF 的版本或阅读记录，已跳过书签和笔记。", scope.Get<TextBlock>("MessageBodyText").Text);
         Assert.Contains($"未处理的书籍：《{deviceBook.Title}》", scope.Get<TextBlock>("MessageBodyText").Text);
         scope.Get<Button>("MessageOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await run;
@@ -47,7 +47,7 @@ public sealed partial class SettingsTests
         var recheck = scope.Call<Task>("RunKindleFullSyncAsync", device);
         await Until(() => scope.Get<Control>("MessageOverlay").IsVisible);
         Assert.Contains("没有发现可安全同步的差异", scope.Get<TextBlock>("MessageBodyText").Text);
-        Assert.Contains("PDF 批注和书签暂不支持同步，PDF 文件仍可双向传输。", scope.Get<TextBlock>("MessageBodyText").Text);
+        Assert.Contains("未能确认以下 PDF 的版本或阅读记录，已跳过书签和笔记。", scope.Get<TextBlock>("MessageBodyText").Text);
         Assert.Contains($"未处理的书籍：《{deviceBook.Title}》", scope.Get<TextBlock>("MessageBodyText").Text);
         Assert.Equal(0, service.AnnotationWriteRequests);
         scope.Get<Button>("MessageOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

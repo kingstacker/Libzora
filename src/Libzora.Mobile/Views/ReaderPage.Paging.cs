@@ -150,7 +150,8 @@ public partial class ReaderPage
                 if (_readerHost is not NativeReaderHost host) return false;
                 if (!host.TurnPage(direction))
                 {
-                    await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), fromEnd: direction < 0, direction);
+                    await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction),
+                        fromEnd: direction < 0, direction, readingTurn: true);
                     TraceChapterTurnStage("animation_ready", direction, turnStarted);
                 }
                 contentSwitched.TrySetResult();
@@ -192,7 +193,7 @@ public partial class ReaderPage
         async Task NavigateAsync()
         {
             _turning = true;
-            try { await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), direction < 0, direction); }
+            try { await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), direction < 0, direction, readingTurn: true); }
             finally { _turning = false; }
         }
         try
@@ -205,8 +206,10 @@ public partial class ReaderPage
     }
 
     private async Task GoToChapterAsync(NativeReaderHost host, int chapter, bool fromEnd, int direction,
-        double carryOffset = 0, double carryUpDelta = 0)
+        double carryOffset = 0, double carryUpDelta = 0, bool readingTurn = false)
     {
+        var delta = readingTurn && direction == 1 && (host.IsPaginated || host.GetScrollState().Ratio >= 0.99)
+            ? _readingWords?.CaptureTurn() ?? default : default;
         ClearActiveSyncedMarker();
         HideSelectionBar();
         if (_epubDocument is null) return;
@@ -236,6 +239,8 @@ public partial class ReaderPage
             host.SeekToBoundary(toEnd: true);
         }
         TraceChapterTurnStage("target_positioned", direction, chapterStarted);
+        _readingWords?.Commit(delta);
+        ObserveReadingWords();
         UpdateEpubLabels();
         _ = SaveProgressSoonAsync(force: true);
     }
@@ -247,8 +252,11 @@ public partial class ReaderPage
         Console.WriteLine($"[Libzora.PageTurn] stage={stage} direction={direction} elapsed_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F2}");
     }
 
-    private void ShowEdgeNotice(int direction) =>
+    private void ShowEdgeNotice(int direction)
+    {
+        if (direction > 0 && !IsContinuousSpeechActive) _readingWords?.FinishBook(_readerHost);
         _shell.ShowToast(direction < 0 ? UiText.Get("已经是第一页") : UiText.Get("已经是最后一页"));
+    }
 
     private async Task MoveChapterAsync(int direction)
     {

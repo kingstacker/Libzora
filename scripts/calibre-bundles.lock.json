@@ -1,0 +1,50 @@
+{
+  "builderSha256": "eae37d010cebc7339195f88c5909fd439e7e18c94a845d1fa17bffee2b5b7b54",
+  "files": {
+    "calibre-64bit-9.21.0.msi": {
+      "sha256": "7cf0b104dc427adebd89284b6d3324da687be29a14a956ec734c14557d9d682c",
+      "size": 296878080
+    },
+    "calibre-9.21.0-arm64.txz": {
+      "sha256": "903d7b97ae6eadb3a052139f12aac5747a2f20a28a0cf5a4c1eb106a1a46c4ba",
+      "size": 234381644
+    },
+    "calibre-9.21.0-x86_64.txz": {
+      "sha256": "170e9d92f522a9fa0f9d4f66598d0431ebf5fed81c4874131117d132f2d470de",
+      "size": 249736356
+    },
+    "calibre-9.21.0.dmg": {
+      "sha256": "43e5f3991a8800ad390463b479c3162334d1ccb895ae9276fe92d2f2b715c59e",
+      "size": 419078666
+    },
+    "calibre-9.21.0.tar.xz": {
+      "sha256": "758a730cb57dc8e4f3e0e0ab342e6cd8e11028fdb69d0c25a05181e1602acf33",
+      "size": 50252336
+    },
+    "calibre-converter-9.21.0-linux-arm64.tar.xz": {
+      "sha256": "74b575d5c560602f2be300d70ae97092a7d0fc6e1f2402a5e91b57f9fe46d5cb",
+      "size": 104706472
+    },
+    "calibre-converter-9.21.0-linux-x64.tar.xz": {
+      "sha256": "16bb4207c6a42fabcce64878083645d2b0a34f4e021771149ec2f7540a5912a8",
+      "size": 108293260
+    },
+    "calibre-converter-9.21.0-win-x64.zip": {
+      "sha256": "51371726d2b33a09c81cfe95262f95433c8d1d0101b39567016e11eec9c25031",
+      "size": 228935842
+    },
+    "calibre-pretrimmed-9.21.0-osx-arm64.tar.xz": {
+      "sha256": "4b3bcb196a4d621a253cdc387368bea2e00233f0e91482ec213a3f2ad8975472",
+      "size": 99571992
+    },
+    "calibre-pretrimmed-9.21.0-osx-x64.tar.xz": {
+      "sha256": "d6e5dff2067172090c1ea483404f9946bcca3a353837ef3d34c1a2efb6a02bfc",
+      "size": 104499988
+    },
+    "kfx-input-bundled.zip": {
+      "sha256": "b314bd111ddcc50b52ec727b3cde330950df1ba50c04f3a2ad22c8bae1c25adb",
+      "size": 3018894
+    }
+  },
+  "version": "9.21.0"
+}

@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
+import platform
+import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
-import urllib.parse
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -31,62 +35,122 @@ def digest(path: Path) -> str:
     return BUILDER.sha256_file(path)
 
 
-def download(url: str, path: Path, limit: int, expected: dict | None = None) -> None:
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.hostname not in {"libzora.org", "download.calibre-ebook.com"}:
-        raise ValueError("Untrusted build download URL")
+LOCK = ROOT / "calibre-bundles.lock.json"
+RID_INPUTS = {
+    "linux-x64": f"calibre-{VERSION}-x86_64.txz",
+    "linux-arm64": f"calibre-{VERSION}-arm64.txz",
+    "win-x64": f"calibre-64bit-{VERSION}.msi",
+    "osx-x64": f"calibre-{VERSION}.dmg",
+    "osx-arm64": f"calibre-{VERSION}.dmg",
+}
+PLUGIN = "kfx-input-bundled.zip"
+SOURCE = f"calibre-{VERSION}.tar.xz"
+MIRROR = "https://dl.libzora.org"
+UPSTREAM = f"https://download.calibre-ebook.com/{VERSION}"
+
+
+def archive_name(rid: str) -> str:
+    # The macOS intermediate must still go through the release signing pipeline.
+    prefix = "pretrimmed" if rid.startswith("osx-") else "converter"
+    extension = "zip" if rid == "win-x64" else "tar.xz"
+    return f"calibre-{prefix}-{VERSION}-{rid}.{extension}"
+
+
+def builder_digest() -> str:
+    # Git for Windows may check the same recipe out as CRLF.
+    return hashlib.sha256((ROOT / "build-calibre-converter.py").read_text(encoding="utf-8").encode()).hexdigest()
+
+
+def read_lock() -> dict:
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    if lock["version"] != VERSION or lock["builderSha256"] != builder_digest():
+        raise ValueError("Calibre recipe changed; regenerate and review the prebuilt pins")
+    expected = {PLUGIN, SOURCE, *RID_INPUTS.values(), *(archive_name(rid) for rid in RID_INPUTS)}
+    files = lock["files"]
+    if set(files) != expected:
+        raise ValueError("Unexpected Calibre lock inventory")
+    for name, pin in files.items():
+        limit_mb = 768 if name in RID_INPUTS.values() else 64 if name == PLUGIN else 128 if name == SOURCE else 256
+        if (type(pin["size"]) is not int or not 0 < pin["size"] <= limit_mb * 1024 * 1024
+                or not re.fullmatch("[0-9a-f]{64}", pin["sha256"])):
+            raise ValueError(f"Invalid Calibre lock entry: {name}")
+    return files
+
+
+def key(name: str, pin: dict) -> str:
+    return f"calibre/{VERSION}/{pin['sha256']}/{name}"
+
+
+def matches(path: Path, pin: dict) -> bool:
+    return (not path.is_symlink() and path.is_file() and path.stat().st_size == pin["size"]
+            and digest(path) == pin["sha256"])
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("Unexpected redirect for a pinned Calibre asset")
+
+
+def download(url: str, path: Path, pin: dict) -> None:
+    # URLs come from constants and the closed inventory above, never a remote manifest.
     request = urllib.request.Request(url, headers={"User-Agent": "ConverterPackageBuilder/1.0"})
-    with urllib.request.urlopen(request, timeout=120) as response, path.open("xb") as target:
-        final = urllib.parse.urlsplit(response.geturl())
-        if final.scheme != "https" or final.hostname != parsed.hostname:
-            raise ValueError("Untrusted build download redirect")
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=120) as response, path.open("xb") as target:
         count = 0
         while chunk := response.read(1024 * 1024):
             count += len(chunk)
-            if count > limit:
-                raise ValueError("Build download exceeds size limit")
+            if count > pin["size"]:
+                raise ValueError(f"Oversized build input: {path.name}")
             target.write(chunk)
-    if expected and (path.stat().st_size != expected["size"] or digest(path) != expected["sha256"].lower()):
-        raise ValueError("Build input size/SHA-256 mismatch")
+    if not matches(path, pin):
+        raise ValueError(f"Build input size/SHA-256 mismatch: {path.name}")
+
+
+def resolve(name: str, files: dict, cache: Path, work: Path) -> Path | None:
+    pin = files[name]
+    # Copy into private staging before use. A restored Actions cache is untrusted.
+    target = work / name
+    cached = cache / pin["sha256"] / name
+    if not cached.is_symlink() and cached.is_file() and cached.stat().st_size == pin["size"]:
+        shutil.copyfile(cached, target)
+        if matches(target, pin):
+            return target
+        target.unlink()
+
+    if name in RID_INPUTS.values():
+        # Only needed for a cold bootstrap or when preparing a new revision.
+        download(f"{UPSTREAM}/{name}", target, pin)
+        return target
+    try:
+        download(f"{MIRROR}/{key(name, pin)}", target, pin)
+    except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):
+        # Availability fallback only. Never fall through a hash or redirect error.
+        target.unlink(missing_ok=True)
+        if name not in (PLUGIN, SOURCE):
+            print(f"Prebuilt {name} unavailable; rebuilding from pinned upstream input", flush=True)
+            return None
+        url = "https://plugins.calibre-ebook.com/291290.zip" if name == PLUGIN else f"{UPSTREAM}/{SOURCE}"
+        download(url, target, pin)
+    cache_verified(target, cached)
+    return target
+
+
+def cache_verified(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        staged = Path(tmp) / source.name
+        shutil.copyfile(source, staged)
+        staged.replace(destination)
 
 
 def entry(path: Path) -> dict:
     return {"name": path.name, "size": path.stat().st_size, "sha256": digest(path)}
 
 
-def select_input(files: list[dict], rid: str) -> dict:
-    if rid.startswith("osx-"):
-        name = f"calibre-{VERSION}.dmg"
-        matches = [f for f in files if f.get("name") == name]
-    elif rid == "win-x64":
-        matches = [f for f in files if f.get("name") == f"calibre-64bit-{VERSION}.msi"]
-    else:
-        arch = "x86_64" if rid == "linux-x64" else "arm64"
-        matches = [f for f in files if f.get("name") == f"calibre-{VERSION}-{arch}.txz"]
-    if len(matches) != 1:
-        raise ValueError(f"Mirror has no pinned {VERSION} build input for {rid}")
-    return matches[0]
-
-
-def fetch_entry(item: dict, work: Path) -> Path:
-    name = item["name"]
-    if Path(name).name != name or "/" in name or "\\" in name:
-        raise ValueError("Invalid build input filename")
-    sha = item.get("sha256", "")
-    if len(sha) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha):
-        raise ValueError("Missing build input SHA-256")
-    url = item["url"]
-    if url.startswith("/"):
-        url = "https://libzora.org" + url
-    path = work / name
-    download(url, path, 768 * 1024 * 1024, item)
-    return path
-
-
 def extract_windows_msi(msi: Path, work: Path) -> Path:
     # Never execute a downloaded MSI before validating its Authenticode signature.
-    script = "if ((Get-AuthenticodeSignature -LiteralPath $args[0]).Status -ne 'Valid') { exit 1 }"
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script, str(msi)], check=True)
+    script = "if ((Get-AuthenticodeSignature -LiteralPath $env:CALIBRE_MSI).Status -ne 'Valid') { exit 1 }"
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   env=dict(os.environ, CALIBRE_MSI=str(msi)), check=True)
     target = work / "msi"
     subprocess.run(["msiexec.exe", "/a", str(msi), "/qn", f"TARGETDIR={target}"], check=True)
     matches = list(target.rglob("ebook-convert.exe"))
@@ -95,52 +159,91 @@ def extract_windows_msi(msi: Path, work: Path) -> Path:
     return matches[0].parent
 
 
+def build_archive(rid: str, source: Path, work: Path) -> Path:
+    platform_name, arch = rid.split("-", 1)
+    if platform_name == "osx":
+        staged, *_ = BUILDER.trim_macos(source, arch, work)
+        archive = work / archive_name(rid)
+        BUILDER.write_prebuilt_tar(staged, archive)
+        return archive
+    if platform_name == "win":
+        if source.suffix.lower() == ".msi":
+            source = extract_windows_msi(source, work)
+        result = BUILDER.build_windows(source, arch, VERSION, work)
+    else:
+        result = BUILDER.build_linux(source, arch, VERSION, work, verify=False)
+    return Path(result["output_path"])
+
+
+def verify_linux(archive: Path, rid: str, work: Path) -> None:
+    if not rid.startswith("linux-") or platform.system() != "Linux":
+        return
+    if rid != {"aarch64": "linux-arm64", "x86_64": "linux-x64"}.get(platform.machine()):
+        return
+    # Exercise the bytes we actually ship, including a restored or mirrored bundle.
+    check = work / "verify"
+    check.mkdir()
+    with tarfile.open(archive, "r:xz") as tf:
+        tf.extractall(check, filter="data")
+    subprocess.run([str(check / "calibre-converter/ebook-convert"), "--version"], check=True)
+
+
+def local_file(path: Path, pin: dict) -> Path:
+    if not matches(path, pin):
+        raise ValueError(f"Local input size/SHA-256 mismatch: {path.name}")
+    return path.resolve()
+
+
 def build_payload(args: argparse.Namespace) -> None:
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     if (output / "manifest.json").exists():
         raise ValueError("Refusing to replace an existing bundled converter manifest")
-    platform_name, arch = args.rid.split("-", 1)
+    files = read_lock()
+    cache = args.cache.expanduser().resolve()
+    rid = args.rid
+    name = archive_name(rid)
     with tempfile.TemporaryDirectory(prefix="libzora-converter-build-") as tmp:
         work = Path(tmp)
-        source = args.input
-        plugin = args.kfx_input
-        source_archive = args.source
-        if source is None or plugin is None:
-            manifest_path = work / "mirror.json"
-            download("https://libzora.org/calibre.json", manifest_path, 1024 * 1024)
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            files = manifest["files"]
-            if source is None:
-                source = fetch_entry(select_input(files, args.rid), work)
-            if plugin is None:
-                plugins = [f for f in files if f.get("name", "").startswith("kfx-input-") and f["name"].endswith(".zip")]
-                if len(plugins) != 1:
-                    raise ValueError("Mirror must contain exactly one KFX Input package")
-                plugin = fetch_entry(plugins[0], work)
-        if source_archive is None:
-            source_archive = work / f"calibre-{VERSION}.tar.xz"
-            download(f"https://download.calibre-ebook.com/{VERSION}/calibre-{VERSION}.tar.xz", source_archive, 128 * 1024 * 1024)
+        plugin = local_file(args.kfx_input, files[PLUGIN]) if args.kfx_input else resolve(PLUGIN, files, cache, work)
+        source_archive = local_file(args.source, files[SOURCE]) if args.source else resolve(SOURCE, files, cache, work)
+        archive = None if args.input else resolve(name, files, cache, work)
+        if archive is None:
+            original = RID_INPUTS[rid]
+            if args.input:
+                # Explicit local app/directory inputs are for maintainer builds only.
+                source = args.input.resolve() if args.input.is_dir() else local_file(args.input, files[original])
+            else:
+                source = resolve(original, files, cache, work)
+            archive = build_archive(rid, source, work)
+            if matches(archive, files[name]):
+                cache_verified(archive, cache / files[name]["sha256"] / name)
+            else:
+                # Compression tools can differ. Never promote locally generated
+                # bytes to a shared pin based only on the cache key.
+                print("Local rebuild differs from prebuilt digest; not caching it", flush=True)
 
-        if platform_name == "osx":
-            identity = os.environ.get("APPLE_SIGNING_IDENTITY", "-")
-            result = BUILDER.build_macos(source, arch, VERSION, output,
+        converter = output / name
+        if rid.startswith("osx-"):
+            identity = os.environ.get("APPLE_SIGNING_IDENTITY") or "-"
+            result = BUILDER.build_macos(archive, rid.split("-")[1], VERSION, output,
                 None if identity == "-" else identity, identity == "-",
-                ROOT / "macos/CalibreConverter.entitlements", True, "tar.xz")
-        elif platform_name == "win":
-            if source.suffix.lower() == ".msi":
-                source = extract_windows_msi(source, work)
-            result = BUILDER.build_windows(source, arch, VERSION, output)
+                ROOT / "macos/CalibreConverter.entitlements", True, "tar.xz", pretrimmed=True)
+            converter = Path(result["output_path"])
         else:
-            result = BUILDER.build_linux(source, arch, VERSION, output, verify=arch == ("arm64" if os.uname().machine == "aarch64" else "x64"))
+            verify_linux(archive, rid, work)
+            shutil.copyfile(archive, converter)
 
-        plugin_target = output / "kfx-input-bundled.zip"
+        plugin_target = output / PLUGIN
         shutil.copyfile(plugin, plugin_target)
         # Publish the manifest last: runtime treats it as the complete-payload marker.
-        files = [entry(Path(result["output_path"])), entry(plugin_target)]
+        files = [entry(converter), entry(plugin_target)]
+        if not 0 < files[0]["size"] <= 256 * 1024 * 1024:
+            raise ValueError("Compressed converter exceeds the desktop client limit")
         source_dir = output / "CorrespondingSource"
         source_dir.mkdir(exist_ok=True)
         shutil.copyfile(source_archive, source_dir / f"calibre-{VERSION}.tar.xz")
+        shutil.copyfile(LOCK, source_dir / LOCK.name)
         shutil.copyfile(ROOT / "build-calibre-converter.py", source_dir / "build-calibre-converter.py")
         shutil.copyfile(ROOT / "bundle-calibre-converter.py", source_dir / "bundle-calibre-converter.py")
         (source_dir / "README.txt").write_text(
@@ -157,8 +260,9 @@ def build_payload(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rid", required=True, choices=["osx-arm64", "osx-x64", "win-x64", "linux-x64", "linux-arm64"])
+    parser.add_argument("--rid", required=True, choices=RID_INPUTS)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/libzora-calibre")
     parser.add_argument("--input", type=Path, default=os.environ.get("LIBZORA_CALIBRE_INPUT"))
     parser.add_argument("--kfx-input", type=Path, default=os.environ.get("LIBZORA_KFX_INPUT"))
     parser.add_argument("--source", type=Path, default=os.environ.get("LIBZORA_CALIBRE_SOURCE"))

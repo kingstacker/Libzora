@@ -1376,7 +1376,7 @@
                     <Border x:Name="SettingsExpanderHeaderBorder" Background="{TemplateBinding Background}" Padding="0,12" MinHeight="48"
                             VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
                         <Grid ColumnDefinitions="*,20" ColumnSpacing="12">
-                            <StackPanel Spacing="4">
+                            <StackPanel Spacing="4" VerticalAlignment="Center">
                                 <TextBlock Text="{TemplateBinding Content}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock x:Name="SettingsExpanderDescription" Text="{TemplateBinding Tag}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                             </StackPanel>
@@ -1390,6 +1390,17 @@
         </Style>
         <Style Selector="ScrollViewer.settingsScroll ToggleButton.settingsExpanderHeader /template/ Border#SettingsExpanderHeaderBorder">
             <Setter Property="Padding" Value="8,12" />
+        </Style>
+        <Style Selector="ScrollViewer.settingsScroll Expander.settingsExpander:not(.accountExpander) /template/ ToggleButton#PART_HeaderSite">
+            <Setter Property="MinHeight" Value="42" />
+            <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Tag, RelativeSource={RelativeSource Self}}" />
+        </Style>
+        <Style Selector="ScrollViewer.settingsScroll Expander.settingsExpander:not(.accountExpander) /template/ ToggleButton#PART_HeaderSite /template/ Border#SettingsExpanderHeaderBorder">
+            <Setter Property="MinHeight" Value="42" />
+            <Setter Property="Padding" Value="8,10" />
+        </Style>
+        <Style Selector="ScrollViewer.settingsScroll Expander.settingsExpander:not(.accountExpander) /template/ ToggleButton#PART_HeaderSite /template/ TextBlock#SettingsExpanderDescription">
+            <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="ToggleButton.settingsExpanderHeader:pointerover, ToggleButton.settingsExpanderHeader:focus-visible">
             <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />

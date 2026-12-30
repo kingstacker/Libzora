@@ -285,7 +285,8 @@ public partial class MainWindow
     {
         if (IsSelectedDesktopCloudSyncRestricted)
         {
-            _s3SettingsDirty = ReadSyncEncryptionKey() != _s3SyncStoredSettings.Settings.EncryptionKey;
+            _s3SettingsDirty = _syncKeyEditing
+                || ReadSyncEncryptionKey() != _s3SyncStoredSettings.Settings.EncryptionKey;
             UpdateS3SettingsActions();
             return;
         }
@@ -314,14 +315,15 @@ public partial class MainWindow
             && saved.Provider != SyncProvider.OfficialCloud
             && !draft.Enabled
             && IsFreshSyncProfile(normalizedSaved);
-        _s3SettingsDirty = draft.Provider == SyncProvider.ICloud && saved.Provider != SyncProvider.ICloud && !draft.Enabled
-            ? draft.EncryptionKey != saved.EncryptionKey
-            : freshOfficialPreview
+        _s3SettingsDirty = _syncKeyEditing
+            || (draft.Provider == SyncProvider.ICloud && saved.Provider != SyncProvider.ICloud && !draft.Enabled
                 ? draft.EncryptionKey != saved.EncryptionKey
-                    || draft.AutomaticSyncEnabled != saved.AutomaticSyncEnabled
-                    || draft.DownloadBookFilesOnSync != saved.DownloadBookFilesOnSync
-                    || draft.IntervalMinutes != saved.IntervalMinutes
-                : draft != saved;
+                : freshOfficialPreview
+                    ? draft.EncryptionKey != saved.EncryptionKey
+                        || draft.AutomaticSyncEnabled != saved.AutomaticSyncEnabled
+                        || draft.DownloadBookFilesOnSync != saved.DownloadBookFilesOnSync
+                        || draft.IntervalMinutes != saved.IntervalMinutes
+                    : draft != saved);
         UpdateS3SettingsActions();
     }
 
@@ -334,23 +336,32 @@ public partial class MainWindow
         S3DetailsButton.IsVisible = !restricted;
         var saved = _s3SyncStoredSettings.Settings;
         var requiresProviderConfirmation = saved.IsConfigured && !saved.HasChosenCustomProvider;
+        var editingKey = _syncKeyEditing || string.IsNullOrWhiteSpace(saved.EncryptionKey);
+        var keyMismatch = editingKey
+            && !string.IsNullOrWhiteSpace(ReadSyncEncryptionKey())
+            && !string.IsNullOrEmpty(S3EncryptionKeyConfirmBox.Text)
+            && !IsSyncKeyDraftConfirmed;
         var draftStatus = _s3SettingsSaving ? T("正在保存同步设置…")
+            : keyMismatch ? T("两次输入的加密密钥不一致，请重新输入。")
             : _s3SettingsDirty ? T("有未保存的修改 · 保存后生效")
             : requiresProviderConfirmation ? saved.Provider == SyncProvider.ICloud
                 ? T("请确认同步方式并保存后再同步。")
                 : T("请确认自备 S3 / WebDAV 连接信息并保存后再同步。")
-            : saved.IsConfigured ? T("配置已保存 · 立即同步使用当前保存的配置")
+            : saved.IsConfigured ? null
             : T("尚未配置 · 填写连接信息后保存");
-        S3DraftStatusText.Text = ReadS3SyncSettingsFromControls().ProviderName + " · " + draftStatus;
+        S3DraftStatusText.Text = string.IsNullOrEmpty(draftStatus)
+            ? string.Empty
+            : ReadS3SyncSettingsFromControls().ProviderName + " · " + draftStatus;
         var iCloud = SelectedSyncProvider == SyncProvider.ICloud;
         var official = SelectedSyncProvider == SyncProvider.OfficialCloud;
         var officialReadOnly = official && !CanUseSelectedOfficialCloud;
         var canDisableOfficial = officialReadOnly && saved.Provider == SyncProvider.OfficialCloud && saved.Enabled;
         S3TestConnectionButton.IsVisible = !iCloud && !restricted;
-        S3SaveSettingsButton.IsVisible = !iCloud || ReadSyncEncryptionKey() != saved.EncryptionKey;
+        S3SaveSettingsButton.IsVisible = !iCloud || _syncKeyEditing || ReadSyncEncryptionKey() != saved.EncryptionKey;
         S3DiscardSettingsButton.IsVisible = !iCloud || _s3SettingsDirty;
         S3SyncNowButton.IsVisible = !restricted && (!iCloud || (saved.Provider == SyncProvider.ICloud && saved.Enabled));
-        S3DraftStatusText.IsVisible = !iCloud || _s3SettingsSaving || S3SaveSettingsButton.IsVisible;
+        S3DraftStatusText.IsVisible = !string.IsNullOrEmpty(draftStatus)
+            && (!iCloud || _s3SettingsSaving || S3SaveSettingsButton.IsVisible);
         S3SyncNowButton.Classes.Set("quiet", true);
         S3SaveSettingsButton.IsEnabled = !_s3SyncBusy && !_s3SettingsSaving
             && (_s3SettingsDirty || requiresProviderConfirmation)

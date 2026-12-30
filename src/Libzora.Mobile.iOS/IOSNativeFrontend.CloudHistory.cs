@@ -9,13 +9,36 @@ namespace Libzora.iOSHead;
 
 internal sealed partial class IOSNativeFrontend
 {
+    private long _promptedCloudRestoreEpoch;
+
+    private void PromptCloudRestoreRequired(long cloudEpoch, bool automatic)
+    {
+        if (automatic)
+        {
+            if (Interlocked.Exchange(ref _promptedCloudRestoreEpoch, cloudEpoch) == cloudEpoch)
+                return;
+        }
+        else
+        {
+            Interlocked.Exchange(ref _promptedCloudRestoreEpoch, cloudEpoch);
+        }
+
+        var ok = UiText.Get("好");
+        Publish(Data(("type", "confirm"), ("prompt", Data(
+            ("id", Interlocked.Increment(ref _promptId)),
+            ("title", UiText.Get("云端书库已恢复")),
+            ("message", UiText.Get("其他设备已将云端书库回退到历史快照。为避免覆盖已恢复的数据，当前设备的同步已暂停。请前往设置 → 云端同步 → 历史快照应用云端版本。")),
+            ("confirm", ok),
+            ("choices", new[] { Data(("id", "confirm"), ("title", ok), ("cancel", false)) })))));
+    }
+
     private Task<bool> ConfirmCloudRestoreAsync(JsonElement args, CloudRestoreMode mode, CancellationToken token) =>
         mode == CloudRestoreMode.AdoptLatest
             ? ConfirmAsync(UiText.Get("应用云端版本"),
                 UiText.Get("云端已恢复。应用后将替换本机书库，未同步内容将保存在本机加密备份中。"),
                 UiText.Get("应用云端版本"), token)
             : ConfirmAsync(UiText.Get("回退到 {0} 的快照？", Text(args, "date")),
-                UiText.Get("本机和云端书库将回退到此时的状态。系统会保留回退前的快照。其他设备需应用云端版本，完成后请重启应用。"),
+                UiText.Get("本机和云端书库将回退到此时的状态，系统会保留回退前的快照，回退完成后请完全关闭并重新打开本应用。其他设备在下次同步时会收到提示，需在历史快照中应用云端版本。"),
                 UiText.Get("回退"), token);
 
     private async Task<object> DispatchCloudHistoryAsync(string command, JsonElement args, S3SyncService service,

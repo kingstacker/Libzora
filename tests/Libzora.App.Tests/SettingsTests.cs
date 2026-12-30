@@ -256,10 +256,17 @@ public sealed partial class SettingsTests(SettingsUiSession session)
         Assert.True(saved.Settings.Enabled);
         Assert.True(saved.Settings.DownloadBookFilesOnSync);
         Assert.Equal("test-bucket", saved.Settings.Bucket);
+        Assert.False(scope.Get<TextBlock>("S3DraftStatusText").IsVisible);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBlock>("S3DraftStatusText").Text));
+        Assert.False(scope.Get<TextBlock>("S3SyncStatusText").IsVisible);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBlock>("S3SyncStatusText").Text));
         scope.Get<TextBox>("S3BucketBox").Text = "discard-me";
+        Assert.True(scope.Get<TextBlock>("S3DraftStatusText").IsVisible);
         scope.Call("S3DiscardSettingsButton_Click", null, new RoutedEventArgs());
         Assert.Equal("test-bucket", scope.Get<TextBox>("S3BucketBox").Text);
         Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        Assert.False(scope.Get<TextBlock>("S3DraftStatusText").IsVisible);
+        Assert.True(scope.Get<TextBlock>("S3SyncStatusText").IsVisible);
     });
 
     [Fact]

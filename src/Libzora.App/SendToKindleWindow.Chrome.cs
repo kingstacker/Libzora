@@ -25,6 +25,8 @@ public partial class SendToKindleWindow
         CloseWindowButton.IsVisible = false;
         SendWindowFrame.BorderThickness = new Thickness(0);
         SendWindowBrand.Margin = new Avalonia.Thickness(MacTrafficLights.TitleContentInset, 0, 16, 0);
+        if (WindowResizeLayer is not null)
+            WindowResizeLayer.IsVisible = false;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -62,7 +64,7 @@ public partial class SendToKindleWindow
         var label = UiText.Get(maximized ? "还原" : "最大化");
         AutomationProperties.SetName(MaximizeWindowButton, label);
         ToolTip.SetTip(MaximizeWindowButton, label);
-        WindowResizeLayer.IsVisible = !maximized;
+        WindowResizeLayer.IsVisible = !maximized && !MacTrafficLights.IsSupported;
     }
 
     private WindowEdgeResizer? _windowEdgeResizer;

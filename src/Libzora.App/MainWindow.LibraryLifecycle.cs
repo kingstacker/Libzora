@@ -302,7 +302,7 @@ public partial class MainWindow
         if (WindowFrameOverlay is not null)
             WindowFrameOverlay.Margin = new Thickness(0);
         if (WindowResizeLayer is not null)
-            WindowResizeLayer.IsVisible = !maximized;
+            WindowResizeLayer.IsVisible = !maximized && !MacTrafficLights.IsSupported;
     }
 
     // Let the platform own the resize gesture where it can. Avalonia's macOS

@@ -95,4 +95,52 @@ public sealed partial class SettingsTests
         Assert.True(scope.Field<bool>("_syncKeyEditing"));
         Assert.True(scope.Get<Control>("S3EncryptionKeyEditorPanel").IsVisible);
     });
+
+    [Fact]
+    public Task ReenteringSavedSyncKeyKeepsSaveEnabledAndWarnsBeforeExit() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(initialSyncSettings: new()
+        {
+            Enabled = false, ProviderChosenByUser = true,
+            EncryptionKey = "synthetic-saved-key", Endpoint = "https://storage.fixture.invalid",
+            AccessKey = "synthetic-access", SecretKey = "synthetic-secret", Bucket = "synthetic-bucket"
+        });
+        scope.Call("SystemS3SyncNavigationButton_Click", null, new RoutedEventArgs());
+        scope.Get<Expander>("SettingsS3AdvancedExpander").IsExpanded = true;
+        Assert.False(scope.Get<TextBlock>("S3DraftStatusText").IsVisible);
+        Assert.False(scope.Get<TextBlock>("S3SyncStatusText").IsVisible);
+
+        scope.Call("S3ChangeEncryptionKeyButton_Click", null, new RoutedEventArgs());
+        Assert.True(scope.Field<bool>("_s3SettingsDirty"));
+        Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        Assert.True(scope.Get<Button>("S3DiscardSettingsButton").IsEnabled);
+
+        scope.Get<TextBox>("S3EncryptionKeyBox").Text = "synthetic-saved-key";
+        scope.Get<TextBox>("S3EncryptionKeyConfirmBox").Text = "mismatch";
+        Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        Assert.Contains("不一致", scope.Get<TextBlock>("S3DraftStatusText").Text);
+
+        scope.Get<TextBox>("S3EncryptionKeyConfirmBox").Text = "synthetic-saved-key";
+        Assert.True(scope.Field<bool>("_s3SettingsDirty"));
+        Assert.True(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        Assert.True(scope.Get<Button>("S3DiscardSettingsButton").IsEnabled);
+        Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled);
+
+        // Exiting while editing the sync key still prompts even when the entered key matches the saved key.
+        scope.RequestQuit();
+        await Until(() => scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        scope.Call("ConfirmationCancelButton_Click", null, new RoutedEventArgs());
+        await Until(() => !scope.Field<bool>("_s3SyncExitInProgress"));
+        Assert.True(scope.Field<bool>("_syncKeyEditing"));
+
+        var saving = scope.Call<Task<bool>>("SaveS3SyncSettingsFromControlsAsync", true, CancellationToken.None);
+        await Until(() => scope.Get<Control>("ConfirmationOverlay").IsVisible);
+        scope.Call("ConfirmationOkButton_Click", null, new RoutedEventArgs());
+        Assert.True(await saving);
+        Assert.False(scope.Field<bool>("_syncKeyEditing"));
+        Assert.False(scope.Field<bool>("_s3SettingsDirty"));
+        Assert.False(scope.Get<Control>("S3EncryptionKeyEditorPanel").IsVisible);
+        Assert.False(scope.Get<TextBlock>("S3DraftStatusText").IsVisible);
+        Assert.False(scope.Get<TextBlock>("S3SyncStatusText").IsVisible);
+    });
 }

@@ -56,7 +56,7 @@ final class NativeDataSafetyUITests: XCTestCase {
     func testFailedReflectionLoadCannotOverwriteAndCanRetry() {
         let text = createReflection()
         relaunch(extra: ["--libzora-test-editor-load-failure"])
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         let retry = app.buttons["reflection.retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["reflection.save"].isEnabled)
@@ -71,7 +71,7 @@ final class NativeDataSafetyUITests: XCTestCase {
 
     func testReflectionDeleteRequiresConfirmationAndCancelKeepsEditor() {
         let text = createReflection()
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         XCTAssertTrue(app.textViews["reflection.editor"].waitForExistence(timeout: 15))
         app.buttons["更多操作"].tap(); app.buttons["删除读后思考"].tap()
         let cancel = app.alerts.buttons["取消"]
@@ -214,6 +214,22 @@ final class NativeDataSafetyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["还没有划线"].waitForExistence(timeout: 10))
     }
 
+    func testBookDetailEditsAreOnlyInTheActionsMenu() {
+        openDetails()
+        let card = app.otherElements["book.reflection.card"]
+        reveal(card)
+        XCTAssertFalse(app.buttons["book.reflection.card"].exists)
+        XCTAssertFalse(app.buttons["book.reflection.edit"].exists)
+        XCTAssertFalse(app.buttons["编辑"].exists)
+        card.tap()
+        XCTAssertFalse(app.textViews["reflection.editor"].waitForExistence(timeout: 1))
+        bookActions.tap()
+        XCTAssertTrue(app.buttons["book.reflection.edit"].waitForExistence(timeout: 5))
+        app.buttons["book.info.edit"].tap()
+        XCTAssertTrue(app.navigationBars["编辑书籍"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["取消"].tap()
+    }
+
     func testManualStatusUpdatesBookDetailLabel() {
         openDetails()
         reveal(app.buttons["book.readingStatus"]); app.buttons["book.readingStatus"].tap()
@@ -221,7 +237,7 @@ final class NativeDataSafetyUITests: XCTestCase {
         XCTAssertTrue(wait { self.app.buttons["book.readingStatus"].label == "读完" })
         app.buttons["book.readingStatus"].tap(); app.buttons["book.status.0"].tap()
         XCTAssertTrue(wait { self.app.buttons["book.readingStatus"].label == "待读" })
-        app.buttons["书籍选项"].tap()
+        bookActions.tap()
         XCTAssertTrue(app.buttons["book.chooseFormat"].waitForExistence(timeout: 5))
         app.buttons["导出原书"].tap()
         let files = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.file.'"))
@@ -233,7 +249,7 @@ final class NativeDataSafetyUITests: XCTestCase {
     func testChooseReadingFormatOpensTheSelectedFile() {
         openDetails()
         for (format, control) in [("PDF", "reader.显示"), ("EPUB", "reader.排版")] {
-            app.buttons["书籍选项"].tap()
+            bookActions.tap()
             let choose = app.buttons["book.chooseFormat"]
             XCTAssertTrue(choose.waitForExistence(timeout: 5))
             choose.tap()
@@ -248,7 +264,7 @@ final class NativeDataSafetyUITests: XCTestCase {
             XCTAssertTrue(wait { self.app.buttons["book.read"].isHittable })
         }
         // Wait for close/persistence, not just the start of the closing animation.
-        app.buttons["书籍选项"].tap()
+        bookActions.tap()
         let choose = app.buttons["book.chooseFormat"]
         XCTAssertTrue(wait { choose.isHittable && choose.isEnabled })
         choose.tap()
@@ -261,7 +277,7 @@ final class NativeDataSafetyUITests: XCTestCase {
 
     func testExportBookOpensTheSystemShareSheet() {
         openDetails()
-        app.buttons["书籍选项"].tap()
+        bookActions.tap()
         let exportAction = app.buttons["导出原书"]
         XCTAssertTrue(exportAction.waitForExistence(timeout: 5))
         exportAction.tap()
@@ -319,7 +335,7 @@ final class NativeDataSafetyUITests: XCTestCase {
 
     func testSavingLocksTheEditorAndKeepsSubmittedText() {
         relaunch(extra: ["--libzora-test-slow-reflection-save"])
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         let editor = app.textViews["reflection.editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         let text = "保存保护" + String(UUID().uuidString.prefix(6))
@@ -331,7 +347,7 @@ final class NativeDataSafetyUITests: XCTestCase {
         })
         capture("读后思考-保存期间锁定输入")
         XCTAssertTrue(wait { !editor.exists })
-        app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         XCTAssertTrue((editor.value as? String ?? "").contains(text))
         app.buttons["reflection.cancel"].tap()
@@ -369,15 +385,26 @@ final class NativeDataSafetyUITests: XCTestCase {
         reveal(result)
         return result
     }
+    // SwiftUI exposes the menu as either a button or a pop-up button depending on iOS.
+    private var bookActions: XCUIElement {
+        app.descendants(matching: .any)["书籍选项"]
+    }
     private func openDetails() {
         if app.buttons["book.read"].exists && app.buttons["book.read"].isHittable { return }
         book().press(forDuration: 0.6)
         let detail = app.buttons["book.action.details"]
         XCTAssertTrue(detail.waitForExistence(timeout: 10)); detail.tap()
-        XCTAssertTrue(app.buttons["book.reflection.edit"].waitForExistence(timeout: 15))
+        XCTAssertTrue(bookActions.waitForExistence(timeout: 15))
+    }
+    private func openReflectionEditor() {
+        openDetails()
+        bookActions.tap()
+        let edit = app.buttons["book.reflection.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
     }
     private func createReflection() -> String {
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         let editor = app.textViews["reflection.editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         let text = "安全回归" + String(UUID().uuidString.prefix(6))

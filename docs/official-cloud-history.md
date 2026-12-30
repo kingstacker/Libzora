@@ -6,6 +6,8 @@ Version history is an official-cloud v7 feature, not protocol rollback. Book fil
 
 Desktop: Sync details → Version history. iOS: Sync → Version history. Close the reader before saving or restoring a version.
 
+On iOS, pull down to refresh. **Sync and save snapshot** shows progress in its row. **Restore** beside a timestamp asks for confirmation before restoring the entire library. If another device already restored the cloud library, apply that version first. The preview, merge and delete controls described below are desktop-only.
+
 - **Sync and save snapshot** first reconciles local changes, then pins the current authenticated device head. Pins survive subsequent publications until explicitly deleted or until the account's storage limits prevent a new publication. Unchanged data does not create duplicate versions.
 - **Automatic history** retains at most one previous view per hour when space is available. The service compacts automatic versions to hourly points for the last day, daily points for the last week and weekly points for the remainder of a 30-day window. Existing references remain protected until that historical head retires. Old automatic history is pruned during later publications; retention does not delete content as soon as a clock boundary is reached.
 - A batch of at least ten added/removed books pins the previous view as a protection snapshot before publication. This can fail if preserving the version would exceed quota; it must not silently destroy a pinned version to make room.

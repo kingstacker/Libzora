@@ -5,9 +5,9 @@ import XCTest
 final class NativeSyncAccountProfileTests: XCTestCase {
     private var app: XCUIApplication!
 
-    private func open(_ mode: String) {
+    private func open(_ mode: String, bundle: String = "com.kingstacker.libzora.nativepreview") {
         continueAfterFailure = false
-        app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
+        app = XCUIApplication(bundleIdentifier: bundle)
         app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
                                "--libzora-test-cloud-sync=\(mode)", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
@@ -29,6 +29,50 @@ final class NativeSyncAccountProfileTests: XCTestCase {
         add(attachment)
         print("LIBZORA_VISUAL_CHECKPOINT:\(name)")
         Thread.sleep(forTimeInterval: 5)
+    }
+
+    func testCloudHistoryRefreshSaveAndCancelRestore() {
+        open("cloud-enabled", bundle: "com.kingstacker.libzora.nativepreview.history")
+        let retry = app.buttons["sync.official.retry"]
+        if retry.waitForExistence(timeout: 3) { retry.tap() }
+        let history = app.buttons["sync.history"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == YES AND hittable == YES AND enabled == YES"), object: history)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+        history.tap()
+        let save = app.buttons["sync.history.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        let restore = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sync.history.restore.'"))
+        XCTAssertEqual(restore.count, 2)
+        XCTAssertFalse(app.buttons["刷新"].exists)
+        let toast = app.staticTexts["feedback.toast.message"]
+        XCTAssertFalse(toast.exists)
+        let list = app.collectionViews["sync.cloudHistory"]
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        // XCTest can wait for the pull animation beyond the toast lifetime. Assert the
+        // newly published row rather than depending on the system's animation timing.
+        XCTAssertTrue(app.staticTexts["手动快照"].waitForExistence(timeout: 5))
+        XCTAssertEqual(restore.count, 3)
+
+        save.tap()
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertFalse(restore.firstMatch.isEnabled)
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '快照已保存'"), object: toast)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 6), .completed)
+        let row = restore.firstMatch
+        let target = row.label
+        row.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts[target + "？"].exists)
+        XCTAssertTrue(alert.buttons["回退"].exists)
+        alert.buttons["取消"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertEqual(restore.count, 3)
+        for action in ["合并缺失内容", "合并所选书籍", "删除快照", "完整恢复"] {
+            XCTAssertFalse(app.buttons[action].exists)
+        }
     }
 
     func testSignedOutHasLoginEntryWithoutOldAccountError() {

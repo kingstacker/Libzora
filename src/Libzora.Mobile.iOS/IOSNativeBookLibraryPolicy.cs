@@ -1,4 +1,8 @@
 using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using HtmlAgilityPack;
 using Libzora.Core;
 using Libzora.Infrastructure;
 
@@ -7,6 +11,60 @@ namespace Libzora.iOSHead;
 /// <summary>Library policies shared by the native bridge and portable regression tests.</summary>
 internal static class IOSNativeBookLibraryPolicy
 {
+    private static readonly Regex DescriptionMarkup = new(
+        @"</?(?:html|body|p|div|br|hr|h[1-6]|blockquote|ul|ol|li|span|a|em|strong|i|b|u|img|script|style)(?=[\s/>])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // EPUB descriptions can contain an HTML fragment even after the OPF XML is decoded.
+    // Extract text locally, without loading images, stylesheets or other linked resources.
+    internal static string? DescriptionText(string? description)
+    {
+        if (string.IsNullOrWhiteSpace(description)) return null;
+        var source = description.Trim();
+        if (!source.Contains('<') && !source.Contains('&')) return source;
+        if (!DescriptionMarkup.IsMatch(source))
+        {
+            source = WebUtility.HtmlDecode(source).Replace('\u00a0', ' ').Trim();
+            if (source.Length == 0) return null;
+            if (!DescriptionMarkup.IsMatch(source)) return source;
+        }
+
+        var document = new HtmlDocument { OptionMaxNestedChildNodes = 128 };
+        try { document.LoadHtml(source); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // One malformed or excessively nested description must not break the shelf.
+            return source;
+        }
+
+        var text = new StringBuilder();
+        Append(document.DocumentNode);
+        var result = WebUtility.HtmlDecode(text.ToString()).Replace('\u00a0', ' ').Trim();
+        return result.Length == 0 ? null : result;
+
+        void Append(HtmlNode node)
+        {
+            if (node is HtmlTextNode content) { text.Append(content.Text); return; }
+            if (node.Name is "head" or "script" or "style" or "noscript") return;
+            var block = node.Name is "p" or "div" or "li" or "blockquote" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6";
+            if (block || node.Name is "br" or "hr") BreakLine();
+            foreach (var child in node.ChildNodes) Append(child);
+            if (block) BreakLine();
+        }
+
+        void BreakLine()
+        {
+            while (text.Length > 0 && char.IsWhiteSpace(text[^1])) text.Length--;
+            if (text.Length > 0) text.Append('\n');
+        }
+    }
+
+    // A save of unrelated fields must not flatten the original EPUB markup.
+    internal static void ApplyDescription(Book book, string? editedText)
+    {
+        if (editedText != DescriptionText(book.Description)) book.Description = editedText;
+    }
+
     internal static double? FiniteSeriesIndex(double? value) =>
         value is { } index && double.IsFinite(index) ? index : null;
 

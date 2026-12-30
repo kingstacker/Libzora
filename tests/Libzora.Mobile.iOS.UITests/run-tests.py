@@ -80,6 +80,8 @@ def main() -> int:
         command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsTests")
         command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsReimportTests")
         command.append("-skip-testing:NativeFrontendUITests/NativeDataSafetyUITests")
+        # Requires the isolated .nativepreview.history bundle, not the normal preview.
+        command.append("-skip-testing:NativeFrontendUITests/NativeSyncAccountProfileTests/testCloudHistoryRefreshSaveAndCancelRestore")
         # Series/glass captures require an isolated public-domain series fixture.
         command.append("-skip-testing:NativeFrontendUITests/NativeShelfPreviewTests")
         # Home-screen widgets require explicitly installed preview widgets and

@@ -5,6 +5,7 @@ import ImageIO
 /// is rendered separately; only its three additional US holidays pass here.
 struct CompanionPortrait {
     let character: ReadingCompanion
+    var appearance: CompanionAppearance? = nil
     let reading: Bool
     let fullColor: Bool
     let stage: KkTreeStage
@@ -13,8 +14,9 @@ struct CompanionPortrait {
 
     private static let images: NSCache<NSString, CGImage> = {
         let result = NSCache<NSString, CGImage>()
-        result.countLimit = 3
-        result.totalCostLimit = 3 * 512 * 512 * 4
+        // The app picker draws six thumbnails alongside the current animals.
+        result.countLimit = Bundle.main.bundleURL.pathExtension == "appex" ? 3 : 9
+        result.totalCostLimit = result.countLimit * 512 * 512 * 4
         return result
     }()
 
@@ -108,13 +110,17 @@ struct CompanionPortrait {
         ctx.translateBy(x: 0.5, y: y)
         ctx.rotate(by: .degrees(tilt))
         ctx.translateBy(x: -0.5, y: -y)
-        guard let image = Self.image(character.rawValue) else {
+        let portrait = appearance.flatMap { character.appearances.contains($0) ? Self.image($0.rawValue) : nil }
+        guard let image = portrait ?? Self.image(character.rawValue) else {
             fallback(in: ctx)
             return
         }
         ctx.drawLayer { layer in
             if !fullColor { layer.addFilter(.saturation(0)) }
-            if scheme == .dark && character == .cat { layer.addFilter(.brightness(0.12)) }
+            if scheme == .dark && (appearance == .labrador || appearance == .collie || appearance == .tuxedo
+                || (character == .cat && (appearance == nil || appearance == .gray))) {
+                layer.addFilter(.brightness(0.12))
+            }
             layer.draw(Image(decorative: image, scale: 1), in: CGRect(x: 0, y: 0, width: 1, height: 1))
         }
         if scarf || wear?.shape == .knit {

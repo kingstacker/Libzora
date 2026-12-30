@@ -78,9 +78,52 @@ public sealed partial class SettingsTests
         Assert.StartsWith(UiText.Get("小猫"), expander.Tag?.ToString());
         Assert.Equal(reloadsBeforePick + 1, reloads);
 
+        var appearancePanel = scope.Get<StackPanel>("ReadingCompanionAppearancePanel");
+        var appearances = scope.Get<WrapPanel>("ReadingCompanionAppearances");
+        Button Appearance(string id) => appearances.Children.OfType<Button>().Single(b => Equals(b.Tag, id));
+        void CheckArt(string role)
+        {
+            Assert.True(appearancePanel.IsVisible);
+            Assert.Equal(6, appearances.Children.Count);
+            foreach (var button in appearances.Children.OfType<Button>())
+            {
+                var view = Assert.IsType<ReadingCompanionArtworkView>(button.Content);
+                Assert.Equal(role, view.CompanionId);
+                Assert.Equal(button.Tag, view.AppearanceId);
+                var uri = new Uri($"avares://Libzora.App/Assets/ReadingCompanions/{view.AppearanceId}.png");
+                Assert.True(Avalonia.Platform.AssetLoader.Exists(uri), uri.ToString());
+            }
+        }
+
+        CheckArt("cat");
+        var catFile = Path.Combine(sharedRoot, "companion-cat-appearance.txt");
+        var dogFile = Path.Combine(sharedRoot, "companion-dog-appearance.txt");
+        var catName = expander.Tag;
+        Appearance("cat-orange").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Appearance("cat-orange").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(reloadsBeforePick + 2, reloads);
+        Assert.Equal(catName, expander.Tag);
+        Assert.Equal("cat-orange", File.ReadAllText(catFile));
+        Assert.Equal("cat", WidgetSnapshotPublisher.ReadCompanionSelection(sharedRoot));
+        Option("dog").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        CheckArt("dog");
+        Appearance("dog-corgi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("dog-corgi", File.ReadAllText(dogFile));
+        Option("fox").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(appearancePanel.IsVisible);
+        Option("cat").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        scope.Window.InitializeReadingCompanionSettings();
+        var title = scope.Get<TextBlock>("ReadingCompanionAppearanceTitle");
+        Assert.Contains(UiText.Get("橘猫"), title.Text);
+        File.WriteAllText(catFile, "dog-corgi");
+        scope.Window.InitializeReadingCompanionSettings();
+        Assert.Contains(UiText.Get("灰猫"), title.Text);
+        Assert.Equal("dog-corgi", File.ReadAllText(dogFile));
+
         // Signing out removes companion-perks.txt and falls back to Seedling while keeping companion.txt.
         var signedOut = account with { User = null, ExpiresAt = null, SessionGeneration = 2 };
         scope.Call("PresentAccountSummary", signedOut, null);
+        Assert.False(appearancePanel.IsVisible);
         Assert.False(File.Exists(Path.Combine(sharedRoot, WidgetSnapshotPublisher.CompanionPerksFileName)));
         Assert.False(Option("cat").IsEnabled);
         Assert.StartsWith(UiText.Get("小树苗"), expander.Tag?.ToString());

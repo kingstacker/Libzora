@@ -19,6 +19,7 @@ namespace Libzora;
 public partial class MainWindow
 {
     private ReadingCompanionRole _selectedReadingCompanion = ReadingCompanionRole.Tree;
+    private readonly Dictionary<ReadingCompanionRole, string> _companionAppearances = new();
     private long _companionTotalReadingSeconds;
     private bool _readingCompanionInitialized;
     private bool _companionNamesInitialized;
@@ -58,8 +59,20 @@ public partial class MainWindow
             _ = RefreshCompanionIdentityAsync();
         }
 
-        _selectedReadingCompanion = ReadingCompanionCatalog.Parse(
-            WidgetSnapshotPublisher.ReadCompanionSelection(WidgetSharedRoot()));
+        var root = WidgetSharedRoot();
+        _selectedReadingCompanion = ReadingCompanionCatalog.Parse(WidgetSnapshotPublisher.ReadCompanionSelection(root));
+        foreach (var role in ReadingCompanionCatalog.All.Where(r => r.Appearances().Count > 0))
+        {
+            var path = root is null ? null : Path.Combine(root, AppearanceFileName(role));
+            try
+            {
+                _companionAppearances[role] = role.PortraitId(File.Exists(path) ? File.ReadAllText(path!) : null);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                _companionAppearances[role] = role.RawValue();
+            }
+        }
         RefreshReadingCompanionSettingsUi();
     }
 
@@ -173,6 +186,7 @@ public partial class MainWindow
         ReadingCompanionExpander.Header = T("阅读伙伴");
         ReadingCompanionExpander.Tag = $"{CompanionDisplayName(effective)} · {stage.StageTitle}";
         ReadingCompanionCurrentName.Text = CompanionDisplayName(effective);
+        RefreshCompanionAppearances(effective);
         ReadingCompanionRenameButton.Content = T("重命名");
         ReadingCompanionRenameButton.IsEnabled = CanRenameCompanion(effective) && !_savingCompanionName;
         ReadingCompanionSaveNameButton.Content = T("保存");
@@ -218,6 +232,8 @@ public partial class MainWindow
                 if (body.Children[0] is Grid artworkHost && artworkHost.Children.Count >= 2
                     && artworkHost.Children[1] is Avalonia.Controls.Shapes.Path badge)
                 {
+                    if (artworkHost.Children[0] is ReadingCompanionArtworkView artwork)
+                        artwork.AppearanceId = _companionAppearances.GetValueOrDefault(role);
                     if (isLocked)
                     {
                         badge.Data = lockGeometry;
@@ -242,6 +258,76 @@ public partial class MainWindow
                     nameBlock.FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal;
                 }
             }
+        }
+    }
+
+    private static string AppearanceFileName(ReadingCompanionRole role) => $"companion-{role.RawValue()}-appearance.txt";
+
+    private void RefreshCompanionAppearances(ReadingCompanionRole role)
+    {
+        var options = role.Appearances();
+        ReadingCompanionAppearancePanel.IsVisible = options.Count != 0;
+        if (options.Count == 0) return;
+
+        var selected = role.PortraitId(_companionAppearances.GetValueOrDefault(role));
+        ReadingCompanionAppearanceTitle.Text = $"{T("外观")} · {ReadingCompanionCatalog.AppearanceName(selected)}";
+        var panel = ReadingCompanionAppearances;
+        if (!Equals(panel.Tag, role))
+        {
+            panel.Children.Clear();
+            panel.Tag = role;
+            foreach (var id in options)
+            {
+                var button = new Button
+                {
+                    Name = "ReadingCompanionAppearance_" + id.Replace('-', '_'),
+                    Tag = id, Width = 58, Height = 58, Padding = new Thickness(2),
+                    CornerRadius = new CornerRadius(8),
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    Content = new ReadingCompanionArtworkView
+                    {
+                        CompanionId = role.RawValue(), AppearanceId = id, Width = 50, Height = 50
+                    }
+                };
+                button.Classes.Add("quiet");
+                button.Click += (_, _) => ChooseCompanionAppearance(role, id);
+                panel.Children.Add(button);
+            }
+        }
+        foreach (var button in panel.Children.OfType<Button>())
+        {
+            var id = (string)button.Tag!;
+            var active = id == selected;
+            var title = ReadingCompanionCatalog.AppearanceName(id);
+            ToolTip.SetTip(button, title);
+            AutomationProperties.SetName(button, title);
+            button.BorderBrush = AppAppearanceResources.GetBrush(active ? "InkBrush" : "HairlineBrush");
+            button.BorderThickness = new Thickness(active ? 1.5 : 1);
+            button.Background = AppAppearanceResources.GetBrush(active ? "SoftHoverBrush" : "PaperBrush");
+        }
+    }
+
+    private void ChooseCompanionAppearance(ReadingCompanionRole role, string id)
+    {
+        if (role != _selectedReadingCompanion.Effective(IsMacCompanionPerksUnlocked)
+            || !role.Appearances().Contains(id) || id == _companionAppearances.GetValueOrDefault(role)) return;
+        if (WidgetSharedRoot() is not { } root)
+        {
+            ShowSettingsCapsule(T("操作失败"), 2400);
+            return;
+        }
+        try
+        {
+            WriteCompanionFile(Path.Combine(root, AppearanceFileName(role)), id);
+            _companionAppearances[role] = id;
+            ReloadMacWidgets();
+            RefreshReadingCompanionSettingsUi();
+            ShowSettingsSavedStatus();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            ShowSettingsCapsule(T("操作失败"), 2400);
         }
     }
 
@@ -324,18 +410,23 @@ public partial class MainWindow
         var json = JsonSerializer.Serialize(names);
         // Do not read the previous projection into application state; it is display-only.
         if (File.Exists(path) && File.ReadAllText(path) == json) return false;
+        WriteCompanionFile(path, json);
+        return true;
+    }
+
+    private static void WriteCompanionFile(string path, string content)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".pending";
         try
         {
-            File.WriteAllText(temp, json);
+            File.WriteAllText(temp, content);
             File.Move(temp, path, overwrite: true);
         }
         finally
         {
             if (File.Exists(temp)) File.Delete(temp);
         }
-        return true;
     }
 
     private bool ProjectCompanionNames()

@@ -303,7 +303,7 @@ internal sealed partial class IOSNativeFrontend
         book.PublishDate = Optional("publishDate"); book.Isbn = Optional("isbn");
         book.PageCount = Optional("pageCount"); book.Binding = Optional("binding");
         book.Tags = Text(fields, "tags").Trim(); book.Category = Text(fields, "category").Trim();
-        book.Description = Optional("description");
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, Optional("description"));
         if (book.OnlineRating != rating) book.OnlineRatingCount = null;
         book.OnlineRating = rating;
         if (Optional("cover") is { } encoded)

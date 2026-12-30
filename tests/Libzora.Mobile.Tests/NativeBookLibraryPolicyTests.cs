@@ -9,6 +9,32 @@ namespace Libzora.Mobile.Tests;
 
 public sealed class NativeBookLibraryPolicyTests
 {
+    [Theory]
+    [InlineData("<p>Detective Herbert Burroughs</p><p>The <em>Gold</em> Bag</p>", "Detective Herbert Burroughs\nThe Gold Bag")]
+    [InlineData("&lt;p&gt;第一行&lt;br/&gt;第二行&lt;/p&gt;", "第一行\n第二行")]
+    [InlineData("<P class='intro'>A &amp; B&nbsp;&#8212; C</P>", "A & B — C")]
+    [InlineData("<style>p { color: red }</style><p>正文<script>hidden</script></p>", "正文")]
+    [InlineData("<p>&nbsp;<br/></p>", null)]
+    [InlineData("&nbsp;", null)]
+    [InlineData("A&nbsp;&amp; B", "A & B")]
+    [InlineData("1 < 2 && 3 > 2\n\n保留 <名字> 和分段", "1 < 2 && 3 > 2\n\n保留 <名字> 和分段")]
+    [InlineData(null, null)]
+    public void DescriptionDisplaysOnlyReadableText(string? source, string? expected) =>
+        Assert.Equal(expected, IOSNativeBookLibraryPolicy.DescriptionText(source));
+
+    [Fact]
+    public void SavingDetailsPreservesOriginalMarkupUnlessTheDescriptionChanges()
+    {
+        const string original = "<p>A &amp; <em>B</em></p>";
+        var book = new Book { Description = original };
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, "A & B");
+        Assert.Equal(original, book.Description);
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, "新简介");
+        Assert.Equal("新简介", book.Description);
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, null);
+        Assert.Null(book.Description);
+    }
+
     [Fact]
     public void UploadBadgeFollowsOnlyActiveBodiesAndWaitsForEveryConcurrentReceipt()
     {

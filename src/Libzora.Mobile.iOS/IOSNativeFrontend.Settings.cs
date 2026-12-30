@@ -43,7 +43,8 @@ internal sealed partial class IOSNativeFrontend
                 throw new InvalidOperationException(UiText.Get("已取消，未启用同步。"));
             _previewLibraryConfirmed = true;
         }
-        if (TryICloudReadinessPreview(command, args, out var iCloudPreview)) return iCloudPreview;
+        if (TryICloudReadinessPreview(command, args, out var iCloudPreview))
+            return iCloudPreview is Task<object> pending ? await pending : iCloudPreview;
         if (await TryAccountSecurityPreviewAsync(command, args) is { } securityPreview) return securityPreview;
 #endif
         var modules = _shell.Modules;

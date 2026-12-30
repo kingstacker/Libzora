@@ -9,6 +9,15 @@ namespace Libzora.iOSHead;
 
 internal sealed partial class IOSNativeFrontend
 {
+    private Task<bool> ConfirmCloudRestoreAsync(JsonElement args, CloudRestoreMode mode, CancellationToken token) =>
+        mode == CloudRestoreMode.AdoptLatest
+            ? ConfirmAsync(UiText.Get("应用云端版本"),
+                UiText.Get("云端已恢复。应用后将替换本机书库，未同步内容将保存在本机加密备份中。"),
+                UiText.Get("应用云端版本"), token)
+            : ConfirmAsync(UiText.Get("回退到 {0} 的快照？", Text(args, "date")),
+                UiText.Get("本机和云端书库将回退到此时的状态。系统会保留回退前的快照。其他设备需应用云端版本，完成后请重启应用。"),
+                UiText.Get("回退"), token);
+
     private async Task<object> DispatchCloudHistoryAsync(string command, JsonElement args, S3SyncService service,
         CancellationToken token, MobileDataCoordinator.OperationLease operation)
     {
@@ -22,10 +31,9 @@ internal sealed partial class IOSNativeFrontend
         if (command == "settings.sync.history.list")
         {
             var list = await service.CloudVersionsAsync(target, token);
-            return Data(("cursor", list.Cursor), ("epoch", list.Epoch), ("exclusiveBytes", list.ExclusiveBytes),
-                ("needsLocalRestore", list.NeedsLocalRestore), ("items", list.Items.Select(item =>
-                    Data(("id", item.Id.ToString("N")), ("timestamp", item.CreatedAt.ToUnixTimeMilliseconds()),
-                        ("kind", item.Kind), ("bytes", item.Bytes))).ToArray()));
+            return Data(("cursor", list.Cursor), ("epoch", list.Epoch), ("needsLocalRestore", list.NeedsLocalRestore),
+                ("items", list.Items.Select(item => Data(("id", item.Id.ToString("N")),
+                    ("timestamp", item.CreatedAt.ToUnixTimeMilliseconds()), ("kind", item.Kind))).ToArray()));
         }
         if (_reader is not null) throw new InvalidOperationException(UiText.Get("请先返回书库"));
         if (command == "settings.sync.history.pin")
@@ -37,42 +45,25 @@ internal sealed partial class IOSNativeFrontend
             });
             return Data();
         }
-        var id = Guid.Parse(Text(args, "id"));
-        if (command == "settings.sync.history.preview")
+        if (command != "settings.sync.history.restore" || args.TryGetProperty("bookId", out _))
+            throw new InvalidOperationException();
+        var mode = Text(args, "mode") switch
         {
-            var preview = await service.PreviewCloudVersionAsync(target, id, token);
-            return Data(("id", id.ToString("N")), ("cursor", preview.Cursor), ("epoch", preview.Epoch),
-                ("added", preview.Added), ("removed", preview.Removed), ("changed", preview.Changed),
-                ("annotations", preview.Annotations), ("bookmarks", preview.Bookmarks),
-                ("books", preview.Books.Select(book => Data(("id", book.Id.ToString("N")),
-                    ("title", book.Title), ("missing", book.Missing))).ToArray()));
-        }
-        var cursor = args.GetProperty("cursor").GetInt64();
-        if (command == "settings.sync.history.delete")
-        {
-            if (await ConfirmAsync(UiText.Get("删除快照"), UiText.Get("删除后无法从此快照恢复。当前书库不受影响。"), UiText.Get("删除快照")))
-                await service.DeleteCloudVersionAsync(target, id, cursor, token);
-            return Data();
-        }
-        if (command != "settings.sync.history.restore" || !Enum.TryParse<CloudRestoreMode>(Text(args,"mode"), true, out var mode)
-            || !Enum.IsDefined(mode)) throw new InvalidOperationException();
-        var caption = mode == CloudRestoreMode.AdoptLatest ? UiText.Get("应用云端版本") : UiText.Get("确认恢复");
-        var warning = mode switch
-        {
-            CloudRestoreMode.Replace => UiText.Get("将替换本机和云端书库。系统会保留恢复前快照，其他设备需应用云端版本。恢复后将重启应用。"),
-            CloudRestoreMode.AdoptLatest => UiText.Get("云端已恢复。应用后将替换本机书库，未同步内容将保存在本机加密备份中。"),
-            _ => UiText.Get("仅补回缺失内容，保留当前修改。系统会保留恢复前快照，其他设备需应用云端版本。恢复后将重启应用。")
+            "Replace" => CloudRestoreMode.Replace,
+            "AdoptLatest" => CloudRestoreMode.AdoptLatest,
+            _ => throw new InvalidOperationException()
         };
-        if (!await ConfirmAsync(UiText.Get("历史快照"), warning, caption)) return Data(("restored",false));
+        var id = mode == CloudRestoreMode.AdoptLatest ? Guid.Empty : Guid.Parse(Text(args, "id"));
+        var cursor = args.GetProperty("cursor").GetInt64();
+        var epoch = args.GetProperty("epoch").GetInt64();
+        if (!await ConfirmCloudRestoreAsync(args, mode, token)) return Data(("restored", false));
         var directory = Directory.CreateTempSubdirectory("libzora-cloud-restore-");
         await PauseReaderCacheMaintenanceAsync();
         try
         {
             Publish(Data(("type","dataBusy"),("busy",true),("message",UiText.Get("正在恢复备份…")),("indeterminate",true)));
             var archive = Path.Combine(directory.FullName, "library.libzora");
-            var selected = OptionalText(args,"bookId");
-            await service.PrepareCloudRestoreAsync(target, id, cursor, args.GetProperty("epoch").GetInt64(), mode,
-                selected is null ? null : Guid.Parse(selected), archive, token);
+            await service.PrepareCloudRestoreAsync(target, id, cursor, epoch, mode, null, archive, token);
             // Release this request's lease before asking for the exclusive
             // restore barrier; it otherwise waits for itself to complete.
             operation.Dispose();

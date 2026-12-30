@@ -77,6 +77,14 @@ struct NativeBookDetailPage: View {
                             Image(systemName: book.favorite ? "star.fill" : "star").frame(width: 44, height: 44)
                         }.buttonStyle(.plain).disabled(busy).accessibilityLabel(book.favorite ? L("取消收藏") : L("收藏"))
                         Menu {
+                            Section {
+                                Button(reflection?.hasContent == true ? L("编辑读后思考") : L("写读后思考")) {
+                                    reflectionEditor = true
+                                }
+                                .accessibilityIdentifier("book.reflection.edit")
+                                Button(L("编辑书籍信息")) { editor = true }
+                                    .accessibilityIdentifier("book.info.edit")
+                            }
                             Button(L("加入收藏夹")) { folders = true }
                             Button(L("重命名")) { rename = true }; Button(L("发送到 Kindle")) { action("kindle") }
                             if book.hasMultipleFiles {
@@ -199,11 +207,8 @@ struct NativeBookDetailPage: View {
                 }.padding(.top, wide ? 0 : 32)
             }
             reflectionSection(wide: wide && (book.description?.isEmpty ?? true))
-            HStack {
-                Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
-                Spacer()
-                Button(L("编辑")) { editor = true }.font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
-            }.padding(.top, 24).padding(.bottom, 4)
+            Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
+                .padding(.top, 24).padding(.bottom, 4)
             VStack(spacing: 14) {
                 HStack {
                     Text(L("阅读状态")).foregroundStyle(NativeTheme.muted)
@@ -236,52 +241,35 @@ struct NativeBookDetailPage: View {
     }
     @ViewBuilder private func reflectionSection(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(L("读后思考")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
-                Spacer()
-                Button(reflection?.hasContent == true ? L("编辑") : L("写读后思考")) {
-                    reflectionEditor = true
-                }
-                .font(NativeTheme.font(14))
-                .foregroundStyle(NativeTheme.muted)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("book.reflection.edit")
-            }
-            Button { reflectionEditor = true } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    if !reflectionLoaded {
-                        Text(L("正在读取读后思考…"))
-                            .font(NativeTheme.font(13.5))
-                            .foregroundStyle(NativeTheme.muted)
-                    } else if let reflection, reflection.hasContent {
-                        NativeMarkdownView(
-                            reflection.content,
-                            fontSize: 14,
-                            muted: false,
-                            imageMaxHeight: 160,
-                            selectable: false,
-                            blockSpacing: 8
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: 220, alignment: .topLeading)
-                        .clipped()
-                        if let updated = NativeBookReflectionPolicy.formatUpdatedTimestamp(reflection.updatedAt) {
-                            Text(L("更新时间：{0}", updated))
-                                .font(NativeTheme.font(11.5, relativeTo: .caption))
-                                .foregroundStyle(NativeTheme.muted)
-                        }
-                    } else {
-                        Text(L("还没有写下读后思考。"))
-                            .font(NativeTheme.font(13.5))
+            Text(L("读后思考")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
+            VStack(alignment: .leading, spacing: 6) {
+                if let reflection, reflection.hasContent {
+                    NativeMarkdownView(
+                        reflection.content,
+                        fontSize: 14,
+                        muted: false,
+                        imageMaxHeight: 160,
+                        selectable: false,
+                        blockSpacing: 8
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: 220, alignment: .topLeading)
+                    .clipped()
+                    if let updated = NativeBookReflectionPolicy.formatUpdatedTimestamp(reflection.updatedAt) {
+                        Text(L("更新时间：{0}", updated))
+                            .font(NativeTheme.font(11.5, relativeTo: .caption))
                             .foregroundStyle(NativeTheme.muted)
                     }
+                } else {
+                    Text(reflectionLoaded ? L("还没有写下读后思考。") : L("正在读取读后思考…"))
+                        .font(NativeTheme.font(13.5))
+                        .foregroundStyle(NativeTheme.muted)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 12))
-                .contentShape(RoundedRectangle(cornerRadius: 12))
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("book.reflection.card")
         }
         .padding(.top, wide ? 0 : 24)

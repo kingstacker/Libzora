@@ -896,7 +896,7 @@ internal sealed partial class IOSNativeFrontend
         ("syncStatus", showSyncStatus && syncStatus is { } status ? (int?)status : null),
         ("hasLocalICloudDownload", syncStatus is BookSyncStatus.Synced or BookSyncStatus.Downloaded),
         ("collectionIds", book.CollectionIds.ToArray()), ("updatedAt", book.UpdatedAt), ("createdAt", book.CreatedAt),
-        ("description", book.Description), ("series", book.Series),
+        ("description", IOSNativeBookLibraryPolicy.DescriptionText(book.Description)), ("series", book.Series),
         ("seriesIndex", IOSNativeBookLibraryPolicy.FiniteSeriesIndex(book.SeriesIndex)),
         ("fileTitles", book.Files.Select(file => Path.GetFileNameWithoutExtension(file.RelativePath)).ToArray()),
         ("publisher", book.Publisher),

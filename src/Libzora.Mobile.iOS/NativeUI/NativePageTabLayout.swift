@@ -29,11 +29,41 @@ struct NativePageTabAutoCollapse: Equatable {
 
 struct NativePageTabLayout {
     static let spacing: CGFloat = 4
+    static let speechBarFallbackHeight: CGFloat = 56
+    static let speechPlayerFallbackHeight: CGFloat = 300
+    static let speechBarClearance: CGFloat = 16
+    static let speechPlayerClearance: CGFloat = 12
     let frame: CGRect
     let rowHeight: CGFloat
     let paperWidth: CGFloat
     let showsTitle: Bool
     var hitWidth: CGFloat { min(frame.maxX, frame.width + 8) }
+
+    /// Reserves bottom space on the trailing edge so overflowing page tabs stay
+    /// clear of the reader toolbar, footer, right-docked speech button, mini bar
+    /// and expanded speech player.
+    static func bottomInset(
+        safeBottom: CGFloat,
+        chromeVisible: Bool,
+        footerVisible: Bool,
+        footerHeight: CGFloat,
+        speechPresented: Bool,
+        speechBarVisible: Bool,
+        speechControlsHeight: CGFloat = 0
+    ) -> CGFloat {
+        let safe = safeBottom.isFinite ? max(0, safeBottom) : 0
+        let footer = footerHeight.isFinite ? max(0, footerHeight) : 0
+        let measured = speechControlsHeight.isFinite ? max(0, speechControlsHeight) : 0
+        if speechPresented {
+            return safe + max(measured, speechPlayerFallbackHeight) + speechPlayerClearance
+        }
+        let base: CGFloat = chromeVisible ? 140 : (footerVisible ? footer : 4)
+        if speechBarVisible {
+            let barHeight = min(measured, 120)
+            return safe + base + max(barHeight, speechBarFallbackHeight) + speechBarClearance
+        }
+        return safe + base
+    }
 
     /// The parent sets the safe trailing edge. Only the occupied portion of the
     /// margin should take touches, even when the book has just one tab.

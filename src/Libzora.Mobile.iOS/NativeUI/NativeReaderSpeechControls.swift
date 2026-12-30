@@ -63,6 +63,7 @@ struct NativeReaderSpeechControls: View {
     let settings: () -> Void
     let offline: (() -> Void)?
     @Environment(\.locale) private var uiLocale
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
@@ -81,6 +82,16 @@ struct NativeReaderSpeechControls: View {
 
     private var speed: Double { reader.speechActive ? reader.speechSpeed : idleSpeed ?? reader.speechSpeed }
     private var progress: Double { previewProgress ?? min(100, max(0, reader.progress)) }
+    private var isSpeaking: Bool { reader.speechActive && !reader.speechPaused }
+    private var speedModified: Bool { abs(speed - 1.0) >= 0.05 }
+    private var shortVoiceLabel: String {
+        let short = NativeReaderSpeechFormatting.compactVoiceLabel(voiceName)
+        return short.isEmpty ? L("音色") : short
+    }
+    private var subtitleLine: String {
+        if reader.chapter.isEmpty { return book.authors }
+        return book.authors.isEmpty ? book.title : "\(book.title) · \(book.authors)"
+    }
     private var timerBadge: String? {
         if reader.speechSleepAfterChapter { return L("本章") }
         if reader.speechSleepMinutesRemaining > 0 { return L("{0} 分钟", reader.speechSleepMinutesRemaining) }
@@ -93,10 +104,10 @@ struct NativeReaderSpeechControls: View {
             speechState: reader.speechState, presented: presented, hasCacheJob: cacheJob != nil,
             needsPersistentControls: voiceOver || switchControl,
             suspended: suspended || !appActive || touchingBar, docked: docked)
-        ZStack(alignment: .bottomLeading) {
+        ZStack(alignment: .bottomTrailing) {
             if dockPolicy == .edge {
                 edgeButton
-                    .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             } else {
                 Group {
                     if presented {
@@ -112,7 +123,7 @@ struct NativeReaderSpeechControls: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .buttonStyle(NativeGlassToolbarButtonStyle())
         .padding(.bottom, 8)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: dockPolicy == .edge)
@@ -134,17 +145,15 @@ struct NativeReaderSpeechControls: View {
     }
 
     private var playerBody: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             bookSummary
             progressControl
             transport
-            Divider()
             tools
-            if let offline { cacheButton(offline) }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 18)
+        .padding(.horizontal, 18)
+        .padding(.top, 2)
+        .padding(.bottom, 14)
     }
 
     private var player: some View {
@@ -157,11 +166,11 @@ struct NativeReaderSpeechControls: View {
                 }
             } else {
                 ScrollView(showsIndicators: false) { playerBody }
-                    .frame(maxHeight: typeSize.isAccessibilitySize ? nil : 480)
+                    .frame(maxHeight: typeSize.isAccessibilitySize ? nil : 380)
             }
         }
         .modifier(NativeLiquidGlassSurface.readerToolbar(
-            shape: RoundedRectangle(cornerRadius: 30, style: .continuous), compact: true))
+            shape: RoundedRectangle(cornerRadius: 28, style: .continuous), compact: true))
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, collapse)
@@ -185,64 +194,104 @@ struct NativeReaderSpeechControls: View {
         .onDisappear { previewProgress = nil }
     }
 
-    private var header: some View {
-        ZStack(alignment: .top) {
-            Capsule().fill(NativeTheme.ink.opacity(0.22)).frame(width: 36, height: 5)
-                .accessibilityHidden(true)
-            HStack(spacing: 0) {
-                iconButton("chevron.down", L("收起朗读控制"), "reader.speech.collapse", action: collapse)
-                Text(L("听书"))
-                    .font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if reader.speechActive { stopButton }
-                iconButton("slider.horizontal.3", L("朗读设置"), "reader.speech.settings", action: settings)
-            }
-            .padding(.top, 4)
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 9)
-        .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+    private var collapseDragGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .updating($dragOffset) { value, offset, _ in offset = max(0, value.translation.height) }
             .onEnded { value in
                 if value.translation.height > 64 || value.predictedEndTranslation.height > 145 { collapse() }
-            })
+            }
+    }
+
+    private var header: some View {
+        Button(action: collapse) {
+            Capsule()
+                .fill(NativeTheme.ink.opacity(0.24))
+                .frame(width: 36, height: 4.5)
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(L("收起朗读控制"))
+        .accessibilityIdentifier("reader.speech.collapse")
+        .simultaneousGesture(collapseDragGesture)
     }
 
     private var bookSummary: some View {
-        HStack(spacing: 16) {
-            BookCover(book: book, width: typeSize.isAccessibilitySize ? 54 : 76)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(book.title)
-                    .font(NativeTheme.font(20, relativeTo: .title3).weight(.semibold))
-                    .lineLimit(2)
-                if !reader.chapter.isEmpty {
-                    Text(reader.chapter)
-                        .font(NativeTheme.font(16, relativeTo: .body))
-                        .lineLimit(2)
-                        .accessibilityIdentifier("reader.speech.chapter")
-                }
-                if !book.authors.isEmpty {
-                    Text(book.authors)
-                        .font(NativeTheme.font(13, relativeTo: .footnote))
+        HStack(alignment: .center, spacing: 12) {
+            BookCover(book: book,
+                      width: typeSize.isAccessibilitySize ? 38 : 42,
+                      height: typeSize.isAccessibilitySize ? 52 : 58)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(reader.chapter.isEmpty ? book.title : reader.chapter)
+                    .font(NativeTheme.font(16, relativeTo: .headline).weight(.semibold))
+                    .foregroundStyle(NativeTheme.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .accessibilityIdentifier("reader.speech.chapter")
+                if !subtitleLine.isEmpty {
+                    Text(subtitleLine)
+                        .font(NativeTheme.font(12.5, relativeTo: .footnote))
                         .foregroundStyle(NativeTheme.secondary)
                         .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                voiceChip
+                if reader.speechActive { compactStopButton }
+            }
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(collapseDragGesture)
+    }
+
+    private var voiceChip: some View {
+        Button(action: settings) {
+            HStack(spacing: 4) {
+                NativeSpeechWaveformIcon(active: isSpeaking, size: 11, weight: .semibold, reduceMotion: reduceMotion)
+                Text(shortVoiceLabel)
+                    .font(NativeTheme.font(12.5, relativeTo: .footnote).weight(.medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(NativeTheme.secondary)
+            }
+            .foregroundStyle(NativeTheme.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
+            .background(NativeTheme.ink.opacity(0.065), in: Capsule())
+            .frame(maxWidth: typeSize.isAccessibilitySize ? 140 : 112)
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel(L("朗读设置"))
+        .accessibilityValue(voiceName)
+        .accessibilityIdentifier("reader.speech.settings")
+    }
+
+    private var compactStopButton: some View {
+        Button { run("speechStop") } label: {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(NativeTheme.ink)
+                .frame(width: 32, height: 32)
+                .background(NativeTheme.ink.opacity(0.065), in: Circle())
+                .contentShape(Circle())
+        }
+        .accessibilityLabel(L("停止朗读"))
+        .accessibilityIdentifier("reader.speech.stop")
     }
 
     private var progressControl: some View {
-        VStack(spacing: 0) {
-            Slider(value: Binding(get: { progress }, set: { previewProgress = $0 }), in: 0...100, onEditingChanged: { editing in
-                guard !editing, let target = previewProgress else { return }
-                previewProgress = nil
-                run("seek", ["progress": target])
-            })
-            .accessibilityLabel(L("阅读进度"))
-            .accessibilityIdentifier("reader.speech.progress")
+        VStack(spacing: 1) {
+            NativeSpeechScrubber(
+                progress: progress,
+                reduceMotion: reduceMotion,
+                onPreview: { previewProgress = $0 },
+                onCommit: { target in
+                    previewProgress = nil
+                    run("seek", ["progress": target])
+                }
+            )
             HStack(spacing: 8) {
                 Text(reader.speechActive ? reader.speechStatus : (voiceName.isEmpty ? L("阅读进度") : voiceName))
                     .lineLimit(1)
@@ -250,14 +299,14 @@ struct NativeReaderSpeechControls: View {
                 Spacer(minLength: 0)
                 Text("\(progress, specifier: "%.1f")%").layoutPriority(1)
             }
-            .font(NativeTheme.font(13, relativeTo: .footnote).monospacedDigit())
+            .font(NativeTheme.font(12, relativeTo: .caption).monospacedDigit())
             .foregroundStyle(NativeTheme.secondary)
         }
     }
 
     private var transport: some View {
         HStack(spacing: 0) {
-            iconButton("backward.end.fill", L("上一章或上一页"), "reader.speech.previousChapter") {
+            iconButton("backward.end.fill", L("上一章或上一页"), "reader.speech.previousChapter", size: 17) {
                 run("chapter", ["direction": -1])
             }
             Spacer(minLength: 0)
@@ -265,16 +314,19 @@ struct NativeReaderSpeechControls: View {
             Spacer(minLength: 0)
             Button(action: togglePlayback) {
                 ZStack {
-                    Circle().fill(NativeTheme.ink)
+                    Circle()
+                        .fill(NativeTheme.ink)
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.14), radius: 8, y: 3)
                     if starting && !reader.speechActive {
                         ProgressView().tint(NativeTheme.surface)
                     } else {
                         Image(systemName: playbackSymbol)
-                            .font(.system(size: 26, weight: .semibold))
+                            .font(.system(size: 21, weight: .semibold))
                             .foregroundStyle(NativeTheme.surface)
+                            .offset(x: playbackSymbol == "play.fill" ? 1.5 : 0)
                     }
                 }
-                .frame(width: 66, height: 66)
+                .frame(width: 54, height: 54)
                 .contentShape(Circle())
             }
             .disabled(starting && !reader.speechActive)
@@ -283,39 +335,39 @@ struct NativeReaderSpeechControls: View {
             Spacer(minLength: 0)
             skipButton(previous: false)
             Spacer(minLength: 0)
-            iconButton("forward.end.fill", L("下一章或下一页"), "reader.speech.nextChapter") {
+            iconButton("forward.end.fill", L("下一章或下一页"), "reader.speech.nextChapter", size: 17) {
                 run("chapter", ["direction": 1])
             }
         }
-        .frame(maxWidth: 380)
+        .frame(maxWidth: 340)
     }
 
     private func skipButton(previous: Bool) -> some View {
         let index = reader.speechSegmentIndex
         let enabled = reader.speechActive && index > 0 && (previous ? index > 1 : index < reader.speechSegmentCount)
         return iconButton(previous ? "gobackward" : "goforward", previous ? L("上一段") : L("下一段"),
-                          previous ? "reader.speech.previous" : "reader.speech.next", size: 23) {
+                          previous ? "reader.speech.previous" : "reader.speech.next", size: 20) {
             run("speechSkip", ["direction": previous ? -1 : 1])
         }
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.3)
+        .opacity(enabled ? 1 : 0.36)
     }
 
     private var tools: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: typeSize.isAccessibilitySize ? 2 : 4)
-        return LazyVGrid(columns: columns, spacing: 10) {
+        let slotCount = offline == nil ? 3 : 4
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 6),
+                            count: typeSize.isAccessibilitySize ? 2 : slotCount)
+        return LazyVGrid(columns: columns, spacing: 8) {
             Button(action: contents) {
                 toolLabel(L("目录")) { Image(systemName: "list.bullet") }
             }
             .accessibilityIdentifier("reader.speech.contents")
-            Button(action: settings) {
-                toolLabel(L("音色")) { Image(systemName: "waveform") }
-            }
-            .accessibilityValue(voiceName)
-            .accessibilityIdentifier("reader.speech.voice")
             Button { showingSpeeds = true } label: {
-                toolLabel(L("倍速")) {
-                    Text("\(speed, specifier: "%.1f")×").monospacedDigit().minimumScaleFactor(0.7)
+                toolLabel(L("倍速"), highlighted: speedModified) {
+                    Text("\(speed, specifier: "%.1f")×")
+                        .font(.system(size: 16, weight: .semibold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.7)
                 }
             }
             .accessibilityLabel(L("切换朗读倍速"))
@@ -323,7 +375,7 @@ struct NativeReaderSpeechControls: View {
             .accessibilityIdentifier("reader.speech.speed")
             .modifier(NativeSpeechPicker(isPresented: $showingSpeeds, title: L("朗读语速"), options: speedOptions))
             Button { showingTimer = true } label: {
-                toolLabel(timerBadge ?? L("定时")) {
+                toolLabel(timerBadge ?? L("定时"), highlighted: timerBadge != nil) {
                     Image(systemName: timerBadge == nil ? "moon.zzz" : "moon.zzz.fill")
                 }
             }
@@ -331,36 +383,37 @@ struct NativeReaderSpeechControls: View {
             .accessibilityValue(timerBadge ?? "")
             .accessibilityIdentifier("reader.speech.sleep")
             .modifier(NativeSpeechPicker(isPresented: $showingTimer, title: L("睡眠定时"), options: timerOptions))
-        }
-    }
-
-    private func toolLabel<Icon: View>(_ title: String, @ViewBuilder icon: () -> Icon) -> some View {
-        VStack(spacing: 4) {
-            icon().font(.system(size: 19, weight: .medium)).frame(height: 24)
-            Text(title).font(NativeTheme.font(13, relativeTo: .footnote))
-                .foregroundStyle(NativeTheme.secondary).lineLimit(2).minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .contentShape(Rectangle())
-    }
-
-    private func cacheButton(_ open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.down.circle").font(.system(size: 21))
-                Text(L("离线缓存")).font(NativeTheme.font(16).weight(.medium))
-                Spacer(minLength: 0)
-                if let cacheJob { cacheProgress(cacheJob) }
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(NativeTheme.secondary)
+            if let offline {
+                Button(action: offline) {
+                    toolLabel(cacheJob.map { "\($0.completed)/\($0.total)" } ?? L("缓存"),
+                              highlighted: cacheJob != nil) {
+                        if let cacheJob {
+                            NativeSpeechCacheRingIcon(fraction: NativeReaderSpeechFormatting.cacheFraction(
+                                completed: cacheJob.completed, total: cacheJob.total))
+                        } else {
+                            Image(systemName: "arrow.down.circle")
+                        }
+                    }
+                }
+                .accessibilityLabel(L("离线缓存"))
+                .accessibilityValue(cacheJob?.status ?? "")
+                .accessibilityIdentifier("reader.speech.cache")
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 10)
-            .frame(minHeight: 50)
-            .background(NativeTheme.ink.opacity(0.065), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-            .contentShape(Rectangle())
         }
-        .accessibilityIdentifier("reader.speech.cache")
+    }
+
+    private func toolLabel<Icon: View>(_ title: String, highlighted: Bool = false, @ViewBuilder icon: () -> Icon) -> some View {
+        VStack(spacing: 3) {
+            icon().font(.system(size: 18, weight: .medium)).frame(height: 22)
+            Text(title).font(NativeTheme.font(12, relativeTo: .caption))
+                .foregroundStyle(NativeTheme.secondary).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(highlighted ? NativeTheme.ink.opacity(0.065) : .clear,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
     }
 
     private var miniBar: some View {
@@ -371,10 +424,16 @@ struct NativeReaderSpeechControls: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(reader.chapter.isEmpty ? book.title : reader.chapter)
                             .font(NativeTheme.font(14, relativeTo: .subheadline).weight(.medium))
-                        Text(reader.speechActive ? reader.speechStatus : cacheJob?.status ?? "")
-                            .font(NativeTheme.font(11, relativeTo: .caption2).monospacedDigit())
-                            .foregroundStyle(NativeTheme.secondary)
-                            .accessibilityIdentifier("reader.speech.status")
+                        HStack(spacing: 4) {
+                            if isSpeaking {
+                                NativeSpeechWaveformIcon(active: true, size: 10, weight: .medium, reduceMotion: reduceMotion)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(reader.speechActive ? reader.speechStatus : cacheJob?.status ?? "")
+                                .font(NativeTheme.font(11, relativeTo: .caption2).monospacedDigit())
+                                .accessibilityIdentifier("reader.speech.status")
+                        }
+                        .foregroundStyle(NativeTheme.secondary)
                     }
                     .lineLimit(1)
                 }
@@ -410,11 +469,10 @@ struct NativeReaderSpeechControls: View {
 
     private var edgeButton: some View {
         Button { docked = false } label: {
-            Image(systemName: "waveform")
-                .font(.system(size: 15, weight: .medium))
+            NativeSpeechWaveformIcon(active: isSpeaking, size: 15, weight: .medium, reduceMotion: reduceMotion)
                 .frame(width: 26, height: 42)
                 .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape(), compact: true))
-                .frame(width: 44, height: 48, alignment: .leading)
+                .frame(width: 44, height: 48, alignment: .trailing)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(L("展开朗读控制"))
@@ -499,8 +557,112 @@ struct NativeReaderSpeechControls: View {
 
 private struct NativeSpeechDockShape: Shape {
     func path(in rect: CGRect) -> Path {
-        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topRight, .bottomRight],
+        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .bottomLeft],
                           cornerRadii: CGSize(width: 14, height: 14)).cgPath)
+    }
+}
+
+private struct NativeSpeechWaveformIcon: View {
+    let active: Bool
+    let size: CGFloat
+    let weight: Font.Weight
+    let reduceMotion: Bool
+
+    var body: some View {
+        let icon = Image(systemName: "waveform")
+            .font(.system(size: size, weight: weight))
+        if #available(iOS 17.0, *), active, !reduceMotion {
+            icon.symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating)
+        } else {
+            icon
+        }
+    }
+}
+
+private struct NativeSpeechScrubber: View {
+    let progress: Double
+    let reduceMotion: Bool
+    let onPreview: (Double) -> Void
+    let onCommit: (Double) -> Void
+    @State private var scrubbing = false
+
+    private var fraction: CGFloat { CGFloat(min(1, max(0, progress / 100))) }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width)
+            let trackHeight: CGFloat = scrubbing ? 6 : 3.5
+            let knobSize: CGFloat = scrubbing ? 13 : 9
+            let fillWidth = max(trackHeight, width * fraction)
+            let knobCenter = min(width - knobSize / 2, max(knobSize / 2, width * fraction))
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(NativeTheme.ink.opacity(0.14))
+                    .frame(height: trackHeight)
+                Capsule()
+                    .fill(NativeTheme.ink)
+                    .frame(width: fillWidth, height: trackHeight)
+                Circle()
+                    .fill(NativeTheme.ink)
+                    .frame(width: knobSize, height: knobSize)
+                    .shadow(color: .black.opacity(scrubbing ? 0.24 : 0.14), radius: scrubbing ? 4 : 2, y: 1)
+                    .position(x: knobCenter, y: proxy.size.height / 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: scrubbing)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !scrubbing {
+                            scrubbing = true
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                        onPreview(NativeReaderSpeechFormatting.scrubberProgress(
+                            locationX: Double(value.location.x), width: Double(width)))
+                    }
+                    .onEnded { value in
+                        let target = NativeReaderSpeechFormatting.scrubberProgress(
+                            locationX: Double(value.location.x), width: Double(width))
+                        scrubbing = false
+                        onCommit(target)
+                    }
+            )
+        }
+        .frame(height: 26)
+        .accessibilityElement()
+        .accessibilityLabel(L("阅读进度"))
+        .accessibilityValue(Text("\(progress, specifier: "%.1f")%"))
+        .accessibilityIdentifier("reader.speech.progress")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                onCommit(NativeReaderSpeechFormatting.adjustedProgress(progress, delta: 5))
+            case .decrement:
+                onCommit(NativeReaderSpeechFormatting.adjustedProgress(progress, delta: -5))
+            @unknown default:
+                break
+            }
+        }
+    }
+}
+
+private struct NativeSpeechCacheRingIcon: View {
+    let fraction: Double
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(NativeTheme.ink.opacity(0.16), lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: CGFloat(max(0.06, fraction)))
+                .stroke(NativeTheme.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Image(systemName: "arrow.down")
+                .font(.system(size: 8.5, weight: .bold))
+        }
+        .frame(width: 20, height: 20)
     }
 }
 

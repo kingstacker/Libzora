@@ -10,6 +10,7 @@
   "音色": "Voice",
   "倍速": "Speed",
   "定时": "Timer",
+  "缓存": "Cache",
   "离线缓存": "Offline cache",
   "已缓存": "Cached",
   "已缓存 {0} / {1} 章": "{0} of {1} chapters cached",

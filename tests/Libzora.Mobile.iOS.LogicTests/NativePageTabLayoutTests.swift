@@ -89,6 +89,36 @@ struct NativePageTabLayoutTests {
                       "Overflow scrolls in the available viewport rather than squeezing rows or grouping tabs")
             }
         }
+
+        check(NativePageTabLayout.bottomInset(safeBottom: 34, chromeVisible: false, footerVisible: true,
+                                              footerHeight: 24, speechPresented: false, speechBarVisible: false) == 58,
+              "Normal reading reserves only safe area and footer")
+        check(NativePageTabLayout.bottomInset(safeBottom: 34, chromeVisible: false, footerVisible: false,
+                                              footerHeight: 24, speechPresented: false, speechBarVisible: false) == 38,
+              "Hidden footer keeps minimal bottom margin")
+        let dockedBottom = NativePageTabLayout.bottomInset(safeBottom: 34, chromeVisible: false, footerVisible: true,
+                                                           footerHeight: 24, speechPresented: false,
+                                                           speechBarVisible: true, speechControlsHeight: 56)
+        check(dockedBottom == 130,
+              "Right-docked speech button reserves its height plus breathing room above footer")
+        let dynamicBarBottom = NativePageTabLayout.bottomInset(safeBottom: 34, chromeVisible: true, footerVisible: true,
+                                                               footerHeight: 24, speechPresented: false,
+                                                               speechBarVisible: true, speechControlsHeight: 72)
+        check(dynamicBarBottom == 262,
+              "Active speech with visible chrome clears both bottom toolbar and measured speech bar")
+        let playerBottom = NativePageTabLayout.bottomInset(safeBottom: 34, chromeVisible: false, footerVisible: true,
+                                                           footerHeight: 24, speechPresented: true,
+                                                           speechBarVisible: true, speechControlsHeight: 292)
+        check(playerBottom == 346,
+              "Expanded speech player keeps overflowing page tabs strictly above the player card")
+        let overflowing = NativePageTabLayout(count: 40, in: CGSize(width: 390, height: 844), mode: 0,
+                                              collapsed: false, margin: 24, top: 63, bottom: dockedBottom)!
+        check(overflowing.frame.maxY <= 844 - dockedBottom && overflowing.frame.maxX == 390,
+              "Overflowing page tabs on the trailing edge stop above the right-docked speech control")
+        check(NativePageTabLayout.bottomInset(safeBottom: .nan, chromeVisible: false, footerVisible: true,
+                                              footerHeight: -5, speechPresented: false,
+                                              speechBarVisible: true, speechControlsHeight: .infinity) == 72,
+              "Non-finite or negative inset values fall back safely")
         print("Native page tab layout passed \(assertions) assertions")
     }
 }

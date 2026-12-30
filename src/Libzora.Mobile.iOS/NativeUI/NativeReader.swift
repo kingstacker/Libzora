@@ -68,6 +68,7 @@ struct NativeReaderPage: View {
     @State private var searchCursor = NativeReaderSearchCursor()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var speechPlayerPresented = false
+    @State private var speechControlsHeight: CGFloat = 0
     @State private var speechCacheJob: NativeSpeechCacheJob?
     @State private var pendingCacheJobID: String?
     @State private var footnoteCardHeight: CGFloat = 140
@@ -1166,8 +1167,15 @@ struct NativeReaderPage: View {
             NativeReaderPageTabs(stream: session.pageTabs, mode: store.preferences.readerPageTabMode,
                 chrome: reader.chromeVisible, margin: margin,
                 top: safeInsets.top + (reader.chromeVisible ? 60 : 4),
-                bottom: safeInsets.bottom + (reader.chromeVisible ? 128 : (footerVisible ? footerHeight : 4))
-                    + (speechBarVisible ? 60 : 0),
+                bottom: NativePageTabLayout.bottomInset(
+                    safeBottom: safeInsets.bottom,
+                    chromeVisible: reader.chromeVisible,
+                    footerVisible: footerVisible,
+                    footerHeight: footerHeight,
+                    speechPresented: speechPlayerPresented,
+                    speechBarVisible: speechBarVisible,
+                    speechControlsHeight: speechControlsHeight
+                ),
                 onJump: jumpToPageTab,
                 onEdit: { tab in
                     pageTabRequest = NativePageTabRequest(quote: tab.quote, tab: tab)
@@ -1509,6 +1517,14 @@ struct NativeReaderPage: View {
                         expand: openSpeechPlayer, collapse: { speechPlayerPresented = false },
                         contents: { panel = .toc }, settings: { panel = .speech },
                         offline: supportsSpeechCache ? { panel = .speechCache } : nil)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { speechControlsHeight = proxy.size.height }
+                                .onChange(of: proxy.size.height) { speechControlsHeight = $0 }
+                                .onDisappear { speechControlsHeight = 0 }
+                        }
+                    }
                 }
                 if !speechPlayerPresented && reader.chromeVisible && reader.ready {
                     bottomBar

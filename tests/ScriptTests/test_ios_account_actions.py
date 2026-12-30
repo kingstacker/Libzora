@@ -169,6 +169,16 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('row(L("请求次数"), value: totalRequests, id: "totalRequests")', usage_rows)
         self.assertNotIn('PUT 请求', usage_rows)
 
+    def test_cloud_traffic_and_device_details_do_not_repeat_status(self):
+        rows = (NATIVE / "NativeCloudPeriodUsageRows.swift").read_text(encoding="utf-8")
+        self.assertNotIn('部分下载流量尚未更新', rows)
+        self.assertIn('(usage.incompleteDownloads ?? 0) > 0 ? L("已统计下载流量") : L("下载流量")', rows)
+        device = (NATIVE / "NativeAccountUsage.swift").read_text(encoding="utf-8").split('struct NativeDeviceRow:', 1)[1]
+        self.assertIn('Text(device.name)', device)
+        self.assertIn('Text(L("当前设备"))', device)
+        self.assertIn('Text(L("最近活跃 {0}", activity))', device)
+        self.assertNotIn('device.platform, activity', device)
+
     def test_cloud_subscription_section_shows_loading_before_unavailable(self):
         membership = (NATIVE / "NativeMembership.swift").read_text(encoding="utf-8")
         self.assertIn('NativeCloudStoreKitSection(', membership)

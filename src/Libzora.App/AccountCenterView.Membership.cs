@@ -341,7 +341,7 @@ public partial class AccountCenterView
                 titleRow.Children.Add(badgeBorder);
             }
             description.Children.Add(titleRow);
-            var activity = new TextBlock { Text = UiText.Get("{0} · 最近活跃 {1}", device.Platform, LastActivity(device.LastSeenAt)), Classes = { "accountMuted" }, FontSize = 11 };
+            var activity = new TextBlock { Text = UiText.Get("最近活跃 {0}", LastActivity(device.LastSeenAt)), Classes = { "accountMuted" }, FontSize = 11 };
             ToolTip.SetTip(activity, device.LastSeenAt.LocalDateTime.ToString("yyyy/MM/dd HH:mm:ss", UiText.CurrentCulture));
             description.Children.Add(activity);
             Grid.SetColumn(description, 1);

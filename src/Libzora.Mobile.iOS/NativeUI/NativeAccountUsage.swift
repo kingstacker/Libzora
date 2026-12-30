@@ -190,7 +190,7 @@ struct NativeDeviceRow: View {
                             .padding(.horizontal, 6).padding(.vertical, 1.5)
                             .background(NativeTheme.success.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
                     }
-                    Text(L("{0} · 最近活跃 {1}", device.platform, activity))
+                    Text(L("最近活跃 {0}", activity))
                         .font(NativeTheme.font(11, relativeTo: .caption2)).foregroundStyle(NativeTheme.secondary)
                         .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
                 }

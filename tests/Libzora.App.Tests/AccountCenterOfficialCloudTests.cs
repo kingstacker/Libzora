@@ -47,6 +47,7 @@ public sealed partial class SettingsTests
                         listRequests = 3L,
                         deleteRequests = 1L,
                         downloadBytes = 12_500_000L,
+                        incompleteDownloads = plan == "trial" ? 1L : 0L,
                         downloadUnlimited = true
                     }
                 })
@@ -75,6 +76,7 @@ public sealed partial class SettingsTests
             Assert.False(Get<Border>("OfficialCloudReservedBar").IsVisible);
             Assert.True(Get<StackPanel>("OfficialCloudUsagePanel").IsVisible);
             Assert.False(Get<TextBlock>("OfficialCloudUsageUnavailableText").IsVisible);
+            Assert.Equal(plan == "trial" ? "已统计下载流量" : "下载流量", Get<TextBlock>("OfficialCloudDownloadLabel").Text);
             Assert.Equal("12.5 MB", Get<TextBlock>("OfficialCloudDownloadBytesText").Text);
             Assert.Equal("55", Get<TextBlock>("OfficialCloudTotalRequestsText").Text);
             Assert.False(Get<Grid>("OfficialCloudStateRow").IsVisible);
@@ -333,6 +335,9 @@ public sealed partial class SettingsTests
             var badgeBorder = Assert.IsType<Border>(titleRow.Children[1]);
             var badgeText = Assert.IsType<TextBlock>(badgeBorder.Child);
             Assert.Equal(UiText.Get("当前设备"), badgeText.Text);
+            var activity = Assert.IsType<TextBlock>(description.Children[1]);
+            Assert.StartsWith("最近活跃 ", activity.Text);
+            Assert.DoesNotContain(" · ", activity.Text);
         }
         finally { UnmountAccountCenter(window, page); }
     });

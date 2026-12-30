@@ -2828,6 +2828,7 @@
     <x:String x:Key="Ui.Auto.2F3A40F3380DEDA9">USB Kindle 书籍与批注双向同步</x:String>
     <x:String x:Key="Ui.Auto.49B0BC8F0D888F60">{0} / {1} 台</x:String>
     <x:String x:Key="Ui.Auto.27379F8AA61B1BF2">{0} · 最近活跃 {1}</x:String>
+    <x:String x:Key="Ui.Auto.F1732AF99634300C">最近活跃 {0}</x:String>
     <x:String x:Key="Ui.Auto.66F93FE5E9067CD8">{0} 分钟前</x:String>
     <x:String x:Key="Ui.Auto.09F12DA9A77F2347">{0} 天前</x:String>
     <x:String x:Key="Ui.Auto.6504A911F9E16273">{0} 小时前</x:String>
@@ -4028,6 +4029,7 @@
     <x:String x:Key="Ui.Account.CloudUsed">已使用</x:String>
     <x:String x:Key="Ui.Account.CloudRemaining">剩余</x:String>
     <x:String x:Key="Ui.Account.CloudIncompleteDownloads">部分下载流量尚未更新。</x:String>
+    <x:String x:Key="Ui.Account.CloudMeasuredDownloadTraffic">已统计下载流量</x:String>
     <x:String x:Key="Ui.Account.CloudDownloadTraffic">下载流量</x:String>
     <x:String x:Key="Ui.Account.CloudRequestCount">请求次数</x:String>
     <x:String x:Key="Ui.Account.CloudUsageUnavailable">本期使用统计暂不可用。</x:String>

@@ -123,8 +123,9 @@ internal sealed partial class OfficialCloudQaObjectStore
             var remote = Metadata(authorization);
             ObserveVersion(key, remote.ETag);
             var url = PinnedDownloadUri(authorization.Headers.Location, _sandbox, _hasOfflineDownload);
-            if (rangeStart >= remote.Bytes && rangeStart != 0)
-                throw new IOException("Official cloud range is outside the published object.");
+            // Cancellation during decryption can leave a complete ciphertext on disk.
+            // A full response tells the caller to replace, never append to, that checkpoint.
+            if (rangeStart >= remote.Bytes) rangeStart = 0;
             await _accounts.RequireOfficialCloudUploadScopeAsync(scope, _controlOrigin, lease.Token);
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             if (rangeStart > 0) request.Headers.Range = new RangeHeaderValue(rangeStart, null);

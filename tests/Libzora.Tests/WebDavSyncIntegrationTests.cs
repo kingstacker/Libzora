@@ -92,17 +92,59 @@ public sealed class WebDavSyncIntegrationTests
         Assert.False((await a.SyncAsync()).IsPartial);
     }
 
-    [Fact]
-    public async Task DeniedBlobListingFallsBackToHeadAndUploadsMissingBooks()
+    [Theory]
+    [InlineData("http")]
+    [InlineData("propstat")]
+    [InlineData("oversized")]
+    public async Task DeniedBlobListingFallsBackToHeadAndUploadsMissingBooks(string failure)
     {
         var server = new WebDavTestServer();
         server.BeforeRequest = (request, _) => Task.FromResult<HttpResponseMessage?>(
             request.Method == "PROPFIND" && request.Depth == "1" && request.Path.Contains("/objects/", StringComparison.Ordinal)
-                ? new(HttpStatusCode.Forbidden) : null);
+                ? UnavailableListing(failure) : null);
         await using var a = await Device.CreateAsync(server);
         await a.AddBookAsync();
         Assert.False((await a.SyncAsync()).IsPartial);
-        Assert.Contains(server.Requests, request => request.Method == "HEAD");
+        Assert.Contains(server.Requests, request => request.Method == "HEAD" && request.Path.Contains("/objects/", StringComparison.Ordinal));
+        Assert.Contains(server.Files.Keys, path => path.Contains("/objects/", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("propstat")]
+    [InlineData("oversized")]
+    public async Task IncompleteDeviceListingStopsSyncBeforePublication(string failure)
+    {
+        var server = new WebDavTestServer();
+        await using var device = await Device.CreateAsync(server);
+        server.BeforeRequest = (request, _) => Task.FromResult<HttpResponseMessage?>(
+            request.Method == "PROPFIND" && request.Depth == "1" && request.Path.EndsWith("/devices", StringComparison.Ordinal)
+                ? UnavailableListing(failure) : null);
+        await Assert.ThrowsAsync<SyncListingUnavailableException>(() => device.SyncAsync());
+        Assert.DoesNotContain(server.Requests, request => request.Method is "PUT" or "MOVE");
+    }
+
+    private static HttpResponseMessage UnavailableListing(string failure)
+    {
+        if (failure == "http") return new(HttpStatusCode.Forbidden);
+        if (failure == "oversized")
+        {
+            var oversized = WebDavTestServer.XmlResponse("""
+                <multistatus xmlns="DAV:"><response><href>./</href><propstat><prop><resourcetype><collection/></resourcetype></prop>
+                <status>HTTP/1.1 200 OK</status></propstat></response></multistatus>
+                """);
+            oversized.Content.Headers.ContentLength = 16 * 1024 * 1024 + 1;
+            return oversized;
+        }
+        return WebDavTestServer.XmlResponse("""
+            <multistatus xmlns="DAV:">
+              <response><href>./</href><propstat><prop><resourcetype><collection/></resourcetype></prop>
+                <status>HTTP/1.1 200 OK</status></propstat></response>
+              <response><href>visible</href><propstat><prop><resourcetype/></prop>
+                <status>HTTP/1.1 200 OK</status></propstat></response>
+              <response><href>unknown</href><propstat><prop><getlastmodified/></prop><status>HTTP/1.1 200 OK</status></propstat>
+                <propstat><prop><resourcetype/></prop><status>HTTP/1.1 403 Forbidden</status></propstat></response>
+            </multistatus>
+            """);
     }
 
     [Fact]
@@ -153,6 +195,31 @@ public sealed class WebDavSyncIntegrationTests
         var downloadedPath = await b.Service.EnsureBookFileDownloadedAsync(
             b.Id, b.Settings, Assert.Single(book.Files));
         Assert.True(File.Exists(downloadedPath));
+    }
+
+    [Fact]
+    public async Task AutomaticDownloadsUseLocalRowsWhenOnlyTheWebDavSelfSnapshotRemains()
+    {
+        var server = new WebDavTestServer();
+        await using var source = await Device.CreateAsync(server);
+        await using var target = await Device.CreateAsync(server);
+        var added = await source.AddBookAsync();
+        await source.SyncAsync();
+        Assert.Equal(0, (await target.SyncAsync()).FilesDownloaded);
+        Assert.True(server.Files.TryRemove(source.SnapshotPath, out _));
+        var book = Assert.Single(await target.Library.SearchAsync());
+        var path = Path.Combine(target.Paths.Data, Assert.Single(book.Files).RelativePath);
+        Assert.False(File.Exists(path));
+
+        var reads = server.Requests.Count(r => r.Method == "GET" && r.Path == target.SnapshotPath);
+        target.Settings = target.Settings with { DownloadBookFilesOnSync = true };
+        var result = await target.SyncAsync();
+        Assert.False(result.IsPartial);
+        Assert.Equal(0, result.DeviceCount);
+        Assert.Equal(1, result.FilesDownloaded);
+        Assert.Equal(added.Bytes, await File.ReadAllBytesAsync(path));
+        Assert.Equal(reads + 1, server.Requests.Count(r => r.Method == "GET" && r.Path == target.SnapshotPath));
+        Assert.Equal(0, (await target.Service.GetStatusAsync(target.Id, target.Settings)).PendingFileDownloadCount);
     }
 
     [Fact]

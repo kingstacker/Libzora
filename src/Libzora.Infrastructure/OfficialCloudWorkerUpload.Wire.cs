@@ -150,7 +150,7 @@ internal sealed partial class OfficialCloudWorkerUpload
         internal TimeSpan RetryAfter { get; } = retryAfter;
     }
 
-    internal static void RequireStatus(HttpResponseMessage response, bool reconcilingCompletion = false)
+    internal static void RequireStatus(HttpResponseMessage response, bool reconcilingCompletion = false, bool uploadingPart = false)
     {
         if (response.IsSuccessStatusCode) return;
         SoftwareLog.ErrorWithoutMessage("sync.official.response", null, ("status", (int)response.StatusCode));
@@ -165,6 +165,8 @@ internal sealed partial class OfficialCloudWorkerUpload
         // or an unrelated conflict still follows the normal backoff path.
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
+            if (uploadingPart && code == "cloud_object_busy" && delay is { } lease)
+                throw new CloudPartLeaseException(lease);
             if (code == "cloud_multipart_recovery_pending")
                 throw new MultipartRecoveryPendingException(delay ?? TimeSpan.Zero);
             if (delay is not null && (code == "cloud_upload_not_ready" || reconcilingCompletion && code == "cloud_object_busy"))

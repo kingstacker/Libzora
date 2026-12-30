@@ -9,6 +9,13 @@ namespace Libzora.Infrastructure;
 
 internal sealed partial class OfficialCloudQaObjectStore
 {
+    internal const int MaxSnapshotReferences = 20_016;
+    internal static void CheckSnapshotReferenceCount(int count)
+    {
+        if (count > MaxSnapshotReferences)
+            throw new InvalidOperationException(UiText.Get("官方云单个快照最多可引用 {0} 个对象。书籍文件、封面、回收站文件和同步数据段均计入上限，请减少同步文件后重试。", MaxSnapshotReferences));
+    }
+
     private readonly HashSet<string> _suggestedReferences = new(StringComparer.Ordinal);
 
     public void SuggestSnapshotReferences(IEnumerable<string> keys)
@@ -25,6 +32,7 @@ internal sealed partial class OfficialCloudQaObjectStore
         if (_exportOnly is not null) return;
         if (!SupportsRevisionedCleanup) return; // Old servers keep their existing read/write behavior, without GC.
         ValidateSnapshotKey(key);
+        _snapshotReferences.TryRemove(key, out _);
         var scope = await ScopeAsync(token);
         if (!SupportsRevisionedCleanup) return;
         // Multiple namespaces can name identical content. Register only the actual objects,
@@ -47,14 +55,16 @@ internal sealed partial class OfficialCloudQaObjectStore
                 catch (IOException error) when (OfficialCloudWorkerUpload.IsTransientServiceError(error)) { }
             }
         }
-        if (selected is null)
+        // A stale local presence hint is not proof that a second alias still
+        // exists. Verify over-limit selections before rejecting publication.
+        if (selected is null || selected.Length > MaxSnapshotReferences && selected.Any(_suggestedReferences.Contains))
         {
             var existing = (await ListObjectsAsync(ObjectNamespace + "objects/", token)).Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
             if (requiredGroups.Any(group => !group.Any(existing.Contains)))
                 throw new SyncConflictException(UiText.Get("云端引用或上传已变化，请重新同步后再回收。"));
             selected = references.Where(existing.Contains).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         }
-        if (selected.Length > 20_016) throw InvalidWire();
+        CheckSnapshotReferenceCount(selected.Length);
         _snapshotReferences[key] = (selected, compatible);
     }
 

@@ -56,6 +56,43 @@ static BOOL LZValidateLogicalKey(NSString *key, BOOL isPrefix)
     return YES;
 }
 
+// The preconditions are local bridge input only. They are never added to the
+// manifest or uploaded as record fields. An empty tag denotes create-only.
+static inline NSDictionary *LZParseSnapshotPut(NSString *json)
+{
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length || data.length > 65u * LZManifestMaxBytes) return nil;
+    id request = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![request isKindOfClass:NSDictionary.class]) return nil;
+    NSString *key = request[@"key"];
+    NSString *tag = request[@"tag"];
+    NSArray *groups = request[@"groups"];
+    if (!LZValidateLogicalKey(key, NO) || ![key hasSuffix:@"/snapshot.bin"] ||
+        ![tag isKindOfClass:NSString.class] || ![groups isKindOfClass:NSArray.class]) return nil;
+    NSRange devices = [key rangeOfString:@"/devices/"];
+    if (devices.location == NSNotFound) return nil;
+    NSString *root = [[key substringToIndex:devices.location] stringByAppendingString:@"/objects/"];
+    for (NSArray *group in groups) {
+        if (![group isKindOfClass:NSArray.class] || !group.count) return nil;
+        for (NSString *alias in group)
+            if (!LZValidateLogicalKey(alias, NO) || ![alias hasPrefix:root] || [alias containsString:@"/objects/plain/"])
+                return nil;
+    }
+    return request;
+}
+
+static inline BOOL LZSnapshotReferencesPresent(NSArray *groups, NSDictionary *objects)
+{
+    for (NSArray *group in groups) {
+        BOOL present = NO;
+        for (NSString *alias in group) {
+            if (objects[alias]) { present = YES; break; }
+        }
+        if (!present) return NO;
+    }
+    return YES;
+}
+
 static BOOL LZParseManifestData(NSData *data, NSString *scope, int64_t *outRev,
                                 NSMutableDictionary<NSString *, NSDictionary *> **outObjects)
 {

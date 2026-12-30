@@ -45,6 +45,7 @@ public sealed partial class S3SyncService
             || proof.DeviceId != state.DeviceId || proof.StorageIdentity != state.StorageIdentity
             || string.IsNullOrEmpty(proof.BaselineHash) || proof.BaselineHash != state.BaselineHash
             || string.IsNullOrEmpty(proof.SnapshotContentHash) || proof.SnapshotContentHash != state.LastSnapshotContentHash
+            || baseline.Layouts.Any(row => row.NeedsTypographyCapture)
             || baseline.Settings?.App is null || HasForwardCompatibleData(baseline))
         {
             if (state.LastUploadedSnapshot is not { } savedBaseline) return LocalProofCheck.Unavailable;

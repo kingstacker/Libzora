@@ -15,7 +15,8 @@
 // ("ctrl-v2") + exact record reads and verified atomic batch deletion.
 typedef NS_ENUM(int, LZCKStatus) {
     LZOK = 0, LZMissing = 1, LZSignedOut = 2, LZAccountChanged = 3,
-    LZTimeout = 4, LZQuota = 5, LZFailure = 6, LZThrottled = 7, LZNoZone = 8, LZConflict = 9
+    LZTimeout = 4, LZQuota = 5, LZFailure = 6, LZThrottled = 7, LZNoZone = 8, LZConflict = 9,
+    LZReferenceMissing = 10
 };
 
 static NSString *const LZType = @"LibzoraObject";
@@ -458,7 +459,7 @@ static LZCKStatus LZList(LZCKCall *call, NSString *scope, NSString *prefix, CKRe
     return *value ? LZOK : LZFailure;
 }
 
-static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *scope, NSString *key, NSString *path)
+static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *scope, NSString *key, NSString *path, char **value)
 {
     NSString *stagingPath = nil;
     NSFileHandle *stage = nil;
@@ -472,6 +473,7 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *scope, NSSt
     @try {
         CKFetchRecordsOperation *op = [[CKFetchRecordsOperation alloc] initWithRecordIDs:@[rid]];
         op.desiredKeys = path ? @[LZScope, LZKey, LZAsset] : @[LZScope, LZKey];
+        __block NSString *tag = nil;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block LZCKStatus result = LZFailure;
         op.fetchRecordsCompletionBlock = ^(NSDictionary<CKRecordID *, CKRecord *> *records, NSError *error) {
@@ -479,6 +481,7 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *scope, NSSt
                 CKRecord *record = records[rid];
                 if (error) result = LZErrorStatus(error, rid, rid.zoneID);
                 else if (LZCheckRecord(record, rid, scope, key)) {
+                    tag = record.recordChangeTag;
                     result = path ? LZCopyAsset(call, record[LZAsset], stage) : LZOK;
                 }
             } @catch (__unused NSException *e) { result = LZFailure; }
@@ -494,6 +497,7 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *scope, NSSt
         if (renamex_np(stagingPath.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_EXCL))
             return LZFailure;
         stagingPath = nil;
+        if ([key hasSuffix:@"/snapshot.bin"] && (!tag.length || !(*value = strdup(tag.UTF8String)))) return LZFailure;
         return LZOK;
     } @finally {
         if (stagingPath) unlink(stagingPath.fileSystemRepresentation);
@@ -501,8 +505,9 @@ static LZCKStatus LZFetch(LZCKCall *call, CKRecordID *rid, NSString *scope, NSSt
 }
 
 static LZCKStatus LZModifyAtomicBatch(LZCKCall *call, NSArray<CKRecord *> *saving,
-                                      NSArray<CKRecordID *> *deleting, CKRecordZoneID *zoneID)
+                                      NSArray<CKRecordID *> *deleting, CKRecordZoneID *zoneID, char **savedTag)
 {
+    __block NSString *tag = nil;
     CKModifyRecordsOperation *op = [[CKModifyRecordsOperation alloc]
         initWithRecordsToSave:saving.count ? saving : nil
             recordIDsToDelete:deleting.count ? deleting : nil];
@@ -518,18 +523,24 @@ static LZCKStatus LZModifyAtomicBatch(LZCKCall *call, NSArray<CKRecord *> *savin
         } else {
             NSSet<CKRecordID *> *actualSaved = [NSSet setWithArray:[saved valueForKey:@"recordID"]];
             NSSet<CKRecordID *> *actualDeleted = [NSSet setWithArray:removed ?: @[]];
-            if ([actualSaved isEqual:expectedSaved] && [actualDeleted isEqual:expectedDeleted])
+            if ([actualSaved isEqual:expectedSaved] && [actualDeleted isEqual:expectedDeleted]) {
+                for (CKRecord *record in saved)
+                    if ([record.recordID isEqual:saving.lastObject.recordID]) tag = record.recordChangeTag;
                 result = LZOK;
+            }
         }
         dispatch_semaphore_signal(done);
     };
     LZCKStatus status = [call run:op signal:done];
-    return status ?: result;
+    if (status || result) return status ?: result;
+    if (savedTag && (!tag.length || !(*savedTag = strdup(tag.UTF8String)))) return LZFailure;
+    return LZOK;
 }
 
 static LZCKStatus LZPutAtomic(LZCKCall *call, CKRecordZoneID *zoneID, CKRecordID *rid,
-                              NSString *scope, NSString *logical, NSString *path)
+                              NSString *scope, NSString *logical, NSString *path, NSDictionary *request, char **value)
 {
+    if (!request && [logical.lowercaseString hasSuffix:@"/snapshot.bin"]) return LZFailure;
     struct stat st;
     if (lstat(path.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) return LZFailure;
     LZCKStatus zoneStatus = LZEnsureAtomicZone(call, zoneID);
@@ -554,14 +565,24 @@ static LZCKStatus LZPutAtomic(LZCKCall *call, CKRecordZoneID *zoneID, CKRecordID
             return readStatus;
         }
 
+        // Every mutation advances this same atomic manifest. Check again on
+        // every retry, including when cleanup won the first modify operation.
+        // Never adopt the winning snapshot's tag for a stale payload.
+        NSString *expectedTag = request[@"tag"];
+        if (request && ((objects[logical] != nil) != (expectedTag.length > 0))) return LZConflict;
+        if (request && !LZSnapshotReferencesPresent(request[@"groups"], objects)) return LZReferenceMissing;
+
         CKRecord *objRecord = nil;
         if (objects[logical] != nil || attempt > 0) {
             NSMutableDictionary<CKRecordID *, CKRecord *> *found = nil;
             NSMutableSet<CKRecordID *> *missing = nil;
             LZCKStatus metaStatus = LZFetchMetadata(call, @[rid], scope, @{rid: logical}, &found, &missing);
+            if (request && metaStatus == LZMissing) return LZConflict;
             if (metaStatus != LZOK) return metaStatus;
             objRecord = found[rid];
         }
+        if (request && (expectedTag.length ? ![expectedTag isEqual:objRecord.recordChangeTag] : objRecord != nil))
+            return LZConflict;
         if (!objRecord) {
             objRecord = [[CKRecord alloc] initWithRecordType:LZType recordID:rid];
             objRecord[LZScope] = scope;
@@ -581,7 +602,7 @@ static LZCKStatus LZPutAtomic(LZCKCall *call, CKRecordZoneID *zoneID, CKRecordID
         LZCKStatus modifyStatus = LZFailure;
         @try {
             ctrlRecord[LZAsset] = [[CKAsset alloc] initWithFileURL:[NSURL fileURLWithPath:tempManifestPath isDirectory:NO]];
-            modifyStatus = LZModifyAtomicBatch(call, @[ctrlRecord, objRecord], nil, zoneID);
+            modifyStatus = LZModifyAtomicBatch(call, @[ctrlRecord, objRecord], nil, zoneID, request ? value : NULL);
         } @finally {
             unlink(tempManifestPath.fileSystemRepresentation);
         }
@@ -663,7 +684,7 @@ static LZCKStatus LZExecuteAtomicDeleteAttempt(LZCKCall *call, CKRecordZoneID *z
     LZCKStatus modifyStatus = LZFailure;
     @try {
         ctrlRecord[LZAsset] = [[CKAsset alloc] initWithFileURL:[NSURL fileURLWithPath:tempManifestPath isDirectory:NO]];
-        modifyStatus = LZModifyAtomicBatch(call, @[ctrlRecord], presentIDs, zoneID);
+        modifyStatus = LZModifyAtomicBatch(call, @[ctrlRecord], presentIDs, zoneID, NULL);
     } @finally {
         unlink(tempManifestPath.fileSystemRepresentation);
     }
@@ -722,7 +743,8 @@ static LZCKStatus LZDeleteAtomicIfRevision(LZCKCall *call, CKRecordZoneID *zoneI
 // 0 probe account, 1 list prefix from manifest, 2 exists, 3 download,
 // 4 atomic upsert (object + manifest), 5 atomic delete single key,
 // 6 probe zone & manifest, 7 ensure atomic zone exists, 8 atomic batch delete,
-// 9 list prefix with manifest revision, 10 conditional batch delete if revision matches.
+// 9 list prefix with manifest revision, 10 conditional batch delete if revision matches,
+// 11 atomic snapshot publish with required object groups and read-time record change tag.
 __attribute__((visibility("default")))
 int lz_cloudkit_call(const char *container, const char *zone, int action, const char *recordName,
                      const char *key, const char *path, const char *expectedAccount,
@@ -731,7 +753,7 @@ int lz_cloudkit_call(const char *container, const char *zone, int action, const 
     if (!value) return LZFailure;
     *value = NULL;
     if (!container || strcmp(container, LZ_ICLOUD_CONTAINER) ||
-        action < 0 || action > 10 || !isfinite(timeout) || timeout <= 0) return LZFailure;
+        action < 0 || action > 11 || !isfinite(timeout) || timeout <= 0) return LZFailure;
     @autoreleasepool { @try {
         if (@available(macOS 12.0, iOS 15.0, *)) {
             LZCKCall *call = [LZCKCall new];
@@ -784,17 +806,23 @@ int lz_cloudkit_call(const char *container, const char *zone, int action, const 
                     if (!condBytes || !LZParseConditionalDeleteData(condBytes, &expectedRev, &batch)) return LZFailure;
                     return LZDeleteAtomicIfRevision(call, zoneID, scope, expectedRev, batch, value);
                 }
+                NSDictionary *request = nil;
+                if (action == 11) {
+                    request = LZParseSnapshotPut(logical);
+                    if (!request) return LZFailure;
+                    logical = request[@"key"];
+                }
                 if (!LZValidateLogicalKey(logical, NO)) return LZFailure;
                 NSString *name = recordName ? [NSString stringWithUTF8String:recordName] : nil;
                 if (!LZMatches(scope, logical, name)) return LZFailure;
                 CKRecordID *rid = [[CKRecordID alloc] initWithRecordName:name zoneID:zoneID];
                 NSString *local = nil;
-                if (action == 3 || action == 4) {
+                if (action == 3 || action == 4 || action == 11) {
                     local = path ? [NSString stringWithUTF8String:path] : nil;
                     if (!local.isAbsolutePath) return LZFailure;
                 }
-                if (action == 2 || action == 3) return LZFetch(call, rid, scope, logical, local);
-                if (action == 4) return LZPutAtomic(call, zoneID, rid, scope, logical, local);
+                if (action == 2 || action == 3) return LZFetch(call, rid, scope, logical, local, value);
+                if (action == 4 || action == 11) return LZPutAtomic(call, zoneID, rid, scope, logical, local, request, value);
                 return LZDeleteAtomic(call, zoneID, scope, @[logical]);
             } @finally {
                 [NSNotificationCenter.defaultCenter removeObserver:call];

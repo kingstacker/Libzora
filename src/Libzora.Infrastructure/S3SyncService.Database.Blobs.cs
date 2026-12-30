@@ -80,6 +80,7 @@ public sealed partial class S3SyncService
             "ScrollPosition",
             "ProgressPercent",
             "FlowMode",
+            "ContentPositionJson",
             "UpdatedAt");
         var moveSyncedMarkers = commandCache.Get(
             """
@@ -93,25 +94,7 @@ public sealed partial class S3SyncService
         AddParameter(moveSyncedMarkers, "$target", targetFileId.ToString());
         AddParameter(moveSyncedMarkers, "$source", sourceFileId.ToString());
         await moveSyncedMarkers.ExecuteNonQueryAsync(cancellationToken);
-        await MergeVersionedFileRowAsync(
-            connection,
-            transaction,
-            "ReaderLayoutSettings",
-            sourceFileId,
-            targetFileId,
-            canonicalBookId,
-            commandCache,
-            cancellationToken,
-            "FontScale",
-            "LineHeight",
-            "MaxWidth",
-            "BodyPadding",
-            "FontFamily",
-            "FlowMode",
-            "VerticalWriting",
-            "TwoPageMode",
-            "ParagraphIndent",
-            "UpdatedAt");
+        await MergeDuplicateLayoutAsync(sourceFileId, targetFileId, canonicalBookId, commandCache, cancellationToken);
         var preserveCompletion = commandCache.Get("""
             UPDATE ReaderReadingStats SET HasFinished=MAX(HasFinished,COALESCE(
                 (SELECT HasFinished FROM ReaderReadingStats WHERE BookFileId=$source),0))
@@ -155,6 +138,57 @@ public sealed partial class S3SyncService
             "DELETE FROM BookContentChunks WHERE BookFileId = $source;");
         AddParameter(deleteChunks, "$source", sourceFileId.ToString());
         await deleteChunks.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task MergeDuplicateLayoutAsync(
+        Guid sourceFileId, Guid targetFileId, Guid canonicalBookId,
+        SqliteCommandCache commandCache, CancellationToken cancellationToken)
+    {
+        var read = commandCache.Get(SelectLayoutRows + " WHERE BookFileId IN ($source, $target);");
+        AddParameter(read, "$source", sourceFileId.ToString());
+        AddParameter(read, "$target", targetFileId.ToString());
+        S3SyncLayout? source = null, target = null;
+        await using (var reader = await read.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var row = ReadSnapshotLayout(reader);
+                if (row.BookFileId == sourceFileId) source = row;
+                else target = row;
+            }
+        }
+        if (source is null) return;
+
+        // Move a lone row intact. When both exist, copy each winning group
+        // directly in SQLite without normalizing or rounding the saved values.
+        SqliteCommand merge;
+        if (target is null)
+            merge = commandCache.Get("UPDATE ReaderLayoutSettings SET BookId=$canonical, BookFileId=$target WHERE BookFileId=$source;");
+        else
+        {
+            const string layoutColumns = "FontScale, LineHeight, MaxWidth, BodyPadding, FontFamily, FlowMode, " +
+                "VerticalWriting, TwoPageMode, ParagraphIndent, TypographyMode, ParagraphSpacing, AlignLeft";
+            const string profileColumns = "UseBookOverride, AppearanceTheme, AppearancePaperEnabled, " +
+                "AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt";
+            var layout = NewerLayoutPart(source, target) ? source : target;
+            var profile = NewerProfilePart(source, target) ? source : target;
+            merge = commandCache.Get($"""
+                UPDATE ReaderLayoutSettings SET BookId=$canonical,
+                    ({layoutColumns})=(SELECT {layoutColumns} FROM ReaderLayoutSettings WHERE BookFileId=$layout),
+                    ({profileColumns})=(SELECT {profileColumns} FROM ReaderLayoutSettings WHERE BookFileId=$profile),
+                    LayoutUpdatedAt=$layoutTime, UpdatedAt=$updatedAt
+                WHERE BookFileId=$target;
+                DELETE FROM ReaderLayoutSettings WHERE BookFileId=$source;
+                """);
+            AddParameter(merge, "$layout", layout.BookFileId.ToString());
+            AddParameter(merge, "$profile", profile.BookFileId.ToString());
+            AddParameter(merge, "$layoutTime", LayoutPartTime(layout).ToString("O"));
+            AddParameter(merge, "$updatedAt", Latest(LayoutSyncVersion(source), LayoutSyncVersion(target)).ToString("O"));
+        }
+        AddParameter(merge, "$canonical", canonicalBookId.ToString());
+        AddParameter(merge, "$source", sourceFileId.ToString());
+        AddParameter(merge, "$target", targetFileId.ToString());
+        await merge.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task MergeVersionedFileRowAsync(
@@ -337,12 +371,12 @@ public sealed partial class S3SyncService
     {
         var name = SanitizeFileName(sourceName);
         if (name.Length == 0)
-            name = $"{(IsSha256(hash) ? hash![..12] : Guid.NewGuid().ToString("N"))}.{format?.Trim().TrimStart('.') ?? "bin"}";
+            name = SanitizeFileName($"{(IsSha256(hash) ? hash![..12] : Guid.NewGuid().ToString("N"))}.{SanitizeFileName(format ?? "bin").TrimStart('.')}");
 
         var relative = Path.Combine("library", bookId.ToString("N"), name);
         var path = ResolveDataPath(relative);
         var planned = plannedRelativePaths.Contains(relative);
-        if (path is null || (!File.Exists(path) && !planned)) return name;
+        if (path is null || (!File.Exists(path) && !Directory.Exists(path) && !planned)) return name;
 
         var extension = Path.GetExtension(name);
         var stem = Path.GetFileNameWithoutExtension(name);
@@ -355,6 +389,7 @@ public sealed partial class S3SyncService
             var candidatePath = ResolveDataPath(candidateRelative);
             if (candidatePath is not null
                 && !File.Exists(candidatePath)
+                && !Directory.Exists(candidatePath)
                 && !plannedRelativePaths.Contains(candidateRelative))
                 return candidate;
             candidate = $"{stem}-{suffix}-{attempt++}{extension}";
@@ -368,7 +403,21 @@ public sealed partial class S3SyncService
         foreach (var invalid in Path.GetInvalidFileNameChars())
             name = name.Replace(invalid, '_');
         name = name.Trim().TrimEnd('.');
-        return name.Length <= 180 ? name : name[..180];
+        // Leave room for a collision suffix on filesystems with a 255-byte limit.
+        // Retain the extension and never split a UTF-16 surrogate pair.
+        const int maxBytes = 230;
+        if (name.Length <= 180 && System.Text.Encoding.UTF8.GetByteCount(name) <= maxBytes) return name;
+        var extension = Path.GetExtension(name);
+        if (extension.Length > 32 || extension.Length == name.Length) extension = string.Empty;
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(extension);
+        var length = 0;
+        foreach (var rune in name.AsSpan(0, name.Length - extension.Length).EnumerateRunes())
+        {
+            bytes += rune.Utf8SequenceLength;
+            if (bytes > maxBytes || length + rune.Utf16SequenceLength + extension.Length > 180) break;
+            length += rune.Utf16SequenceLength;
+        }
+        return name[..length].TrimEnd(' ', '.') + extension;
     }
 
     private static string NormalizeCoverExtension(string? fileName)
@@ -416,8 +465,8 @@ public sealed partial class S3SyncService
     }
 
     /// <summary>
-    /// Downloads and verifies one content-addressed blob into a staging file
-    /// next to the target. The caller decides when to publish it, so network
+    /// Downloads and verifies one content-addressed blob in the target
+    /// directory. The caller decides when to publish it, so network
     /// I/O never has to run while the library writer lease is held.
     /// </summary>
     private async Task<StagedSyncBlob> DownloadBlobToStagingAsync(
@@ -426,7 +475,8 @@ public sealed partial class S3SyncService
         string hash,
         string targetPath,
         CancellationToken cancellationToken,
-        Action<long, long>? onDownloadProgress = null)
+        Action<long, long>? onDownloadProgress = null,
+        bool retainCiphertext = false)
     {
         if (!IsSha256(hash))
             throw new InvalidDataException("同步文件缺少有效的 SHA-256 校验值。");
@@ -434,24 +484,54 @@ public sealed partial class S3SyncService
         var directory = Path.GetDirectoryName(targetPath);
         if (string.IsNullOrWhiteSpace(directory))
             throw new InvalidDataException("同步文件目标目录无效。");
+        cancellationToken.ThrowIfCancellationRequested();
         Directory.CreateDirectory(directory);
-        var temporaryPath = targetPath + $".sync-{hash.ToLowerInvariant()}.part";
-        var decryptedPath = temporaryPath + ".plain";
+        // Same-volume moves, short components and backup-excluded suffixes.
+        // A book directory already identifies the book. A collision can change
+        // the planned filename on retry without changing the requested bytes.
+        // Shared directories (e.g. covers) still need separate per-target files.
+        var perBook = Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
+            && Path.GetDirectoryName(directory) is { } parent && PathsEqual(parent, _paths.Library);
+        var profile = S3SyncSettingsStore.ProfileIdentity(settings.AccountRegion, settings.AccountServerUrl, settings.AccountUserId);
+        var stem = SnapshotCacheStem(profile + "|" + BuildStorageIdentity(settings),
+            hash.ToLowerInvariant() + "\n" + Path.GetRelativePath(_paths.Data, perBook ? directory : targetPath));
+        var prefix = Path.Combine(directory, ".sync-" + stem);
+        var temporaryPath = prefix + ".part";
+        var verifiedPath = prefix + ".verified.part";
+        var decryptedPath = prefix + ".plain.tmp";
+        if ((perBook && new DirectoryInfo(directory).LinkTarget is not null)
+            || new FileInfo(temporaryPath).LinkTarget is not null || new FileInfo(verifiedPath).LinkTarget is not null
+            || new FileInfo(decryptedPath).LinkTarget is not null
+            || string.Equals(targetPath, temporaryPath, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(targetPath, verifiedPath, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(targetPath, decryptedPath, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("同步文件目标目录无效。");
+        if (settings.EncryptionKey.Length > 0 && File.Exists(verifiedPath))
+        {
+            try
+            {
+                await DecryptAndVerifyDownloadAsync(verifiedPath, decryptedPath, settings.EncryptionKey, hash, cancellationToken);
+                if (!retainCiphertext) TryDeleteSyncPartialFile(verifiedPath);
+                return new StagedSyncBlob(decryptedPath, retainCiphertext ? verifiedPath : null);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or CryptographicException)
+            {
+                // The interrupted batch's cache changed. Fetch a fresh copy.
+                TryDeleteSyncPartialFile(verifiedPath);
+            }
+        }
+
+        var legacyPath = targetPath + $".sync-{hash.ToLowerInvariant()}.part";
+        if (!File.Exists(temporaryPath) && File.Exists(legacyPath) && new FileInfo(legacyPath).LinkTarget is null)
+            File.Move(legacyPath, temporaryPath);
+        if (settings.EncryptionKey.Length == 0 && File.Exists(temporaryPath)
+            && (await Hashing.Sha256Async(temporaryPath, cancellationToken)).Equals(hash, StringComparison.OrdinalIgnoreCase))
+            return new StagedSyncBlob(temporaryPath);
+
         var keepPartial = true;
         string? stagedPath = null;
         try
         {
-            if (settings.EncryptionKey.Length == 0 && File.Exists(temporaryPath))
-            {
-                var partialHash = await Hashing.Sha256Async(temporaryPath, cancellationToken);
-                if (partialHash.Equals(hash, StringComparison.OrdinalIgnoreCase))
-                {
-                    stagedPath = temporaryPath;
-                    keepPartial = false;
-                    return new StagedSyncBlob(stagedPath);
-                }
-            }
-
             var partialLength = File.Exists(temporaryPath) ? new FileInfo(temporaryPath).Length : 0;
             using var response = await OpenBlobReadAsync(
                 client,
@@ -518,43 +598,30 @@ public sealed partial class S3SyncService
                 throw new InvalidDataException("远端文件长度超过响应声明，已拒绝安装。");
             }
 
-            var candidatePath = temporaryPath;
             if (settings.EncryptionKey.Length > 0)
             {
-                await using var encryptedInput = new FileStream(
-                    temporaryPath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.Read,
-                    1024 * 128,
-                    useAsync: true);
                 try
                 {
-                    await DecryptBlobToPathAsync(
-                        encryptedInput,
-                        decryptedPath,
-                        settings.EncryptionKey,
-                        cancellationToken);
+                    await DecryptAndVerifyDownloadAsync(temporaryPath, decryptedPath, settings.EncryptionKey, hash, cancellationToken);
                 }
                 catch (Exception exception) when (exception is InvalidDataException or CryptographicException)
                 {
                     keepPartial = false;
                     throw;
                 }
-                candidatePath = decryptedPath;
+                if (retainCiphertext) File.Move(temporaryPath, verifiedPath);
+                else TryDeleteSyncPartialFile(temporaryPath);
+                stagedPath = decryptedPath;
+                return new StagedSyncBlob(stagedPath, retainCiphertext ? verifiedPath : null);
             }
 
-            var actualHash = await Hashing.Sha256Async(candidatePath, cancellationToken);
+            var actualHash = await Hashing.Sha256Async(temporaryPath, cancellationToken);
             if (!string.Equals(actualHash, hash, StringComparison.OrdinalIgnoreCase))
             {
                 keepPartial = false;
                 throw new InvalidDataException("下载后的同步文件校验值不匹配。");
             }
-
-            stagedPath = candidatePath;
-            keepPartial = false;
-            if (settings.EncryptionKey.Length > 0)
-                TryDeleteSyncPartialFile(temporaryPath);
+            stagedPath = temporaryPath;
             return new StagedSyncBlob(stagedPath);
         }
         finally
@@ -609,7 +676,7 @@ public sealed partial class S3SyncService
             comparison);
     }
 
-    private sealed record StagedSyncBlob(string Path);
+    private sealed record StagedSyncBlob(string Path, string? VerifiedCiphertext = null);
 
     private static void TryDeleteSyncPartialFile(string path)
     {

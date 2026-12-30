@@ -22,20 +22,12 @@ public sealed partial class S3SyncService : ISyncService
         DateTimeOffset existingWatermark)
     {
         if (localDeletions.Count == 0 || local.Tombstones.Count == 0) return;
-        var localDeletionKeys = localDeletions
+        var localDeletionKeys = FilterReadingTombstones(localDeletions, local.ReadingDataReset)
             .Select(tombstone => VersionKey(tombstone.EntityType, tombstone.Key))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var remoteVersions = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, version) in GetSnapshotOrderingVersions(local))
-            remoteVersions[key] = version;
-        foreach (var snapshot in remoteSnapshots)
-        {
-            foreach (var (key, version) in GetSnapshotOrderingVersions(snapshot))
-                if (!remoteVersions.TryGetValue(key, out var existing) || version > existing)
-                    remoteVersions[key] = version;
-        }
+        var remoteVersions = GetSnapshotOrderingVersions(local, remoteSnapshots);
 
-        foreach (var tombstone in local.Tombstones)
+        foreach (var tombstone in FilterReadingTombstones(local.Tombstones, local.ReadingDataReset))
         {
             var key = VersionKey(tombstone.EntityType, tombstone.Key);
             if (localDeletionKeys.Contains(key)
@@ -60,11 +52,14 @@ public sealed partial class S3SyncService : ISyncService
     /// timestamp lets a local deletion look newer than a row it must suppress,
     /// or older than a row that re-imported the deleted identity.
     /// </summary>
-    private static Dictionary<string, DateTimeOffset> GetSnapshotOrderingVersions(S3SyncSnapshot snapshot)
+    private static Dictionary<string, DateTimeOffset> GetSnapshotOrderingVersions(
+        S3SyncSnapshot local, IReadOnlyList<S3SyncSnapshot> remotes)
     {
         var result = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        foreach (var snapshot in remotes.Prepend(local))
         foreach (var entity in SyncEntities.Where(entity => entity.TrackDeletion))
         {
+            if (snapshot.ReadingDataReset != local.ReadingDataReset && IsResetReadingEntity(entity.Type)) continue;
             foreach (var row in entity.Rows(snapshot))
             {
                 var ticks = row.Value is ISyncVersionedRow versioned
@@ -88,28 +83,27 @@ public sealed partial class S3SyncService : ISyncService
         var unchangedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entity in SyncEntities.Where(entity => entity.TrackDeletion))
         {
+            if (previousLocal.ReadingDataReset != local.ReadingDataReset && IsResetReadingEntity(entity.Type)) continue;
             var previous = entity.Rows(previousLocal).ToDictionary(row => row.Key, StringComparer.OrdinalIgnoreCase);
             foreach (var row in entity.Rows(local))
-                if (previous.TryGetValue(row.Key, out var old) && SnapshotRowsEqual(row.Value, old.Value))
+                if (previous.TryGetValue(row.Key, out var old)
+                    && (ReferenceEquals(row.Value, old.Value) || SnapshotRowsEqual(row.Value, old.Value)))
                     unchangedKeys.Add(VersionKey(entity.Type, row.Key));
         }
         if (unchangedKeys.Count == 0) return;
 
-        var remoteVersions = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, version) in GetSnapshotOrderingVersions(local))
-            remoteVersions[key] = version;
-        foreach (var snapshot in remoteSnapshots)
-        {
-            foreach (var (key, version) in GetSnapshotOrderingVersions(snapshot))
-                if (!remoteVersions.TryGetValue(key, out var existing) || version > existing)
-                    remoteVersions[key] = version;
-        }
+        var remoteVersions = GetSnapshotOrderingVersions(local, remoteSnapshots);
 
-        var tombstones = local.Tombstones.ToDictionary(
+        // The merged list can contain several generations for the same file.
+        // Only the local generation can have an unchanged local row to suppress.
+        var reset = local.ReadingDataReset;
+        var tombstones = FilterReadingTombstones(local.Tombstones, reset).ToDictionary(
             tombstone => VersionKey(tombstone.EntityType, tombstone.Key),
             StringComparer.OrdinalIgnoreCase);
-        var previouslyObservedDeletions = BuildTombstoneIndex(previousLocal.Tombstones ?? []);
-        foreach (var remoteTombstone in remoteSnapshots.SelectMany(snapshot => snapshot.Tombstones ?? []))
+        var previouslyObservedDeletions = BuildTombstoneIndex(
+            FilterReadingTombstones(previousLocal.Tombstones ?? [], reset));
+        foreach (var remoteTombstone in FilterReadingTombstones(
+                     remoteSnapshots.SelectMany(snapshot => snapshot.Tombstones ?? []), reset))
         {
             var key = VersionKey(remoteTombstone.EntityType, remoteTombstone.Key);
             if (!unchangedKeys.Contains(key)) continue;
@@ -166,8 +160,9 @@ public sealed partial class S3SyncService : ISyncService
         var deletionVersions = MergeTombstones(
                 local.Tombstones,
                 remoteSnapshots.SelectMany(snapshot => snapshot.Tombstones ?? []))
-            .GroupBy(tombstone => VersionKey(tombstone.EntityType, tombstone.Key), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Max(item => item.DeletedAt), StringComparer.OrdinalIgnoreCase);
+            .Where(tombstone => tombstone.EntityType is "book" or "file")
+            .ToDictionary(tombstone => VersionKey(tombstone.EntityType, tombstone.Key),
+                tombstone => tombstone.DeletedAt, StringComparer.OrdinalIgnoreCase);
         var resolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var updatedBookVersions = new Dictionary<Guid, DateTimeOffset>();
         var updatedFileVersions = new Dictionary<Guid, DateTimeOffset>();

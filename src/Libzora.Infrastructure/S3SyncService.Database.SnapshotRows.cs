@@ -29,19 +29,11 @@ public sealed partial class S3SyncService
         UpdatedAt = ParseTimestamp(reader.GetString(14))
     };
 
-    private static void OverlayAnnotation(
-        S3SyncAnnotation annotation,
-        List<S3SyncAnnotation> annotations,
-        Dictionary<Guid, int> annotationIndex)
-    {
-        if (annotationIndex.TryGetValue(annotation.Id, out var index))
-            annotations[index] = annotation;
-        else
-        {
-            annotationIndex[annotation.Id] = annotations.Count;
-            annotations.Add(annotation);
-        }
-    }
+    // Compare only SQLite columns. The baseline also carries the sync version
+    // and any forward-compatible metadata, which do not live in SQLite.
+    private static bool AnnotationFieldsEqual(S3SyncAnnotation row, S3SyncAnnotation old) =>
+        row.CreatedAt.EqualsExact(old.CreatedAt) && row.UpdatedAt.EqualsExact(old.UpdatedAt)
+        && SameAnnotationPayload(row, old);
 
     private static S3SyncBook ReadBookRow(SqliteDataReader reader) => new()
     {
@@ -143,10 +135,8 @@ public sealed partial class S3SyncService
 
     /// <summary>
     /// Builds the post-merge converged view from the in-transaction baseline.
-    /// The per-book tables are small and scanned in full (merged rows can carry
-    /// old timestamps); annotations, the large table, are overlaid by the local
-    /// changes since the transaction start plus the remote IDs that were
-    /// actually downloaded.
+    /// A verified journal replays local and remote writes by key. Otherwise
+    /// scan the merged rows, including local imports with historic timestamps.
     /// </summary>
     private async Task<S3SyncSnapshot> CaptureConvergedSnapshotAsync(
         string deviceId,

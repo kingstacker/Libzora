@@ -12,7 +12,8 @@ internal sealed class GuardedSyncObjectStore(
     SyncProviderCapabilities capabilities,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
     bool retryThrottle = true)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncMultipartCleanupStore,
+      ISyncServerClockSource, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
 {
     private const int MaxRateLimitAttempts = 3;
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
@@ -47,6 +48,12 @@ internal sealed class GuardedSyncObjectStore(
 
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
     public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };
+    public bool SupportsMultipartCleanup => inner is ISyncMultipartCleanupStore { SupportsMultipartCleanup: true };
+
+    public Task<int> CleanupIncompleteMultipartUploadsAsync(string prefix, TimeSpan retention, CancellationToken cancellationToken) =>
+        inner is ISyncMultipartCleanupStore { SupportsMultipartCleanup: true } multipart
+            ? RetryAsync(ct => multipart.CleanupIncompleteMultipartUploadsAsync(prefix, retention, ct), cancellationToken)
+            : Task.FromResult(0);
 
     public Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken) =>
         inner is ISyncRevisionedCleanupStore revisioned

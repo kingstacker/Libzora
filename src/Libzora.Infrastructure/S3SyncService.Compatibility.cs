@@ -72,7 +72,9 @@ public sealed partial class S3SyncService
         // entities merely to carry data this reader does not understand.
         foreach (var entity in SyncEntities)
         {
-            var sourceRows = sources.SelectMany(entity.Rows)
+            var sourceRows = sources
+                .Where(source => source.ReadingDataReset == target.ReadingDataReset || !IsResetReadingEntity(entity.Type))
+                .SelectMany(entity.Rows)
                 .GroupBy(row => row.Key, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key,
                     group => group.OrderBy(row => row.Version).ToArray(), StringComparer.OrdinalIgnoreCase);
@@ -95,10 +97,10 @@ public sealed partial class S3SyncService
                             MergeOpaqueFields(file, oldFile, source.DeletedAt);
                 }
         var tombstones = sources.SelectMany(snapshot => snapshot.Tombstones)
-            .GroupBy(row => VersionKey(row.EntityType, row.Key))
+            .GroupBy(row => TombstoneVersionKey(row.EntityType, row.Key, row.ReadingDataResetId))
             .ToDictionary(group => group.Key, group => group.OrderBy(row => row.DeletedAt).ToArray());
         foreach (var row in target.Tombstones)
-            if (tombstones.TryGetValue(VersionKey(row.EntityType, row.Key), out var matches))
+            if (tombstones.TryGetValue(TombstoneVersionKey(row.EntityType, row.Key, row.ReadingDataResetId), out var matches))
                 foreach (var source in matches) MergeOpaqueFields(row, source, source.DeletedAt);
 
         foreach (var source in sources.Where(snapshot => snapshot.Settings is not null))

@@ -619,8 +619,14 @@ public partial class MainWindow
             var statusParts = new List<string>();
             if (hasItems)
                 statusParts.Add(T("共 {0} 项，恢复前请确认原文件位置没有同名文件。", LibraryTrashItems.Count));
-            if (pendingCloudPurges > 0)
-                statusParts.Add(T("有 {0} 项已永久删除，将在下次同步时释放云端文件。", pendingCloudPurges));
+            var settings = _s3SyncStoredSettings.Settings;
+            if (pendingCloudPurges > 0 && settings.Enabled && settings.HasChosenCustomProvider)
+            {
+                if (settings.Provider is SyncProvider.S3 or SyncProvider.WebDav)
+                    statusParts.Add(T("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。"));
+                else if (settings.Provider is SyncProvider.ICloud or SyncProvider.OfficialCloud)
+                    statusParts.Add(T("有 {0} 项已永久删除，将在下次同步时释放云端文件。", pendingCloudPurges));
+            }
             LibraryTrashStatusText.Text = string.Join(" ", statusParts);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)

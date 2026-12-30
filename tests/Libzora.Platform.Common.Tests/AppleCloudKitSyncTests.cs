@@ -134,6 +134,16 @@ public sealed class AppleCloudKitSyncTests
                         .ToArray();
                     return (0, JsonSerializer.Serialize(items));
                 }
+                case 11:
+                {
+                    using var request = JsonDocument.Parse(key!);
+                    Assert.Equal(DeviceKey, request.RootElement.GetProperty("key").GetString());
+                    Assert.Equal("", request.RootElement.GetProperty("tag").GetString());
+                    Assert.Equal(0, request.RootElement.GetProperty("groups").GetArrayLength());
+                    Assert.Equal("obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + DeviceKey), record);
+                    records[record!] = (DeviceKey, File.ReadAllBytes(path!), 1_734_400_000L);
+                    return (0, "created-tag");
+                }
                 case 8:
                 {
                     Assert.Null(record);
@@ -156,7 +166,7 @@ public sealed class AppleCloudKitSyncTests
                     if (!records.TryGetValue(record, out var item)) return (1, null);
                     Assert.False(File.Exists(path));
                     File.WriteAllBytes(path!, item.Data);
-                    return (0, null);
+                    return (0, "created-tag");
                 case 4:
                     zoneCreated = true;
                     records[record] = (key, File.ReadAllBytes(path!), 1_734_400_000L);
@@ -172,6 +182,9 @@ public sealed class AppleCloudKitSyncTests
         await sender.TestWriteAsync("regions/international/libzora/", default);
         Assert.Empty(await receiver.ListKeysAsync("regions/international/libzora/devices/", default));
         using var input = new MemoryStream([0xA1, 0x15]);
+        await Assert.ThrowsAsync<SyncConflictException>(() => sender.PutAsync(DeviceKey, input, "application/octet-stream", default));
+        await Assert.IsAssignableFrom<ISyncSnapshotReferencesStore>(sender)
+            .SetSnapshotReferencesAsync(DeviceKey, [], [], true, default);
         await sender.PutAsync(DeviceKey, input, "application/octet-stream", default);
         Assert.True(input.CanRead);
         var listed = await receiver.ListObjectsAsync("regions/international/libzora/devices/", default);

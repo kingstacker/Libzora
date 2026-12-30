@@ -124,6 +124,7 @@ public sealed partial class SqliteBookLibraryService
                 }
             }
 
+            using var pruning = new TrashFilePruning(_paths);
             try
             {
                 await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -162,6 +163,8 @@ public sealed partial class SqliteBookLibraryService
                     }
 
                     await RecordTerminalPurgeAsync(connection, transaction, entry, cancellationToken);
+                    if (entry.Kind == LibraryTrashItemKind.File && entry.BookFileId is { } fileId)
+                        await pruning.ApplyAsync(connection, transaction, new HashSet<Guid> { fileId }, cancellationToken);
                     await RecordTrashSyncDeletionAsync(connection, transaction, entry.Id, cancellationToken);
 
                     var delete = connection.CreateCommand();
@@ -170,6 +173,7 @@ public sealed partial class SqliteBookLibraryService
                     delete.Parameters.AddWithValue("$id", trashItemId.ToString());
                     await delete.ExecuteNonQueryAsync(cancellationToken);
                     await transaction.CommitAsync(cancellationToken);
+                    pruning.Commit();
                 }
                 catch
                 {
@@ -396,6 +400,15 @@ public sealed partial class SqliteBookLibraryService
             throw new InvalidOperationException("该书籍已被永久清理，无法恢复。");
         if (await BookExistsAsync(connection, book.Id, cancellationToken))
             throw new InvalidOperationException("同 ID 的书籍已经存在，无法恢复。");
+        // Older clients could persist a whole-book entry alongside a file purge.
+        // Recheck before moving the entire directory, even without another sync.
+        var purgedFiles = new HashSet<Guid>();
+        foreach (var file in book.Files)
+            if (await IsEntityTerminallyPurgedAsync(connection, "file", file.Id, cancellationToken))
+                purgedFiles.Add(file.Id);
+        using var pruning = new TrashFilePruning(_paths);
+        if (pruning.Filter(book, purgedFiles, entry.Id, entry.TrashPath, entry.OriginalPath) && book.Files.Count == 0)
+            throw new InvalidOperationException("该书籍或格式已被永久清理，无法恢复。");
         foreach (var file in book.Files)
         {
             if (await FindFileByHashAsync(connection, file.Sha256, cancellationToken) is not null)
@@ -411,6 +424,9 @@ public sealed partial class SqliteBookLibraryService
             ? null
             : ResolveDataPath(entry.TrashCoverPath);
         EnsureMoveTargetAvailable(targetDirectory);
+        if (IsValidSha256Hex(entry.CoverSha256) && (sourceCover is null || targetCover is null
+            || !string.Equals(await ComputeFileSha256LowerAsync(sourceCover, cancellationToken), entry.CoverSha256, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException(UiText.Get("回收站中的封面尚未下载或校验失败，请同步后重试。"));
         if (targetCover is not null) EnsureMoveTargetAvailable(targetCover);
 
         var directoryMoved = false;
@@ -420,7 +436,10 @@ public sealed partial class SqliteBookLibraryService
             if (sourceDirectory is not null && Directory.Exists(sourceDirectory))
                 directoryMoved = MovePath(sourceDirectory, targetDirectory);
             if (sourceCover is not null && targetCover is not null && File.Exists(sourceCover))
+            {
                 coverMoved = MovePath(sourceCover, targetCover);
+                book.CoverPath = entry.OriginalCoverPath;
+            }
             else if (targetCover is not null && !File.Exists(targetCover))
                 book.CoverPath = null;
             book.UpdatedAt = DateTimeOffset.UtcNow;
@@ -449,6 +468,7 @@ public sealed partial class SqliteBookLibraryService
                 await RecordTrashSyncDeletionAsync(connection, transaction, entry.Id, cancellationToken);
                 await DeleteTrashEntryAsync(connection, transaction, entry.Id, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
+                pruning.Commit();
             }
             catch
             {

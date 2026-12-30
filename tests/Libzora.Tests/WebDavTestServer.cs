@@ -41,7 +41,8 @@ internal sealed class WebDavTestServer
         var bytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken);
         var captured = new DavRequest(request.Method.Method, request.RequestUri!,
             request.Headers.Authorization?.ToString(), Header(request, "Depth"), Header(request, "Destination"),
-            Header(request, "Overwrite"), bytes, declaredLength, request.Content?.Headers.ContentType?.MediaType);
+            Header(request, "Overwrite"), bytes, declaredLength, request.Content?.Headers.ContentType?.MediaType,
+            Header(request, "If"), Header(request, "If-Match"), Header(request, "Range"));
         Requests.Enqueue(captured);
         cancellationToken.ThrowIfCancellationRequested();
         if (captured.Authorization != "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(Username + ":" + Password)))
@@ -113,7 +114,8 @@ internal sealed class WebDavTestServer
     public static HttpResponseMessage XmlResponse(string xml) => new(HttpStatusCode.MultiStatus) { Content = new StringContent(xml, Encoding.UTF8, "application/xml") };
 
     internal sealed record DavRequest(string Method, Uri Uri, string? Authorization, string? Depth,
-        string? Destination, string? Overwrite, byte[] Body, long? ContentLength, string? ContentType)
+        string? Destination, string? Overwrite, byte[] Body, long? ContentLength, string? ContentType,
+        string? If, string? IfMatch, string? Range)
     {
         public string Path => Uri.UnescapeDataString(Uri.AbsolutePath).TrimEnd('/');
     }

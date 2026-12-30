@@ -103,12 +103,43 @@ public sealed partial class S3SyncService : ISyncService
         return keys.Where(key => key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
+    // One plan per book and upload pass. Register every distinct body before
+    // starting workers. A filename is neither unique nor a transfer identity.
+    internal sealed class BookUploadPlan
+    {
+        private readonly Dictionary<string, (double Size, double Ratio)> _pending = new(StringComparer.OrdinalIgnoreCase);
+        private double _size;
+        private double _sent;
+        private bool _started;
+
+        public void Register(S3SyncBookFile file)
+        {
+            var size = Math.Max(1, file.Size);
+            if (_pending.TryAdd(file.Sha256 ?? string.Empty, (size, 0))) _size += size;
+        }
+
+        // Called under progressGate. A remote hit may close a started upload,
+        // but checking an entirely cached book must never create a badge.
+        public double? Update(string hash, long sent, long total, bool confirmed)
+        {
+            if (!_pending.TryGetValue(hash, out var body) || (!confirmed && total <= 0)) return null;
+            _started |= total > 0;
+            var ratio = confirmed ? 1d : Math.Clamp((double)sent / total, body.Ratio, 1);
+            _sent += body.Size * (ratio - body.Ratio);
+            if (confirmed) _pending.Remove(hash);
+            else _pending[hash] = (body.Size, ratio);
+            if (!_started) return null;
+            return _pending.Count == 0 ? 1d : Math.Min(0.99, _sent / _size);
+        }
+    }
+
     private async Task<(string? Warning, bool DeferSnapshot, Guid[] MissingBookIds, int Restored)> UploadLocalObjectsAsync(
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot snapshot,
         S3SyncState state,
         IReadOnlySet<string> remoteOnlyFileHashes,
+        IReadOnlySet<string> pendingAfterMerge,
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
@@ -122,11 +153,21 @@ public sealed partial class S3SyncService : ISyncService
         var invalid = new ConcurrentBag<string>();
         var unconfirmed = new ConcurrentBag<string>();
         var deferSnapshot = false;
+        var fileProgress = progress as IProgress<S3SyncFileProgress>;
+        var plans = new Dictionary<Guid, BookUploadPlan>();
+
+        void RegisterBody(S3SyncBookFile file)
+        {
+            if (fileProgress is null) return;
+            if (!plans.TryGetValue(file.BookId, out var plan)) plans[file.BookId] = plan = new();
+            plan.Register(file);
+        }
 
         foreach (var file in snapshot.Files)
         {
             if (!IsSha256(file.Sha256))
             {
+                RegisterBody(file);
                 deferSnapshot = true;
                 invalid.Add(UiText.Get("本地文件“{0}”缺少有效的 SHA-256 校验值，已跳过上传。", file.FileName));
                 continue;
@@ -136,14 +177,19 @@ public sealed partial class S3SyncService : ISyncService
             var path = ResolveDataPath(relativePath);
             if (path is null || !File.Exists(path))
             {
-                // A remote-only file is deliberately represented in the local
-                // database before its bytes arrive. Do not turn that expected
-                // absence into a failed upload warning.
-                if (remoteOnlyFileHashes.Contains(file.Sha256)) continue;
+                // Metadata-only sync never probes a remote-only body. When automatic
+                // downloads are enabled, a converged self snapshot is not a peer:
+                // fill any remaining holes from the live local rows instead. The
+                // merge already reported failed downloads; don't retry those twice.
+                if (remoteOnlyFileHashes.Contains(file.Sha256)
+                    && (!settings.DownloadBookFilesOnSync || settings.Provider == SyncProvider.OfficialCloud
+                        || pendingAfterMerge.Contains(file.Sha256))) continue;
+                RegisterBody(file);
                 unconfirmed.Add(file.Sha256);
                 missingBodies.Add(file);
                 continue;
             }
+            RegisterBody(file);
             if (!bookIdsByHash.TryGetValue(file.Sha256, out var ids))
                 bookIdsByHash[file.Sha256] = ids = [];
             ids.Add(file.BookId);
@@ -229,22 +275,30 @@ public sealed partial class S3SyncService : ISyncService
 
         var processed = 0;
         var progressGate = new object();
-        var fileProgress = progress as IProgress<S3SyncFileProgress>;
 
-        void ReportFile(S3SyncFileStage stage, string fileName, long bytes, Guid[]? bookIds = null,
-            long completedBytes = 0, long totalBytes = 0)
+        void ReportFile(string hash, S3SyncFileStage stage, string? fileName, long bytes, Guid[]? bookIds,
+            long completedBytes, long totalBytes)
         {
             lock (progressGate)
             {
-                if (fileProgress is null) return;
-                if (bookIds is { Length: > 0 } && totalBytes > 0)
-                {
-                    foreach (var bookId in bookIds)
-                        fileProgress.Report(new(stage, processed, objects.Count, fileName, bytes, bookId, completedBytes, totalBytes));
-                }
-                else
+                if (fileProgress is null || cancellationToken.IsCancellationRequested) return;
+                if (bookIds is not { Length: > 0 })
                 {
                     fileProgress.Report(new(stage, processed, objects.Count, fileName, bytes));
+                    return;
+                }
+                foreach (var bookId in bookIds)
+                {
+                    double? ratio = null;
+                    if (stage is S3SyncFileStage.Uploading or S3SyncFileStage.Checked)
+                    {
+                        ratio = plans[bookId].Update(hash, completedBytes, totalBytes, stage == S3SyncFileStage.Checked);
+                        if (ratio is null) continue;
+                    }
+                    fileProgress.Report(new(stage, processed, objects.Count, fileName, bytes, bookId, completedBytes, totalBytes)
+                    {
+                        BookUploadRatio = ratio
+                    });
                 }
             }
         }
@@ -264,7 +318,12 @@ public sealed partial class S3SyncService : ISyncService
                 try
                 {
                     confirmed.Add(await UploadObjectIfMissingAsync(client, settings, item, existingKeys,
-                        fileProgress is null ? null : ReportFile, token));
+                        fileProgress is null ? null : (stage, name, bytes, ids, sent, total) =>
+                            ReportFile(item.Hash, stage, name, bytes, ids, sent, total), token));
+                    // LIST/HEAD hits return without a transfer receipt. Complete their
+                    // slot only after success, without adding a fictitious upload log.
+                    if (fileProgress is not null && item.BookIds is { Length: > 0 } && !token.IsCancellationRequested)
+                        ReportFile(item.Hash, S3SyncFileStage.Checked, null, 0, item.BookIds, 0, 0);
                 }
                 catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
                 {
@@ -323,10 +382,12 @@ public sealed partial class S3SyncService : ISyncService
         foreach (var file in missingBodies)
         {
             if (absent.Contains(file.Sha256)) unavailable++;
-            else if (settings.Provider != SyncProvider.OfficialCloud || !settings.DownloadBookFilesOnSync) onDemand++;
+            else if (!settings.DownloadBookFilesOnSync) onDemand++;
             else if (await TryRestoreMissingBodyAsync(client, settings, snapshot, file, cancellationToken))
             {
                 restored++;
+                if (fileProgress is not null)
+                    ReportFile(file.Sha256, S3SyncFileStage.Checked, null, 0, [file.BookId], 0, 0);
                 continue;
             }
             else
@@ -406,7 +467,10 @@ public sealed partial class S3SyncService : ISyncService
             if (existingKeys is not null ? existingKeys.ContainsKey(candidate)
                 : await client.ExistsAsync(candidate, cancellationToken)) return true;
         }
-        return false;
+        if (settings.Provider == SyncProvider.OfficialCloud || settings.EncryptionKey.Length == 0) return false;
+        var legacy = await FindLegacyBlobKeyAsync(client, settings, hash, cancellationToken);
+        return legacy is not null && (ProviderCapabilities(settings).ReliableListing
+            || await client.ExistsAsync(legacy, cancellationToken));
     }
 
     private async Task<string> UploadObjectIfMissingAsync(
@@ -470,8 +534,10 @@ public sealed partial class S3SyncService : ISyncService
             {
                 var plainTotal = Math.Max(1, input.Length);
                 report?.Invoke(S3SyncFileStage.Encrypting, fileName, 0, item.BookIds, 0, plainTotal);
+                string? ciphertextHash = null;
                 if (settings.Provider == SyncProvider.S3 && RequiresMultipartCiphertext(input.Length))
-                    checkpoint = await StageMultipartCiphertextAsync(input, settings, key, actualHash, cancellationToken);
+                    (checkpoint, ciphertextHash) = await StageVerifiedMultipartCiphertextAsync(
+                        input, settings, key, actualHash, cancellationToken);
                 else
                 {
                     temporaryEncryptedPath = Path.Combine(Path.GetTempPath(), $"libzora-sync-{Guid.NewGuid():N}.bin");
@@ -482,25 +548,33 @@ public sealed partial class S3SyncService : ISyncService
                 var encryptedTotal = Math.Max(1, encrypted.Length);
                 var encryptHead = Math.Max(1, encryptedTotal / 20);
                 report?.Invoke(S3SyncFileStage.Uploading, fileName, encrypted.Length, item.BookIds, encryptHead, encryptedTotal);
+                var lastUploaded = encryptHead;
                 void ReportEncryptedBytes(long sent, long total)
                 {
                     var effectiveTotal = Math.Max(1, total);
                     var clamped = Math.Clamp(sent, 0, effectiveTotal);
-                    // Reserve the first 5% for local encryption and map network upload across 5%..99%.
                     var scaled = encryptHead + (long)((effectiveTotal - encryptHead) * ((double)clamped / effectiveTotal));
+                    if (checkpoint is not null)
+                    {
+                        // S3 can rewind for a part retry or restart. Reserve completion
+                        // for the successful commit, even if all bytes were read.
+                        scaled = Math.Min(scaled, encryptedTotal - encryptedTotal / 100);
+                        if (scaled <= lastUploaded) return;
+                        lastUploaded = scaled;
+                    }
                     report?.Invoke(S3SyncFileStage.Uploading, fileName, encrypted.Length, item.BookIds, Math.Min(scaled, effectiveTotal), effectiveTotal);
                 }
                 if (report is not null && item.BookIds is { Length: > 0 } && settings.Provider != SyncProvider.OfficialCloud)
                 {
                     await using var tracked = new SyncProgressReadStream(encrypted, encryptedTotal, ReportEncryptedBytes);
-                    await client.PutAsync(key, tracked, item.ContentType, cancellationToken);
+                    await client.PutAsync(key, tracked, item.ContentType, cancellationToken, ciphertextHash);
                 }
                 else
                 {
                     using var byteScope = report is not null && item.BookIds is { Length: > 0 }
                         ? SyncByteProgressScope.Enter(ReportEncryptedBytes)
                         : null;
-                    await client.PutAsync(key, encrypted, item.ContentType, cancellationToken);
+                    await client.PutAsync(key, encrypted, item.ContentType, cancellationToken, ciphertextHash);
                 }
                 report?.Invoke(S3SyncFileStage.Checked, fileName, encrypted.Length, item.BookIds, encryptedTotal, encryptedTotal);
             }
@@ -540,7 +614,11 @@ public sealed partial class S3SyncService : ISyncService
     // Keep only complete, verified ciphertext outside the portable library. The
     // S3 multipart state compares its digest and can reuse previously sent parts.
     internal async Task<string> StageMultipartCiphertextAsync(Stream input, S3SyncSettings settings,
-        string key, string sourceHash, CancellationToken token)
+        string key, string sourceHash, CancellationToken token) =>
+        (await StageVerifiedMultipartCiphertextAsync(input, settings, key, sourceHash, token)).Path;
+
+    private async Task<(string Path, string Sha256)> StageVerifiedMultipartCiphertextAsync(Stream input,
+        S3SyncSettings settings, string key, string sourceHash, CancellationToken token)
     {
         var folder = Path.Combine(_paths.Root, "s3-upload-cache");
         Directory.CreateDirectory(folder);
@@ -551,7 +629,7 @@ public sealed partial class S3SyncService : ISyncService
             await using (var saved = File.OpenRead(path))
             {
                 var hash = Convert.ToHexString(await SHA256.HashDataAsync(saved, token));
-                if (Path.GetFileName(path) == $"{stem}-{hash}.bin") return path;
+                if (Path.GetFileName(path) == $"{stem}-{hash}.bin") return (path, hash);
             }
             TryDeleteTemporaryFile(path);
         }
@@ -567,7 +645,7 @@ public sealed partial class S3SyncService : ISyncService
                 hash = Convert.ToHexString(await SHA256.HashDataAsync(saved, token));
             var destination = Path.Combine(folder, $"{stem}-{hash}.bin");
             File.Move(temp, destination);
-            return destination;
+            return (destination, hash);
         }
         finally { TryDeleteTemporaryFile(temp); }
     }
@@ -616,22 +694,46 @@ public sealed partial class S3SyncService : ISyncService
         if (client is IOfficialCloudDeltaStore hints && publicationState is not null)
             hints.SuggestSnapshotReferences(publicationState.KnownUploadedBlobKeys
                 .Concat((head?.Segments ?? []).Select(segment => segment.Key)));
-        if (client is ISyncSnapshotReferencesStore registry)
-            await registry.SetSnapshotReferencesAsync(SnapshotKey(settings, snapshot.DeviceId),
-                CollectReferencedBlobKeys(settings, [snapshot]).Order(StringComparer.Ordinal).ToArray(),
-                snapshot.Files.Concat((snapshot.TrashItems ?? []).SelectMany(item => (IEnumerable<S3SyncBookFile>?)item.Files ??
-                    (item.File is null ? Array.Empty<S3SyncBookFile>() : new[] { item.File })))
-                    .Where(file => IsSha256(file.Sha256)).Select(file => file.Sha256).Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Select(hash => BlobKeys(settings, hash).ToArray())
-                    .Concat((head?.Segments ?? []).Select(segment => new[] { segment.Key })).ToArray(),
-                allowReclamation && !HasForwardCompatibleData(snapshot), cancellationToken);
+        var registry = client as ISyncSnapshotReferencesStore;
+        var compatible = allowReclamation && !HasForwardCompatibleData(snapshot);
+        string[] references = [], hashes = [];
+        string[][] groups = [];
+        if (registry is not null)
+        {
+            references = CollectReferencedBlobKeys(settings, [snapshot]).Order(StringComparer.Ordinal).ToArray();
+            hashes = snapshot.Files.Concat((snapshot.TrashItems ?? []).SelectMany(item => item.Files ?? []))
+                .Concat((snapshot.TrashItems ?? []).Select(item => item.File).OfType<S3SyncBookFile>())
+                .Where(file => IsSha256(file.Sha256)).Select(file => file.Sha256).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            groups = hashes.Select(hash => BlobKeys(settings, hash).ToArray())
+                .Concat((head?.Segments ?? []).Select(segment => new[] { segment.Key })).ToArray();
+            await registry.SetSnapshotReferencesAsync(key, references, groups, compatible, cancellationToken);
+        }
         var compressed = await CompressSnapshotAsync(head is null ? snapshot : DeltaEnvelope(head), cancellationToken);
         var payload = settings.EncryptionKey.Length == 0
             ? compressed
             : ProtectPayloadForSync(compressed, settings.EncryptionKey);
         EnsureSnapshotSize(payload.Length);
         using var stream = new MemoryStream(payload, writable: false);
-        await client.PutAsync(SnapshotKey(settings, snapshot.DeviceId), stream,
-            "application/octet-stream", cancellationToken);
+        try
+        {
+            await client.PutAsync(key, stream, "application/octet-stream", cancellationToken);
+        }
+        catch (SyncConflictException error) when (settings.Provider == SyncProvider.ICloud && registry is not null
+            && error.InnerException is SyncObjectNotFoundException)
+        {
+            // Only a missing required group warrants legacy discovery. Never
+            // guess a hash path, download on-demand bodies, or relax the CAS.
+            var foundLegacy = false;
+            for (var i = 0; i < hashes.Length; i++)
+                if (await FindLegacyBlobKeyAsync(client, settings, hashes[i], cancellationToken) is { } listed)
+                {
+                    groups[i] = [.. groups[i], listed];
+                    foundLegacy = true;
+                }
+            if (!foundLegacy) throw;
+            await registry.SetSnapshotReferencesAsync(key, references, groups, compatible, cancellationToken);
+            stream.Position = 0;
+            await client.PutAsync(key, stream, "application/octet-stream", cancellationToken);
+        }
     }
 }

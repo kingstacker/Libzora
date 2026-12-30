@@ -240,7 +240,11 @@ public enum S3SyncFileStage { Checked, CheckingCloud, Verifying, Encrypting, Upl
 /// <summary>Progress through local file checks, uploads and downloads, including files already in the cloud.</summary>
 public sealed record S3SyncFileProgress(
     S3SyncFileStage Stage, int Completed, int Total, string? FileName = null, long Bytes = 0,
-    Guid? BookId = null, long CompletedBytes = 0, long TotalBytes = 0);
+    Guid? BookId = null, long CompletedBytes = 0, long TotalBytes = 0)
+{
+    /// <summary>Byte-weighted progress across distinct bodies of this book. Only confirmed uploads or remote hits can reach 1.</summary>
+    public double? BookUploadRatio { get; init; }
+}
 
 /// <summary>
 /// Reported immediately after remote snapshots and settings have been merged

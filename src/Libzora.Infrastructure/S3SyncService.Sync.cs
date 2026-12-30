@@ -172,6 +172,14 @@ public sealed partial class S3SyncService : ISyncService
                     null);
             }
 
+            // A restored profile can share a device ID with a newer remote view.
+            // S3 pins the LIST ETag for conditional writes. WebDAV and CloudKit
+            // need a live read, even when a local baseline exists.
+            var ownVersion = GetOwnSnapshotVersion(normalized, snapshotObjects, deviceId);
+            var skipOwnSnapshot = state.LastUploadedSnapshot is not null
+                && (normalized.Provider == SyncProvider.OfficialCloud
+                    ? !pendingDownloads && deltaRun?.ReadOwn != true
+                    : ownVersion is not null && state.VerifiedOwnSnapshotVersion == ownVersion);
             // Validate remote encryption before uploading any local bytes.
             progress?.Report(UiText.Get("正在读取其他设备的同步快照…"));
             var remoteSnapshots = await DownloadRemoteSnapshotsAsync(
@@ -180,12 +188,25 @@ public sealed partial class S3SyncService : ISyncService
                 snapshotObjects,
                 storageIdentity,
                 deviceId,
-                state.LastUploadedSnapshot is not null && !pendingDownloads && deltaRun?.ReadOwn != true,
+                skipOwnSnapshot,
                 progress,
                 cancellationToken);
             if (deltaRun is null && remoteSnapshots.Any(snapshot => snapshot.PublishedDeltaHead is not null))
                 throw new InvalidDataException("Cloud delta downgrade refused.");
             ValidateDeltaFeed(deltaRun, remoteSnapshots, deviceId);
+            S3SyncSnapshot? divergentOwn = null;
+            if (normalized.Provider != SyncProvider.OfficialCloud && ownSnapshotPresent && !skipOwnSnapshot)
+            {
+                var own = remoteSnapshots.Single(snapshot => snapshot.DeviceId == deviceId);
+                // Compare content, not capture time: idle captures advance the local
+                // watermark without republishing. Replaying our unchanged view as
+                // a peer can undo a local deletion or a deferred progress edit.
+                if (state.LastUploadedSnapshot is { } baseline && SnapshotContentHash(own)
+                    == (state.LastSnapshotContentHash ?? SnapshotContentHash(baseline)))
+                    remoteSnapshots.Remove(own);
+                else
+                    divergentOwn = own;
+            }
             var hasUnknownSyncData = HasForwardCompatibleData(local) || remoteSnapshots.Any(HasForwardCompatibleData)
                 || state.LastUploadedSnapshot is { } oldSnapshot && HasForwardCompatibleData(oldSnapshot);
             // Only reuse the database merge after authenticating every peer.
@@ -326,7 +347,7 @@ public sealed partial class S3SyncService : ISyncService
             var finalSnapshot = await CaptureConvergedSnapshotAsync(
                 deviceId, local.Tombstones, convergedBase, remoteAnnotationIds,
                 databaseResult.ConsolidatedDuplicates, cancellationToken);
-            ApplyDeferredReadingProgress(finalSnapshot, state.LastUploadedSnapshot, deferredProgressBookFileId);
+            ApplyDeferredReadingProgress(finalSnapshot, divergentOwn ?? state.LastUploadedSnapshot, deferredProgressBookFileId);
             // Preserve the exact winning versions; only edits made after the
             // merge receive new stamps during this final capture.
             StampLocalSettings(finalSnapshot.Settings!, mergedSettings, deviceId);
@@ -357,6 +378,9 @@ public sealed partial class S3SyncService : ISyncService
                 await SaveStateMetadataOnlyAsync(state, cancellationToken);
             }
 
+            if (normalized.Provider == SyncProvider.OfficialCloud)
+                await PreflightCloudReferencesAsync(client, normalized, finalSnapshot, cancellationToken);
+
             if (deltaRun is not null && ownSnapshotPresent && state.LastUploadedSnapshot is { } priorView)
             {
                 var oldBooks = priorView.Books.Select(book => book.Id).ToHashSet();
@@ -377,7 +401,8 @@ public sealed partial class S3SyncService : ISyncService
             // Writes after capture remain outside the saved local baseline.
             progress?.Report(UiText.Get("正在上传本地书籍文件…"));
             var (uploadWarning, deferSnapshot, missingBookIds, restored) = await UploadLocalObjectsAsync(
-                client, normalized, finalSnapshot, state, remoteOnlyFileHashes, progress, cancellationToken);
+                client, normalized, finalSnapshot, state, remoteOnlyFileHashes,
+                databaseResult.RemoteOnlyFileHashes, progress, cancellationToken);
             if (deferSnapshot)
             {
                 state.LastRemoteSnapshotsFingerprint = null;
@@ -386,10 +411,12 @@ public sealed partial class S3SyncService : ISyncService
             }
 
             var contentHash = SnapshotContentHash(finalSnapshot);
-            if (deltaRun?.NeedsCheckpoint != true && ownSnapshotPresent && state.LastSnapshotContentHash == contentHash
+            if (deltaRun?.NeedsCheckpoint != true && ownSnapshotPresent && divergentOwn is null
+                && state.LastSnapshotContentHash == contentHash
                 && state.LastSnapshotUploadAt is { } published && DateTimeOffset.UtcNow - published < SnapshotRepublishInterval)
             {
                 // Same content as the published copy: keep its timestamp so other devices can reuse their cache.
+                state.VerifiedOwnSnapshotVersion = ownVersion;
                 progress?.Report(UiText.Get("同步快照没有变化，跳过上传。"));
             }
             else
@@ -419,6 +446,8 @@ public sealed partial class S3SyncService : ISyncService
                     await SaveStateMetadataOnlyAsync(state, CancellationToken.None);
                     throw;
                 }
+                // The LIST version preceded this PUT and cannot attest its result.
+                state.VerifiedOwnSnapshotVersion = null;
                 state.LastSnapshotContentHash = finalSnapshot.PublishedDeltaHead?.ContentHash ?? contentHash;
                 state.LastSnapshotUploadAt = DateTimeOffset.UtcNow;
             }
@@ -492,6 +521,7 @@ public sealed partial class S3SyncService : ISyncService
                 TryDeleteTemporaryFile(DeltaOutboxPath(publishedHead.Scope, deviceId));
 
             string? cleanupWarning = null;
+            string? retentionNotice = null;
             try
             {
                 cleanupWarning = hasUnknownSyncData ? null : await CleanupRemoteStorageAsync(
@@ -502,7 +532,8 @@ public sealed partial class S3SyncService : ISyncService
                     finalSnapshot,
                     state,
                     remoteSnapshots,
-                    cancellationToken);
+                    cancellationToken,
+                    reportRetention: notice => retentionNotice = notice);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -517,14 +548,13 @@ public sealed partial class S3SyncService : ISyncService
             // Cleanup only mutates the persisted state in its rare snapshot
             // compaction path, which saves on its own. Re-saving the whole
             // snapshot here doubled the state write for every normal sync.
-            var completed = BuildResult(cleanupWarning);
-            return completed;
+            return BuildResult(cleanupWarning, retentionNotice);
 
-            S3SyncResult BuildResult(string? cleanupWarning)
+            S3SyncResult BuildResult(string? cleanupWarning, string? notice = null)
             {
                 var warning = string.Join(
                     " ",
-                    new[] { uploadWarning, databaseResult.Warning, cleanupWarning }
+                    new[] { uploadWarning, databaseResult.Warning, cleanupWarning, notice }
                         .Where(message => !string.IsNullOrWhiteSpace(message)));
                 return new S3SyncResult(
                     remoteSnapshots
@@ -608,6 +638,18 @@ public sealed partial class S3SyncService : ISyncService
         }
     }
 
+    private string? GetOwnSnapshotVersion(S3SyncSettings settings,
+        IReadOnlyList<SyncObjectMetadata> objects, string deviceId)
+    {
+        if (settings.Provider == SyncProvider.OfficialCloud) return null;
+        var own = objects.Where(item => IsSnapshotKeyForDevice(item.Key, settings, deviceId)).ToArray();
+        if (own.Length > 1) throw new InvalidDataException("Ambiguous sync snapshot identity.");
+        if (settings.Provider != SyncProvider.S3 || own.Length == 0 || own[0].Key != SnapshotKey(settings, deviceId)
+            || ProviderCapabilities(settings) is not { ReliableListing: true, ReliableLastModified: true }) return null;
+        return S3SyncObjectStore.StrongSnapshotETag(own[0].ETag) is not null
+            ? FingerprintSnapshotObjects(own) : null;
+    }
+
     private string? ComputeRemoteSnapshotsFingerprint(
         IReadOnlyList<SyncObjectMetadata> snapshotObjects,
         S3SyncSettings settings,
@@ -617,12 +659,15 @@ public sealed partial class S3SyncService : ISyncService
         if (!capabilities.ReliableListing || !capabilities.ReliableLastModified)
             return null;
 
-        var peerObjects = snapshotObjects
+        return FingerprintSnapshotObjects(snapshotObjects
             .Where(item => !IsSnapshotKeyForDevice(item.Key, settings, localDeviceId))
-            .OrderBy(item => item.Key, StringComparer.Ordinal)
-            .ToArray();
+            .OrderBy(item => item.Key, StringComparer.Ordinal));
+    }
+
+    private static string? FingerprintSnapshotObjects(IEnumerable<SyncObjectMetadata> objects)
+    {
         var builder = new StringBuilder();
-        foreach (var item in peerObjects)
+        foreach (var item in objects)
         {
             if (!item.HasVersion || item.LastModified is not { } modified)
                 return null;
@@ -645,7 +690,11 @@ public sealed partial class S3SyncService : ISyncService
         if (deferredBookFileId is not { } fileId || fileId == Guid.Empty)
             return;
         snapshot.Progress.RemoveAll(item => item.BookFileId == fileId);
-        var baselineProgress = previousBaseline?.Progress.FirstOrDefault(item => item.BookFileId == fileId);
+        // A local reset or one adopted during merge invalidates the held position.
+        // Keep deferring the new position until the reader exits.
+        if (previousBaseline is null || snapshot.ReadingDataReset != previousBaseline.ReadingDataReset)
+            return;
+        var baselineProgress = previousBaseline.Progress.FirstOrDefault(item => item.BookFileId == fileId);
         if (baselineProgress is not null)
             snapshot.Progress.Add(baselineProgress);
     }

@@ -106,8 +106,11 @@ public sealed partial class SettingsTests
     [InlineData(true)]
     public Task ClosingReaderDuringSyncFlushesProgressAndQueuesOneFollowUp(bool pendingRemoteChange) => Run(async () =>
     {
+        // Bootstrap the isolated international modules first. Production rejects
+        // injecting an externally created library/sync service across regions.
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         var sync = new PortableSyncService();
-        await using var scope = await TestWindow.Create(syncService: sync, initialAccountRegion: AccountRegion.International);
+        scope.Set("_s3SyncService", sync);
         scope.Get<Avalonia.Controls.ToggleSwitch>("NetworkEnabledCheck").IsChecked = true;
         Assert.True(await scope.Call<Task<bool>>("FlushAppSettingsAsync"));
         sync.StoredSettings = new("test-device", new S3SyncSettings

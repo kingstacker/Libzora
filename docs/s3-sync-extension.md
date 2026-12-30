@@ -74,6 +74,10 @@ S3 / WebDAV 与 Apple 平台的 [iCloud](icloud-sync.md) 复用 v6 快照、加�
 
 同步引擎只依赖公开的 `ISyncObjectStore`，快照捕获、字段合并、删除推断、加密和内容寻址对象都由引擎负责。存储适配器只做传输：列出、读取（可含 Range）、原子写入、幂等删除和写入探测。新增网盘或对象存储时，不要在其适配器内合并快照或根据对象缺失推断业务删除。
 
+有本地基线不代表云端同设备快照未变。S3 只能复用已验证且强 ETag、长度与修改时间均未变的本机版本；WebDAV 和 CloudKit 每次读取本机快照，分歧时先验证再合并。WebDAV 使用 `Overwrite: F` 保护新建，已有强 ETag 时使用指向目标 URI 的 `If` 条件。没有强 ETag 的旧 WebDAV 服务无法保证读后至覆盖之间的并发保护。对象目录枚举受限时可退回 HEAD，但不能把截断的设备快照目录当作完整列表。
+
+回收远端共享对象需要全库版本条件，普通 S3 / WebDAV 仅传播逻辑删除并提示保留远端文件，不因该能力限制反复报告同步失败。S3 过期的未完成分片可独立维护，须经 `ISyncMultipartCleanupStore` 及区域包装器转发，仅处理当前存储空间的待处理记录。
+
 各提供方通过 `ISyncProviderFactory` 注册：
 
 1. 实现 `ISyncObjectStore`，并满足接口文档中的约定：列表必须完整，否则抛出 `SyncListingUnavailableException`；`PutAsync` 不得暴露半写对象；`DeleteAsync` 对不存在的键视为成功；不支持 Range 时退回完整读取。

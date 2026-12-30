@@ -82,6 +82,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         var directory = OperationDirectory(operationId);
         using var lease = OpenLease(directory);
         var manifest = await ReadManifestAsync(directory, scope, operationId, key, createOnly, ifMatch, token);
+        CheckPartLease(manifest);
         // Payload lives in the app-private cache, outside backups; no supplied
         // file path, account ID, raw key, conditional ETag or ticket is persisted.
         try
@@ -91,7 +92,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                 var preferredPartBytes = SelectPreferredPartBytes(manifest.Bytes);
                 var hashes = await HashCiphertextAsync(file, manifest.Bytes, preferredPartBytes, token);
                 if (!CryptographicOperations.FixedTimeEquals(hashes.Digest, Convert.FromHexString(manifest.CipherSha256)))
-                    throw InvalidPayload();
+                    throw new DamagedCiphertextException();
 
                 var ready = await ReadCapabilityAsync(scope, token);
                 if (manifest.Bytes > ready)
@@ -116,6 +117,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                     if (deltaCommit is not null)
                         manifest = manifest with { DeltaCommitFingerprint = CloudWorkerResume.CommitFingerprint(deltaCommit) };
                     state = await RecoverInitializationAsync(scope, directory, manifest, key, createOnly, ifMatch, preferredPartBytes, token);
+                    manifest = manifest with { UploadId = state.UploadId };
                 }
                 // Snapshot references belong to the server upload row, not the client operation ID.
                 // Register only while the upload is still pending and before publishing it.
@@ -128,7 +130,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                     {
                         hashes = await HashCiphertextAsync(file, manifest.Bytes, activePartBytes, token);
                         if (!CryptographicOperations.FixedTimeEquals(hashes.Digest, Convert.FromHexString(manifest.CipherSha256)))
-                            throw InvalidPayload();
+                            throw new DamagedCiphertextException();
                     }
                     var missing = Enumerable.Range(1, state.PartCount).Except(state.CompletedParts!).ToArray();
                     if (state.State == "completing" && missing.Length > 0)
@@ -175,6 +177,21 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
             }
             DiscardContents(directory);
         }
+        catch (CloudPartLeaseException busy)
+        {
+            // This lease is upload-local, not an account quota. A new sync (even
+            // after relaunch) must not issue another ticket or abort it too soon.
+            var until = _clock.GetUtcNow() + busy.RetryAfter;
+            await SaveManifestAsync(directory, manifest with { PartRetryAt = until }, token);
+            throw;
+        }
+        catch (DamagedCiphertextException) when (createOnly && OfficialCloudQaObjectStore.IsImmutableBlob(key))
+        {
+            // Keep the lease across verification and retirement. Never interpret
+            // a malformed server response or a local sharing error as corruption.
+            var published = await AbortLockedAsync(scope, directory, manifest, key, createOnly, ifMatch, token);
+            if (published is null) throw new CloudUploadTerminatedException();
+        }
         catch (CloudObjectAlreadyExistsException) when (createOnly && OfficialCloudQaObjectStore.IsImmutableBlob(key))
         {
             // A concurrent creator published the same immutable content-addressed blob.
@@ -202,7 +219,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
             // original verified spool hash before requesting a short-lived ticket.
             await FillSliceAsync(file, buffer.AsMemory(0, count), offset, token);
             if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(buffer.AsSpan(0, count)), expectedPartHash))
-                throw InvalidPayload();
+                throw new DamagedCiphertextException();
 
             for (var attempt = 0; ; attempt++)
             {
@@ -214,6 +231,10 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                         attempt == 0 ? inlineGrant : null, token);
                     return;
                 }
+                catch (CloudPartLeaseException busy) when (attempt < 2 && busy.RetryAfter <= TimeSpan.FromSeconds(5))
+                {
+                    await Task.Delay(busy.RetryAfter, _clock, token);
+                }
                 catch (TransientUploadException error) when (attempt < 2 && !token.IsCancellationRequested)
                 {
                     if (error.RetryAfter is { } delay)
@@ -222,15 +243,15 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                         await Task.Delay(delay, _clock, token);
                     }
                     else MarkLinkSlow();
-                    var progress = await StatusAsync(scope, uploadId, bytes, token);
-                    if (progress.CompletedParts!.Contains(number))
-                    {
-                        onPartBytesSent(count);
-                        return;
-                    }
-                    if (progress.State != "pending") throw InvalidWire();
-                    await Task.Delay(TimeSpan.FromMilliseconds(attempt == 0 ? 300 : 1500), token);
                 }
+                var progress = await StatusAsync(scope, uploadId, bytes, token);
+                if (progress.CompletedParts!.Contains(number))
+                {
+                    onPartBytesSent(count);
+                    return;
+                }
+                if (progress.State != "pending") throw InvalidWire();
+                await Task.Delay(TimeSpan.FromMilliseconds(attempt == 0 ? 300 : 1500), token);
             }
         }
         finally
@@ -252,7 +273,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         {
             using var ticketReply = await ControlAsync(scope, HttpMethod.Post, "uploads/part",
                 EncodeControl(new CloudWorkerPartRequest(uploadId, number), CloudWorkerJson.Default.CloudWorkerPartRequest), token);
-            RequireStatus(ticketReply);
+            RequireStatus(ticketReply, uploadingPart: true);
             if (ticketReply.StatusCode != HttpStatusCode.OK) throw InvalidWire();
             grant = await AccountService.ReadOfficialCloudUploadControlAsync(ticketReply, CloudWorkerJson.Default.CloudWorkerGrant, token);
         }
@@ -275,7 +296,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
                     synthetic.Headers.TryAddWithoutValidation("X-Libzora-Error", result.ErrorCode);
                 if (result.RetryAfter is { } retryAfter && retryAfter >= TimeSpan.Zero)
                     synthetic.Headers.RetryAfter = new(retryAfter);
-                RequireStatus(synthetic);
+                RequireStatus(synthetic, uploadingPart: true);
                 if (synthetic.StatusCode != HttpStatusCode.NoContent) throw InvalidWire();
                 RecordTransferThroughput(count, System.Diagnostics.Stopwatch.GetElapsedTime(started));
                 return;
@@ -321,7 +342,7 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
         try
         {
             using var response = await _worker.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, partTimeout.Token);
-            RequireStatus(response);
+            RequireStatus(response, uploadingPart: true);
             if (response.StatusCode != HttpStatusCode.NoContent) throw InvalidWire();
             RecordTransferThroughput(count, System.Diagnostics.Stopwatch.GetElapsedTime(started));
         }
@@ -469,6 +490,14 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
 
     public void Dispose() => _worker.Dispose();
 
+    private void CheckPartLease(CloudWorkerResume manifest)
+    {
+        if (manifest.PartRetryAt is not { } until) return;
+        var remaining = until - _clock.GetUtcNow();
+        if (remaining > TimeSpan.Zero) throw new CloudPartLeaseException(remaining);
+    }
+
+    private sealed class DamagedCiphertextException() : IOException("Official cloud ciphertext no longer matches its local checkpoint.");
     private static InvalidDataException InvalidWire() => new("Invalid official cloud upload response.");
     private static InvalidDataException InvalidPayload() => new("Official cloud ciphertext no longer matches its local checkpoint.");
     internal static bool IsTransientServiceError(IOException error) => error is TransientUploadException;
@@ -476,6 +505,12 @@ internal sealed partial class OfficialCloudWorkerUpload : IDisposable
     {
         internal TimeSpan? RetryAfter { get; } = retryAfter;
     }
+}
+
+internal sealed class CloudPartLeaseException(TimeSpan retryAfter)
+    : IOException(UiText.Get("官方云同步暂时繁忙，请在 {0} 秒后重试。", Math.Max(1, Math.Ceiling(retryAfter.TotalSeconds))))
+{
+    internal TimeSpan RetryAfter { get; } = retryAfter;
 }
 
 internal sealed class CloudUploadTerminatedException() : IOException("Official cloud upload checkpoint expired.");

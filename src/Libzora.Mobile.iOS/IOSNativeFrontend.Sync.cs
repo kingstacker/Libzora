@@ -192,12 +192,12 @@ internal sealed partial class IOSNativeFrontend
             double? fileProgress = progress.TotalBytes > 0
                 ? Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d)
                 : null;
-            if (progress.BookId is { } bookId && fileProgress is { } ratio)
+            if (progress.BookId is { } bookId)
             {
                 if (_uploads.Update(progress) is { } upload)
                     Publish(Data(("type", "bookSyncProgress"), ("sessionId", runId), ("bookId", bookId.ToString()),
                         ("direction", "upload"), ("progress", upload.Ratio), ("status", upload.Confirmed ? "uploaded" : "uploading")));
-                else if (progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded)
+                else if (fileProgress is { } ratio && progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded)
                     Publish(Data(("type", "bookSyncProgress"), ("sessionId", runId), ("bookId", bookId.ToString()),
                         ("direction", "download"), ("progress", ratio)));
             }

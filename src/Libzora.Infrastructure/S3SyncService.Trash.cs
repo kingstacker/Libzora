@@ -275,20 +275,14 @@ public sealed partial class S3SyncService
                     .Select(file => file.Id)
                     .ToHashSet();
                 snapshot.Files.RemoveAll(file => droppedFiles.Contains(file.Id));
-                if (droppedFiles.Count > 0)
+                if (droppedFiles.Count > 0 || purgedFiles.Count > 0)
                 {
-                    snapshot.Progress.RemoveAll(item => droppedFiles.Contains(item.BookFileId));
-                    snapshot.Bookmarks.RemoveAll(item => droppedFiles.Contains(item.BookFileId));
-                    snapshot.Layouts.RemoveAll(item => droppedFiles.Contains(item.BookFileId));
+                    bool Dropped(Guid id) => droppedFiles.Contains(id) || purgedFiles.Contains(id);
+                    snapshot.Progress.RemoveAll(item => Dropped(item.BookFileId));
+                    snapshot.Bookmarks.RemoveAll(item => Dropped(item.BookFileId));
+                    snapshot.Layouts.RemoveAll(item => Dropped(item.BookFileId));
                 }
-                if (snapshot.TrashItems is { Length: > 0 })
-                {
-                    var remainingTrash = snapshot.TrashItems
-                        .Where(item => !purgedBooks.Contains(item.BookId)
-                            && (!item.BookFileId.HasValue || !purgedFiles.Contains(item.BookFileId.Value)))
-                        .ToArray();
-                    snapshot.TrashItems = remainingTrash.Length == 0 ? null : remainingTrash;
-                }
+                FilterPurgedTrash(snapshot, purgedBooks, purgedFiles);
             }
         }
     }
@@ -299,6 +293,7 @@ public sealed partial class S3SyncService
         S3SyncSnapshot currentLocal,
         IReadOnlyCollection<S3SyncTerminalPurge> terminalPurges,
         IReadOnlyList<S3SyncSnapshot> remoteSnapshots,
+        SqliteBookLibraryService.TrashFilePruning pruning,
         IReadOnlyDictionary<string, S3SyncTombstone> tombstoneIndex,
         ISet<string> remoteOnlyFileHashes,
         ICollection<string> pathsToDelete,
@@ -321,7 +316,11 @@ public sealed partial class S3SyncService
         if (purgedBooks.Count > 0)
             changed |= await DeletePurgedBooksLocallyAsync(connection, transaction, purgedBooks, pathsToDelete, cancellationToken);
         if (purgedFiles.Count > 0)
+        {
             changed |= await DeletePurgedFilesLocallyAsync(connection, transaction, purgedFiles, pathsToDelete, cancellationToken);
+            changed |= await pruning.ApplyAsync(connection, transaction, purgedFiles, cancellationToken);
+            foreach (var path in pruning.StagedPaths) pathsToDelete.Add(path);
+        }
 
         if (await TableExistsAsync(connection, transaction, "LibraryTrash", cancellationToken))
             changed |= await MergeTrashEntriesAsync(connection, transaction, currentLocal, remoteSnapshots,
@@ -458,10 +457,7 @@ public sealed partial class S3SyncService
             changed |= await ExecuteBookDeleteAsync(connection, transaction, "DELETE FROM LibraryTrash WHERE Id = $id;", localItem.Id.ToString(), cancellationToken);
         }
 
-        var remoteCandidates = remoteSnapshots
-            .SelectMany(snapshot => snapshot.TrashItems ?? [])
-            .GroupBy(item => item.Id)
-            .Select(group => group.OrderByDescending(item => item.DeletedAt).First());
+        var remoteCandidates = TrashCandidates(remoteSnapshots);
 
         foreach (var item in remoteCandidates)
         {
@@ -487,9 +483,8 @@ public sealed partial class S3SyncService
                 foreach (var file in files)
                     if (IsSha256(file.Sha256)) remoteOnlyFileHashes.Add(file.Sha256);
 
-                var originalCover = string.IsNullOrWhiteSpace(item.CoverFileName)
-                    ? null
-                    : Path.Combine("covers", item.Book.Id.ToString("N") + NormalizeCoverExtension(item.CoverFileName));
+                var coverHash = TrashCoverHash(item);
+                var originalCover = coverHash is null ? null : TrashOriginalCoverPath(item);
                 var book = new Book
                 {
                     Id = item.Book.Id,
@@ -532,7 +527,7 @@ public sealed partial class S3SyncService
                 AddParameter(insert, "$bookJson", JsonSerializer.Serialize(book, SyncTrashJsonOptions));
                 AddParameter(insert, "$originalPath", Path.Combine("library", book.Id.ToString("N")));
                 AddParameter(insert, "$originalCoverPath", (object?)originalCover ?? DBNull.Value);
-                AddParameter(insert, "$coverSha256", (object?)item.CoverHash ?? DBNull.Value);
+                AddParameter(insert, "$coverSha256", (object?)coverHash ?? DBNull.Value);
                 changed |= await insert.ExecuteNonQueryAsync(cancellationToken) > 0;
             }
             else if (item.File is not null)
@@ -578,8 +573,8 @@ public sealed partial class S3SyncService
         {
             foreach (var item in snapshot.TrashItems ?? [])
             {
-                if (IsSha256(item.CoverHash))
-                    foreach (var key in BlobKeys(settings, item.CoverHash!)) yield return key;
+                if (TrashCoverHash(item) is { } hash)
+                    foreach (var key in BlobKeys(settings, hash)) yield return key;
                 foreach (var file in item.Files ?? [])
                     if (IsSha256(file.Sha256))
                         foreach (var key in BlobKeys(settings, file.Sha256)) yield return key;

@@ -132,34 +132,43 @@ public sealed partial class S3SyncService
         if (settings.EncryptionKey.Length == 0)
             throw new SyncObjectNotFoundException("远端同步对象不存在。");
 
-        // Read old released and dev names only if the store already listed them.
+        var legacyKey = await FindLegacyBlobKeyAsync(client, settings, hash, token);
+        if (legacyKey is null) throw new SyncObjectNotFoundException("远端同步对象不存在。");
+        return await client.OpenReadAsync(legacyKey, token, rangeStart: 0);
+    }
+
+    private async Task<string?> FindLegacyBlobKeyAsync(ISyncObjectStore client, S3SyncSettings settings,
+        string hash, CancellationToken token)
+    {
         // Never probe a guessed plaintext-hash or passphrase-fingerprint path.
         await _legacyBlobGate.WaitAsync(token);
-        string? legacyKey;
         try
         {
             if (_legacyBlobKeys is null)
             {
-                var root = $"{settings.Prefix}/objects/encrypted/";
                 IReadOnlyList<string> listed;
-                try { listed = await client.ListKeysAsync(root, token); }
+                try { listed = await client.ListKeysAsync($"{settings.Prefix}/objects/encrypted/", token); }
                 catch (SyncListingUnavailableException)
                 {
                     throw new InvalidDataException("读取旧版加密对象需要目录列表权限，请允许列出加密对象目录后重试。");
                 }
-                var prefixes = new[] { root + "v2/", root + SyncProviderIdentity.EncryptionKeyFingerprint(settings.EncryptionKey) + "/" };
-                var discovered = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var prefix in prefixes)
-                    foreach (var key in listed.Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                        && IsSha256(key[prefix.Length..])))
-                        discovered.TryAdd(key[prefix.Length..], key);
-                _legacyBlobKeys = discovered;
+                _legacyBlobKeys = DiscoverLegacyBlobKeys(settings, listed);
             }
-            legacyKey = _legacyBlobKeys.GetValueOrDefault(hash);
+            return _legacyBlobKeys.GetValueOrDefault(hash);
         }
         finally { _legacyBlobGate.Release(); }
-        if (legacyKey is null) throw new SyncObjectNotFoundException("远端同步对象不存在。");
-        return await client.OpenReadAsync(legacyKey, token, rangeStart: 0);
+    }
+
+    internal static Dictionary<string, string> DiscoverLegacyBlobKeys(S3SyncSettings settings, IReadOnlyList<string> listed)
+    {
+        var root = $"{settings.Prefix}/objects/encrypted/";
+        var prefixes = new[] { root + "v2/", root + SyncProviderIdentity.EncryptionKeyFingerprint(settings.EncryptionKey) + "/" };
+        var discovered = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prefix in prefixes)
+            foreach (var key in listed.Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                && IsSha256(key[prefix.Length..])))
+                discovered.TryAdd(key[prefix.Length..], key);
+        return discovered;
     }
 
     private void ResetEncryptionSession()

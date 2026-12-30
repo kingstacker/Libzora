@@ -4,7 +4,8 @@ namespace Libzora.Infrastructure;
 
 /// <summary>All application sync providers use a fixed namespace for the open library's region.</summary>
 internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountService accounts, AccountRegion region)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncServerClockSource, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncMultipartCleanupStore,
+      ISyncServerClockSource, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
 {
     private readonly string _root = "regions/" + AccountRegions.Slug(region) + "/";
 
@@ -43,6 +44,14 @@ internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountSer
 
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
     public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };
+    public bool SupportsMultipartCleanup => inner is ISyncMultipartCleanupStore { SupportsMultipartCleanup: true };
+
+    public async Task<int> CleanupIncompleteMultipartUploadsAsync(string prefix, TimeSpan retention, CancellationToken cancellationToken)
+    {
+        if (inner is not ISyncMultipartCleanupStore { SupportsMultipartCleanup: true } multipart) return 0;
+        await CheckAsync(cancellationToken);
+        return await multipart.CleanupIncompleteMultipartUploadsAsync(Map(prefix), retention, cancellationToken);
+    }
 
     public async Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken)
     {

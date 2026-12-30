@@ -119,6 +119,7 @@ public sealed partial class S3SyncService
         string? confirmedDeletionFingerprint = null)
     {
         if (previous is null) return;
+        detectedDeletions = FilterReadingTombstones(detectedDeletions, previous.ReadingDataReset).ToArray();
         var knownKeys = GetSnapshotEntityVersions(previous).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var pendingKeys = detectedDeletions.Select(item => VersionKey(item.EntityType, item.Key))
             .Where(knownKeys.Contains).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();

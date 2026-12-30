@@ -359,6 +359,17 @@ public sealed partial class S3SyncService
                 if (mode == CloudRestoreMode.Replace)
                 {
                     desired = CloneCloudDeltaSnapshot(old);
+                    // Old checkpoints have no typography edit. The restore runs
+                    // against an empty scratch database, so carry current values
+                    // for these exact rows before publishing and importing it.
+                    var currentLayouts = current.Layouts.ToDictionary(row => (row.BookId, row.BookFileId));
+                    foreach (var row in desired.Layouts.Where(row => row.NeedsTypographyCapture))
+                    {
+                        if (!currentLayouts.TryGetValue((row.BookId, row.BookFileId), out var saved)) continue;
+                        row.TypographyMode ??= saved.TypographyMode;
+                        row.ParagraphSpacing ??= saved.ParagraphSpacing;
+                        row.AlignLeft ??= saved.AlignLeft;
+                    }
                     // Retain newer namespaces for revision-pinned cleanup after protection versions expire.
                     desired.BlobNamingSalts = CollectBlobNamingSalts([current, old]);
                 }

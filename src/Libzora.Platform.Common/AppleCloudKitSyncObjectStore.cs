@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Libzora.Core;
@@ -7,10 +8,13 @@ namespace Libzora.Platform.Common;
 
 internal sealed class AppleCloudKitSyncObjectStore(
     string zone, string account, S3SyncSettings settings, AppleCloudKitSyncProviderFactory.CloudKitCall call)
-    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncSnapshotReferencesStore
 {
     private const int MaxBatchDeleteCount = 32;
     public bool SupportsRevisionedCleanup => true;
+    public bool SupportsSnapshotReferences => true;
+    private readonly ConcurrentDictionary<string, string> _snapshotTags = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _publications = new(StringComparer.Ordinal);
     private readonly TimeSpan _timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 10, 600));
     private readonly string _root = "regions/" + AccountRegions.Slug(settings.AccountRegion) + "/"
         + AppleCloudKitSyncProviderFactory.AutomaticPrefix + "/";
@@ -95,9 +99,11 @@ internal sealed class AppleCloudKitSyncObjectStore(
         var path = Path.Combine(directory.FullName, "asset");
         try
         {
-            var (status, _) = await CallAsync(3, key, path, cancellationToken,
+            var (status, tag) = await CallAsync(3, key, path, cancellationToken,
                 MinAssetTimeout()).ConfigureAwait(false);
             ThrowIfError(status);
+            if (key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
+                _snapshotTags[key] = tag ?? string.Empty;
             var lease = new LocalReadLease(directory, path);
             return new(lease.Stream, lease.Stream.Length, lease);
         }
@@ -108,12 +114,64 @@ internal sealed class AppleCloudKitSyncObjectStore(
         }
     }
 
+    public Task SetSnapshotReferencesAsync(string key, IReadOnlyList<string> references,
+        IReadOnlyList<string[]> requiredGroups, bool compatible, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ValidateKey(key);
+        if (!key.StartsWith(_root + "devices/", StringComparison.Ordinal)
+            || !key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
+            throw new InvalidDataException(UiText.Get("iCloud 同步对象路径无效。"));
+        void ValidateReference(string candidate)
+        {
+            ValidateKey(candidate);
+            if (!candidate.StartsWith(_root + "objects/", StringComparison.Ordinal)
+                || candidate.StartsWith(_root + "objects/plain/", StringComparison.Ordinal))
+                throw new InvalidDataException(UiText.Get("iCloud 同步对象路径无效。"));
+        }
+        // Optional cover names are not required bodies. Unknown fields already
+        // suppress cleanup in the engine; they never weaken these checks.
+        foreach (var candidate in references) ValidateReference(candidate);
+        // Bind the read version and the exact validated names in one pass.
+        // Write the native contract explicitly: iOS may trim anonymous properties.
+        var tag = _snapshotTags.GetValueOrDefault(key);
+        if (tag is "") throw new SyncConflictException(AppleCloudKitSyncProviderFactory.Unavailable());
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("key", key);
+            json.WriteString("tag", tag ?? ""); // No prior read: create only.
+            json.WriteStartArray("groups");
+            foreach (var group in requiredGroups)
+            {
+                token.ThrowIfCancellationRequested();
+                if (group.Length == 0) throw new SyncConflictException(AppleCloudKitSyncProviderFactory.Unavailable());
+                json.WriteStartArray();
+                foreach (var candidate in group)
+                {
+                    ValidateReference(candidate);
+                    json.WriteStringValue(candidate);
+                }
+                json.WriteEndArray();
+            }
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+        var request = System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+        if (!_publications.TryAdd(key, request)) throw new SyncConflictException(AppleCloudKitSyncProviderFactory.Unavailable());
+        return Task.CompletedTask;
+    }
+
     public async Task PutAsync(string key, Stream input, string contentType,
         CancellationToken cancellationToken, string? knownSha256 = null)
     {
         ValidateKey(key);
         if (key.Contains("/objects/plain/", StringComparison.Ordinal))
             throw new InvalidDataException(UiText.Get("请先设置同步密钥。"));
+        string? request = null;
+        if (key.EndsWith("/snapshot.bin", StringComparison.OrdinalIgnoreCase) && !_publications.TryGetValue(key, out request))
+            throw new SyncConflictException(AppleCloudKitSyncProviderFactory.Unavailable());
         var directory = Directory.CreateTempSubdirectory("libzora-ck-");
         var path = Path.Combine(directory.FullName, "asset");
         try
@@ -126,8 +184,21 @@ internal sealed class AppleCloudKitSyncObjectStore(
                 size = staged.Length;
             }
             var timeout = TimeSpan.FromSeconds(Math.Min(900, Math.Max(_timeout.TotalSeconds, 60 + size / (256.0 * 1024))));
-            var (status, _) = await CallAsync(4, key, path, cancellationToken, timeout).ConfigureAwait(false);
-            ThrowIfError(status);
+            if (request is not null)
+            {
+                var (status, savedTag) = await CallAsync(11, request, path, cancellationToken, timeout, key).ConfigureAwait(false);
+                // GuardedSyncObjectStore replays throttled writes with the same
+                // input. Never let the replay lose its atomic preconditions.
+                if (status != 7) _publications.TryRemove(new KeyValuePair<string, string>(key, request));
+                ThrowIfError(status);
+                if (string.IsNullOrEmpty(savedTag)) throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
+                _snapshotTags[key] = savedTag;
+            }
+            else
+            {
+                var (status, _) = await CallAsync(4, key, path, cancellationToken, timeout).ConfigureAwait(false);
+                ThrowIfError(status);
+            }
         }
         finally { TryRemoveDirectory(directory); }
     }
@@ -195,13 +266,13 @@ internal sealed class AppleCloudKitSyncObjectStore(
     }
 
     private async Task<(int Status, string? Value)> CallAsync(
-        int action, string? key, string? path, CancellationToken token, TimeSpan? timeout = null)
+        int action, string? key, string? path, CancellationToken token, TimeSpan? timeout = null, string? recordKey = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         token.ThrowIfCancellationRequested();
         var record = key is null || action is 1 or 6 or 7 or 8 or 9 or 10
             ? null
-            : "obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + key);
+            : "obj-" + AppleCloudKitSyncProviderFactory.Hash(zone + "\n" + (recordKey ?? key));
         // Keep temp-file ownership until the bounded native call has returned.
         // Cancellation suppresses subsequent operations and consumes no stale
         // result; it cannot undo a write already committed by CloudKit.
@@ -237,6 +308,8 @@ internal sealed class AppleCloudKitSyncObjectStore(
             case 5: throw new SyncQuotaExceededException(UiText.Get("iCloud 存储空间不足。"));
             case 7: throw new SyncRateLimitedException(AppleCloudKitSyncProviderFactory.Unavailable());
             case 9: throw new SyncConflictException("Remote manifest revision changed.");
+            case 10: throw new SyncConflictException(UiText.Get("云端引用或上传已变化，请重新同步后再回收。"),
+                new SyncObjectNotFoundException(AppleCloudKitSyncProviderFactory.Unavailable()));
             default: throw new IOException(AppleCloudKitSyncProviderFactory.Unavailable());
         }
     }

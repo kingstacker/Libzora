@@ -459,7 +459,19 @@ internal sealed partial class OfficialCloudQaObjectStore :
                 else _publishedTags.TryRemove(key, out _);
             }
         }
+        catch (CloudPartLeaseException busy)
+        {
+            // Let the scheduler honor the delay without throttling unrelated
+            // reads or writes through the account-wide quota backoff.
+            throw new SyncRateLimitedException(busy.Message, busy.RetryAfter);
+        }
         catch (SyncRateLimitedException error) { _backoff.Observe(error); throw; }
+        catch (InvalidDataException) when (blob)
+        {
+            // The source was already verified before PutAsync. A malformed
+            // reply must fail the sync, not be skipped as a bad local file.
+            throw new IOException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
+        }
     }
 
     public async Task DeleteAsync(string key, CancellationToken token)

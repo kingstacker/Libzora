@@ -10,8 +10,10 @@ using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
-internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 client) : ISyncObjectStore
+internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 client) : ISyncObjectStore, ISyncMultipartCleanupStore
 {
+    public bool SupportsMultipartCleanup => true;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _snapshotVersions = new(StringComparer.Ordinal);
     internal const long MultipartThresholdBytes = 32L * 1024 * 1024;
     private const long MultipartPartSizeBytes = 16L * 1024 * 1024;
     private static readonly HashSet<string> MissingCodes = new(StringComparer.OrdinalIgnoreCase)
@@ -35,12 +37,11 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         {
             do
             {
-                using var timeout = CreateTimeout(cancellationToken);
-                var response = await client.ListObjectsV2Async(new ListObjectsV2Request
+                var response = await WithTimeoutAsync(ct => client.ListObjectsV2Async(new ListObjectsV2Request
                 {
                     BucketName = settings.Bucket, Prefix = prefix,
                     ContinuationToken = continuation, MaxKeys = 1000
-                }, timeout.Token);
+                }, ct), cancellationToken);
                 // Empty prefixes can omit Contents on S3-compatible services.
                 result.AddRange((response.S3Objects ?? [])
                     .Where(item => !string.IsNullOrWhiteSpace(item.Key))
@@ -54,6 +55,7 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
                     throw new InvalidDataException(UiText.Get("S3 文件列表分页无效，请检查服务端配置。"));
                 continuation = next;
             } while (!string.IsNullOrWhiteSpace(continuation));
+            foreach (var item in result) ObserveSnapshotVersion(item.Key, item.ETag);
             return result;
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode is HttpStatusCode.Forbidden
@@ -66,13 +68,12 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
 
     public async Task<bool> ExistsAsync(string key, CancellationToken cancellationToken)
     {
-        using var timeout = CreateTimeout(cancellationToken);
         try
         {
-            await client.GetObjectMetadataAsync(new GetObjectMetadataRequest
+            await WithTimeoutAsync(ct => client.GetObjectMetadataAsync(new GetObjectMetadataRequest
             {
                 BucketName = settings.Bucket, Key = key
-            }, timeout.Token);
+            }, ct), cancellationToken);
             return true;
         }
         catch (AmazonS3Exception exception) when (IsMissing(exception)
@@ -92,14 +93,20 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
     {
         try
         {
-            using var timeout = CreateTimeout(cancellationToken);
             var request = new GetObjectRequest
             {
                 BucketName = settings.Bucket, Key = key
             };
+            if (_snapshotVersions.TryGetValue(key, out var expected))
+            {
+                if (expected == ConflictedVersion) throw SnapshotConflict(key);
+                request.EtagToMatch = expected;
+            }
             if (rangeStart > 0)
                 request.ByteRange = new ByteRange($"bytes={rangeStart}-");
-            var response = await client.GetObjectAsync(request, timeout.Token);
+            var response = await WithTimeoutAsync(ct => client.GetObjectAsync(request, ct), cancellationToken);
+            try { ObserveSnapshotVersion(key, response.ETag); }
+            catch { response.Dispose(); throw; }
             var stream = new IdleTimeoutReadStream(
                 response.ResponseStream,
                 cancellationToken,
@@ -119,6 +126,10 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
                 isPartialResponse,
                 totalLength);
         }
+        catch (AmazonS3Exception exception) when (IsSnapshot(key) && IsConditionalConflict(exception))
+        {
+            throw SnapshotConflict(key, exception);
+        }
         catch (AmazonS3Exception exception) when (IsMissing(exception))
         {
             throw new SyncObjectNotFoundException(exception.Message, exception);
@@ -137,70 +148,123 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         CancellationToken cancellationToken,
         string? knownSha256 = null)
     {
-        if (input.CanSeek && input.Length - input.Position >= MultipartThresholdBytes)
+        // Freeze the condition across retries and multipart fallback. Never learn a
+        // new version from a HEAD just before overwriting a device snapshot.
+        var snapshot = IsSnapshot(key);
+        var expected = snapshot ? _snapshotVersions.GetValueOrDefault(key) : null;
+        if (expected == ConflictedVersion) throw SnapshotConflict(key);
+        try
         {
-            var startPosition = input.Position;
-            // The caller already hashed the source file for its integrity
-            // check; reuse it instead of reading the whole book a second time.
-            var sourceHash = knownSha256 is { Length: 64 }
-                ? knownSha256.ToUpperInvariant()
-                : Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken));
-            input.Position = startPosition;
-            try
+            if (input.CanSeek && input.Length - input.Position >= MultipartThresholdBytes)
             {
-                var sourceLength = input.Length - startPosition;
-                try
+                var start = input.Position;
+                var length = input.Length - start;
+                var hash = knownSha256 is { Length: 64 }
+                    ? knownSha256.ToUpperInvariant()
+                    : Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken));
+                input.Position = start;
+                for (var attempt = 0; ; attempt++)
                 {
-                    await PutMultipartAsync(
-                        key,
-                        input,
-                        contentType,
-                        startPosition,
-                        sourceLength,
-                        sourceHash,
-                        cancellationToken);
+                    try
+                    {
+                        await PutMultipartAsync(key, input, contentType, start, length, hash,
+                            expected, cancellationToken, forceNew: attempt != 0);
+                        return;
+                    }
+                    catch (AmazonS3Exception exception) when (IsInvalidUpload(exception))
+                    {
+                        await DiscardMultipartAsync(key, !IsMissingUpload(exception), cancellationToken);
+                        if (attempt != 0) throw;
+                        input.Position = start;
+                    }
+                    catch (AmazonS3Exception exception) when (
+                        exception.StatusCode is HttpStatusCode.NotImplemented or HttpStatusCode.MethodNotAllowed
+                        || string.Equals(exception.ErrorCode, "NotImplemented", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await DiscardMultipartAsync(key, true, cancellationToken);
+                        input.Position = start;
+                        break;
+                    }
                 }
-                catch (AmazonS3Exception exception) when (
-                    string.Equals(exception.ErrorCode, "NoSuchUpload", StringComparison.OrdinalIgnoreCase))
-                {
-                    DeleteMultipartStateFile(key);
-                    await PutMultipartAsync(
-                        key,
-                        input,
-                        contentType,
-                        startPosition,
-                        sourceLength,
-                        sourceHash,
-                        cancellationToken,
-                        forceNew: true);
-                }
-                return;
             }
-            catch (AmazonS3Exception exception) when (
-                exception.StatusCode is HttpStatusCode.NotImplemented or HttpStatusCode.MethodNotAllowed
-                || string.Equals(exception.ErrorCode, "NotImplemented", StringComparison.OrdinalIgnoreCase))
-            {
-                input.Position = startPosition;
-                var stale = TryReadMultipartState(GetMultipartStatePath(key));
-                if (stale is not null)
-                    await TryAbortMultipartAsync(key, stale.UploadId, cancellationToken);
-                DeleteMultipartStateFile(key);
-            }
+            await PutSingleAsync(key, input, contentType, expected, cancellationToken);
         }
+        catch (AmazonS3Exception exception) when (snapshot && IsConditionalConflict(exception))
+        {
+            throw SnapshotConflict(key, exception);
+        }
+    }
 
-        await PutSingleAsync(key, input, contentType, cancellationToken);
+    private static bool IsConditionalConflict(AmazonS3Exception exception) =>
+        exception.StatusCode == HttpStatusCode.PreconditionFailed
+        || exception.ErrorCode is "PreconditionFailed" or "ConditionalRequestConflict";
+
+    private static bool IsSnapshot(string key) => key.EndsWith("/snapshot.bin", StringComparison.Ordinal);
+
+    // A conflict invalidates this key for the remainder of this sync run.
+    private const string ConflictedVersion = "";
+    private SyncConflictException SnapshotConflict(string key, Exception? inner = null)
+    {
+        _snapshotVersions[key] = ConflictedVersion;
+        return new SyncConflictException(UiText.Get("云端同步状态已变化，请重新检查。"), inner);
+    }
+
+    internal static string? StrongSnapshotETag(string? etag)
+    {
+        // Some compatible implementations omit quotes in ListObjectsV2. Only
+        // accept one strong entity tag, never a wildcard or a list of validators.
+        var value = etag?.Trim(' ', '\t');
+        if (string.IsNullOrEmpty(value) || value == "*" || value.StartsWith("W/", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!value.StartsWith('"'))
+        {
+            if (value.Contains(',')) return null;
+            value = $"\"{value}\"";
+        }
+        if (value.Length < 3 || !value.EndsWith('"')) return null;
+        foreach (var c in value.AsSpan(1, value.Length - 2))
+            if (c is < '!' or '"' or > '~') return null;
+        return value;
+    }
+
+    private void ObserveSnapshotVersion(string key, string? etag, bool published = false)
+    {
+        if (!IsSnapshot(key)) return;
+        if (StrongSnapshotETag(etag) is not { } tag)
+        {
+            // An omitted response header must not erase a strong LIST validator.
+            if (!published && !string.IsNullOrWhiteSpace(etag) && _snapshotVersions.ContainsKey(key))
+                throw SnapshotConflict(key);
+            return;
+        }
+        if (published) _snapshotVersions[key] = tag;
+        else if (_snapshotVersions.GetOrAdd(key, tag) != tag) throw SnapshotConflict(key);
+    }
+
+    private static bool IsMissingUpload(AmazonS3Exception exception) =>
+        string.Equals(exception.ErrorCode, "NoSuchUpload", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsInvalidUpload(AmazonS3Exception exception) => IsMissingUpload(exception)
+        || string.Equals(exception.ErrorCode, "InvalidPart", StringComparison.OrdinalIgnoreCase);
+
+    private async Task DiscardMultipartAsync(string key, bool abort, CancellationToken token)
+    {
+        var stale = abort ? TryReadMultipartState(GetMultipartStatePath(key)) : null;
+        DeleteMultipartStateFile(key);
+        if (stale?.Key == key) await TryAbortMultipartAsync(key, stale.UploadId, token);
     }
 
     private async Task PutSingleAsync(
         string key,
         Stream input,
         string contentType,
+        string? expected,
         CancellationToken cancellationToken)
     {
         using var timeout = CreateTimeout(cancellationToken);
         var request = new PutObjectRequest
         {
             BucketName = settings.Bucket, Key = key, InputStream = input,
+            IfMatch = expected, IfNoneMatch = IsSnapshot(key) && expected is null ? "*" : null,
             ContentType = contentType, AutoCloseStream = false
         };
         request.Headers.ContentLength = input.Length - input.Position;
@@ -215,7 +279,8 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         request.StreamTransferProgress += onProgress;
         try
         {
-            await client.PutObjectAsync(request, timeout.Token);
+            var response = await client.PutObjectAsync(request, timeout.Token);
+            ObserveSnapshotVersion(key, response.ETag, published: true);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -236,6 +301,7 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         long sourceStart,
         long sourceLength,
         string sourceHash,
+        string? expected,
         CancellationToken cancellationToken,
         bool forceNew = false)
     {
@@ -245,10 +311,10 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
             && (string.IsNullOrWhiteSpace(state.UploadId)
                 || !string.Equals(state.Key, key, StringComparison.Ordinal)
                 || state.Length != sourceLength
-                || !state.SourceSha256.Equals(sourceHash, StringComparison.OrdinalIgnoreCase)))
+                || !string.Equals(state.SourceSha256, sourceHash, StringComparison.OrdinalIgnoreCase)))
         {
-            await TryAbortMultipartAsync(key, state.UploadId, cancellationToken);
             DeleteMultipartStateFile(key);
+            if (state.Key == key) await TryAbortMultipartAsync(key, state.UploadId, cancellationToken);
             state = null;
         }
         if (state is not null) state.Parts ??= [];
@@ -256,12 +322,12 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         state ??= new MultipartUploadState
         {
             Key = key,
-            UploadId = (await client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest
+            UploadId = (await WithTimeoutAsync(ct => client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest
             {
                 BucketName = settings.Bucket,
                 Key = key,
                 ContentType = contentType
-            }, cancellationToken)).UploadId,
+            }, ct), cancellationToken)).UploadId,
             Length = sourceLength,
             SourceSha256 = sourceHash
         };
@@ -315,22 +381,16 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         var completedParts = Enumerable.Range(1, partCount)
             .Select(number => new PartETag(number, state.Parts[number].ETag))
             .ToList();
-        using var completionTimeout = CreateTimeout(cancellationToken);
-        try
+        var completed = await WithTimeoutAsync(ct => client.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest
         {
-            await client.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest
-            {
-                BucketName = settings.Bucket,
-                Key = key,
-                UploadId = state.UploadId,
-                PartETags = completedParts
-            }, completionTimeout.Token);
-            DeleteMultipartStateFile(key);
-        }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException($"S3 完成分片上传在 {settings.TimeoutSeconds} 秒内无响应。", exception);
-        }
+            BucketName = settings.Bucket,
+            Key = key,
+            UploadId = state.UploadId,
+            IfMatch = expected, IfNoneMatch = IsSnapshot(key) && expected is null ? "*" : null,
+            PartETags = completedParts
+        }, ct), cancellationToken);
+        DeleteMultipartStateFile(key);
+        ObserveSnapshotVersion(key, completed.ETag, published: true);
     }
 
     private static MultipartUploadState? TryReadMultipartState(string path)
@@ -342,7 +402,8 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
         {
-            TryDeleteFile(path);
+            // A directory can contain records for several regions. Unreadable
+            // records cannot be assigned to any one region during cleanup.
             return null;
         }
     }
@@ -368,24 +429,27 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
         }
     }
 
-    private async Task TryAbortMultipartAsync(
+    private async Task<bool> TryAbortMultipartAsync(
         string key,
         string uploadId,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(uploadId)) return;
+        if (string.IsNullOrWhiteSpace(uploadId)) return false;
         try
         {
-            await client.AbortMultipartUploadAsync(new AbortMultipartUploadRequest
+            await WithTimeoutAsync(ct => client.AbortMultipartUploadAsync(new AbortMultipartUploadRequest
             {
                 BucketName = settings.Bucket,
                 Key = key,
                 UploadId = uploadId
-            }, cancellationToken);
+            }, ct), cancellationToken);
+            return true;
         }
-        catch (Exception exception) when (exception is AmazonS3Exception or OperationCanceledException or HttpRequestException)
+        catch (AmazonS3Exception exception) when (IsMissingUpload(exception)) { return true; }
+        catch (Exception exception) when (exception is AmazonS3Exception or IOException or HttpRequestException or TimeoutException)
         {
-            // A new upload can still proceed if the stale multipart session expired.
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
         }
     }
 
@@ -396,9 +460,13 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
     }
 
     public async Task<int> CleanupIncompleteMultipartUploadsAsync(
+        string prefix,
         TimeSpan retention,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(prefix) || !prefix.EndsWith('/'))
+            throw new ArgumentException("A directory prefix is required.", nameof(prefix));
+        cancellationToken.ThrowIfCancellationRequested();
         var directory = GetMultipartStateDirectory();
         if (!Directory.Exists(directory)) return 0;
         var staleBefore = DateTime.UtcNow - retention;
@@ -411,38 +479,17 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
             catch (IOException) { continue; }
             if (lastWrite > staleBefore) continue;
             var state = TryReadMultipartState(path);
-            if (state is null)
-            {
-                TryDeleteFile(path);
+            if (state is null || string.IsNullOrWhiteSpace(state.Key)
+                || !state.Key.StartsWith(prefix, StringComparison.Ordinal)
+                || state.Key.Contains('\\') || state.Key.Any(char.IsControl)
+                || state.Key.Split('/').Any(segment => segment is "" or "." or "..")
+                || path != GetMultipartStatePath(state.Key))
                 continue;
-            }
-            if (string.IsNullOrWhiteSpace(state.Key)
-                || string.IsNullOrWhiteSpace(state.UploadId)
-                || state.Key.StartsWith("/", StringComparison.Ordinal)
-                || state.Key.Split('/').Any(segment => segment is "." or ".."))
-                continue;
-            try
-            {
-                await client.AbortMultipartUploadAsync(new AbortMultipartUploadRequest
-                {
-                    BucketName = settings.Bucket,
-                    Key = state.Key,
-                    UploadId = state.UploadId
-                }, cancellationToken);
-                TryDeleteFile(path);
-                cleaned++;
-            }
-            catch (AmazonS3Exception exception) when (
-                string.Equals(exception.ErrorCode, "NoSuchUpload", StringComparison.OrdinalIgnoreCase))
-            {
-                TryDeleteFile(path);
-                cleaned++;
-            }
-            catch (Exception exception) when (exception is AmazonS3Exception or IOException or HttpRequestException or TimeoutException)
-            {
-                // A completed/expired upload may already have disappeared;
-                // keep its record so a later cleanup can retry safely.
-            }
+            if (!await TryAbortMultipartAsync(state.Key, state.UploadId, cancellationToken)) continue;
+            // Do not remove a newer checkpoint created during the abort request.
+            if (TryReadMultipartState(path)?.UploadId != state.UploadId) continue;
+            TryDeleteFile(path);
+            cleaned++;
         }
         return cleaned;
     }
@@ -557,6 +604,17 @@ internal sealed class S3SyncObjectStore(S3SyncSettings settings, IAmazonS3 clien
             config.ServiceURL = settings.Endpoint;
         if (settings.SkipTlsVerify) config.HttpClientFactory = new InsecureHttpClientFactory();
         return new AmazonS3Client(settings.AccessKey, settings.SecretKey, config);
+    }
+
+    private async Task<T> WithTimeoutAsync<T>(Func<CancellationToken, Task<T>> request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var timeout = CreateTimeout(cancellationToken);
+        try { return await request(timeout.Token); }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"S3 请求在 {settings.TimeoutSeconds} 秒内无响应。", exception);
+        }
     }
 
     private CancellationTokenSource CreateTimeout(CancellationToken cancellationToken)

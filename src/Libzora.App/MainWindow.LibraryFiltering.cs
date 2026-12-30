@@ -212,6 +212,13 @@ public partial class MainWindow
     private async void MainWindow_GlobalKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled) return;
+        if (e.Key == Key.Escape && _bookOpenInProgress > 0 && !ReaderRoot.IsVisible
+            && _bookOpenCancellation is { IsCancellationRequested: false } openCancellation)
+        {
+            e.Handled = true;
+            openCancellation.Cancel();
+            return;
+        }
         if (KindleSyncDiffDetailsOverlay.IsVisible && e.Key == Key.Escape)
         {
             e.Handled = true;

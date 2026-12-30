@@ -4190,4 +4190,6 @@
     <x:String x:Key="Ui.Auto.B3FA945811552F15">官方雲端的單一快照最多可參照 {0} 個物件。書籍檔案、封面、回收桶中的檔案和同步資料區段均計入上限，請減少同步檔案後再試。</x:String>
     <x:String x:Key="Ui.Auto.3564036B68F937EF">遠端檔案長度超過回應宣告的大小，已拒絕安裝。</x:String>
     <x:String x:Key="Ui.Auto.C0A86D42A13E219C">回收桶中的封面尚未下載或驗證失敗，請同步後再試。</x:String>
+    <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">已取消開啟書籍。</x:String>
+    <x:String x:Key="Ui.Auto.1D55811D72D025CF">《{0}》已在其他裝置上移除，已返回書庫。</x:String>
 </ResourceDictionary>

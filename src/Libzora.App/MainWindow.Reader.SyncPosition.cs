@@ -12,21 +12,57 @@ public partial class MainWindow
     private (ReaderProgressRow Local, ReaderSyncedPositionMarker Remote)? _readerPendingSyncedPositionConflict;
     private DateTimeOffset? _readerHandledSyncedMarkerAt;
     private bool _readerPromptingSyncedPositionConflict;
+    private (long Generation, Guid Id)? _readerOpenedReadingDataReset;
+    private bool _readerBookExistedInLibrary;
+    private bool _readerSuppressProgressSaveAfterRemoteReset;
 
     private void ResetDesktopSyncedPositionTracking()
     {
         _readerPendingSyncedPositionConflict = null;
         _readerHandledSyncedMarkerAt = null;
         _readerPromptingSyncedPositionConflict = false;
+        _readerOpenedReadingDataReset = null;
+        _readerBookExistedInLibrary = false;
+        _readerSuppressProgressSaveAfterRemoteReset = false;
     }
 
-    internal async Task RefreshOpenReaderAfterS3SyncAsync()
+    internal Task RefreshOpenReaderAfterS3SyncAsync() =>
+        RefreshOpenReaderAfterS3SyncCoreAsync(allowDuringOpenCompletion: false);
+
+    private async Task RefreshOpenReaderAfterS3SyncCoreAsync(bool allowDuringOpenCompletion)
     {
+        if (!allowDuringOpenCompletion && _bookOpenInProgress > 0)
+        {
+            _pendingOpenReaderRefreshAfterS3Sync = true;
+            return;
+        }
         if (!ReaderRoot.IsVisible || _readerBookFile is not { } file) return;
         var token = _readerSession.GetTokenOr(_lifetimeCancellation.Token);
         if (token.IsCancellationRequested) return;
         try
         {
+            if (_readerBookExistedInLibrary && _readerBookCard is { } openCard)
+            {
+                var currentBook = await _library.GetBookAsync(openCard.Book.Id, token);
+                if (token.IsCancellationRequested || _readerBookFile?.Id != file.Id) return;
+                if (currentBook is null || !currentBook.Files.Any(candidate => candidate.Id == file.Id))
+                {
+                    var removedTitle = openCard.Title;
+                    await CloseReaderCoreAsync(animate: false, persistState: false);
+                    SetTaskStatus(T("《{0}》已在其他设备上移除，已返回书库。", removedTitle));
+                    return;
+                }
+            }
+
+            var currentReset = await _readerData.GetReadingDataResetAsync(token);
+            if (token.IsCancellationRequested || _readerBookFile?.Id != file.Id) return;
+            if (currentReset != _readerOpenedReadingDataReset)
+            {
+                _readerOpenedReadingDataReset = currentReset;
+                await HandleRemoteReadingDataResetInOpenReaderAsync(file, token);
+                if (token.IsCancellationRequested || _readerBookFile?.Id != file.Id) return;
+            }
+
             await RefreshReaderAnnotationsAsync(token);
             if (IsLinuxReaderTextFallbackActive())
                 ApplyLinuxReaderTextFallbackAnnotationRanges();
@@ -45,6 +81,52 @@ public partial class MainWindow
         }
         catch
         {
+        }
+    }
+
+    private async Task HandleRemoteReadingDataResetInOpenReaderAsync(
+        BookFile file,
+        CancellationToken token)
+    {
+        // Discard any debounced checkpoint or reading-time slice captured
+        // before the remote reset so closing without further reading does not
+        // write pre-reset state into the new reading generation.
+        Interlocked.Increment(ref _readerProgressSaveSequence);
+        _readerSuppressProgressSaveAfterRemoteReset = true;
+        _readerPendingSyncedPositionConflict = null;
+        _readerHandledSyncedMarkerAt = null;
+        ClearActiveReaderSyncedMarker(clearPersisted: false);
+        _readerBookReadingStats = null;
+        ResetReaderReadingTime(DateTimeOffset.UtcNow);
+
+        var bookId = _readerBookCard?.Book.Id ?? file.BookId;
+        _readerChapterIndex = 0;
+        _readerPdfPage = 1;
+        _readerScrollPosition = 0;
+        _readerScrollRatio = 0;
+        _readerCurrentFragment = null;
+        _readerRestoredProgress = null;
+
+        if (_readerIsPdf)
+        {
+            if (CurrentReaderHost is not null && _readerPdfPages.Count > 0)
+            {
+                var startRow = new ReaderProgressRow(
+                    bookId, file.Id, "pdf:page:1", null, 0, 0, 0, 0, DateTimeOffset.UtcNow);
+                await JumpDesktopReaderToProgressRowAsync(startRow, plantMarker: null, token);
+            }
+            return;
+        }
+
+        if (_readerDocument is { Chapters.Count: > 0 } && CurrentReaderHost is not null)
+        {
+            var firstChapterPath = Path.GetRelativePath(
+                    _readerDocument.RootPath,
+                    _readerDocument.Chapters[0])
+                .Replace('\\', '/');
+            var startRow = new ReaderProgressRow(
+                bookId, file.Id, firstChapterPath, null, 0, 0, 0, _readerLayout.FlowMode, DateTimeOffset.UtcNow);
+            await JumpDesktopReaderToProgressRowAsync(startRow, plantMarker: null, token);
         }
     }
 

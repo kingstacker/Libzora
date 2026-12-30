@@ -4184,4 +4184,6 @@
     <x:String x:Key="Ui.Auto.B3FA945811552F15">官方云单个快照最多可引用 {0} 个对象。书籍文件、封面、回收站文件和同步数据段均计入上限，请减少同步文件后重试。</x:String>
     <x:String x:Key="Ui.Auto.3564036B68F937EF">远端文件长度超过响应声明，已拒绝安装。</x:String>
     <x:String x:Key="Ui.Auto.C0A86D42A13E219C">回收站中的封面尚未下载或校验失败，请同步后重试。</x:String>
+    <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">已取消打开书籍。</x:String>
+    <x:String x:Key="Ui.Auto.1D55811D72D025CF">《{0}》已在其他设备上移除，已返回书库。</x:String>
 </ResourceDictionary>

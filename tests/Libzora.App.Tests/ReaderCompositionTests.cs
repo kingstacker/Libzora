@@ -99,6 +99,7 @@ public sealed partial class SettingsTests
     {
         public int SyncCount { get; private set; }
         public Task<S3SyncResult>? PendingSync { get; set; }
+        public Task<string>? PendingDownload { get; set; }
         public int FileDownloadCount { get; private set; }
         public S3SyncStoredSettings StoredSettings { get; set; } = new("test-device", new S3SyncSettings());
         public event EventHandler? RemoteSettingsApplied { add { } remove { } }
@@ -114,7 +115,7 @@ public sealed partial class SettingsTests
         public Task<string> EnsureBookFileDownloadedAsync(string deviceId, S3SyncSettings settings, BookFile file, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
         {
             FileDownloadCount++;
-            return Task.FromResult("fictional-downloaded-book.epub");
+            return PendingDownload?.WaitAsync(cancellationToken) ?? Task.FromResult("fictional-downloaded-book.epub");
         }
         public Task<IReadOnlyDictionary<Guid, BookSyncStatus>> GetBookSyncStatusesAsync(string deviceId, S3SyncSettings settings, IReadOnlyCollection<Book> books, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyDictionary<Guid, BookSyncStatus>>(new Dictionary<Guid, BookSyncStatus>());
         public Task<S3SyncResult> SyncAsync(string deviceId, S3SyncSettings settings, IProgress<string>? progress = null, CancellationToken cancellationToken = default, S3SyncOptions? options = null)

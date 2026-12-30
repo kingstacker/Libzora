@@ -61,7 +61,7 @@ public partial class MainWindow
 
     private Task CloseReaderAsync() => CloseReaderCoreAsync(animate: true);
 
-    private async Task CloseReaderCoreAsync(bool animate)
+    private async Task CloseReaderCoreAsync(bool animate, bool persistState = true)
     {
         if (Interlocked.Exchange(ref _readerCloseInProgress, 1) != 0) return;
         // Preserve the reading viewport until its progress has been saved.
@@ -104,22 +104,30 @@ public partial class MainWindow
             }
             ReaderTtsPopup.IsOpen = false;
 
-            await SaveReaderCheckpointBeforeCloseAsync();
-            await SaveReaderPreferencesBeforeCloseAsync();
+            if (persistState)
+            {
+                await SaveReaderCheckpointBeforeCloseAsync();
+                await SaveReaderPreferencesBeforeCloseAsync();
 
-            StopAndCaptureReaderReadingTime();
-            // Reading time is accounted by the active-seconds flush (the stats
-            // timer), matching the WinUI reference: time only accrues while the
-            // window is active and the reader is visible.
-            try
-            {
-                var flush = FlushReaderActiveSecondsAsync();
-                try { await flush.WaitAsync(ReaderCloseCheckpointTimeout); }
-                catch (TimeoutException) { _ = ObserveLateReadingTimeFlushAsync(flush); }
+                StopAndCaptureReaderReadingTime();
+                // Reading time is accounted by the active-seconds flush (the stats
+                // timer), matching the WinUI reference: time only accrues while the
+                // window is active and the reader is visible.
+                try
+                {
+                    var flush = FlushReaderActiveSecondsAsync();
+                    try { await flush.WaitAsync(ReaderCloseCheckpointTimeout); }
+                    catch (TimeoutException) { _ = ObserveLateReadingTimeFlushAsync(flush); }
+                }
+                catch (Exception exception)
+                {
+                    await ShowMessageAsync(T("阅读时长保存失败"), T("阅读时长保存失败，请检查存储空间或文件权限：{0}", UiText.Localize(exception.Message)));
+                }
             }
-            catch (Exception exception)
+            else
             {
-                await ShowMessageAsync(T("阅读时长保存失败"), T("阅读时长保存失败，请检查存储空间或文件权限：{0}", UiText.Localize(exception.Message)));
+                StopAndCaptureReaderReadingTime();
+                _readerTimeAccumulator.Clear();
             }
         }
         finally
@@ -188,7 +196,7 @@ public partial class MainWindow
                     .WaitAsync(ReaderCloseCheckpointTimeout);
             }
 
-            await SaveReaderProgressAsync(CancellationToken.None)
+            await SaveReaderProgressAsync(CancellationToken.None, isUserNavigation: false)
                 .WaitAsync(ReaderCloseCheckpointTimeout);
         }
         catch
@@ -382,9 +390,15 @@ public partial class MainWindow
         catch { }
     }
 
-    private async Task SaveReaderProgressAsync(CancellationToken cancellationToken)
+    private async Task SaveReaderProgressAsync(
+        CancellationToken cancellationToken,
+        bool isUserNavigation = true)
     {
         if (_readerBookCard is null || _readerBookFile is null) return;
+        if (isUserNavigation)
+            _readerSuppressProgressSaveAfterRemoteReset = false;
+        else if (_readerSuppressProgressSaveAfterRemoteReset)
+            return;
 
         if (_readerIsPdf)
         {

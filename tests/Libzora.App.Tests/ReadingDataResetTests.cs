@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Libzora.Core;
 using Libzora.Infrastructure;
+using Libzora.TestFixtures;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -138,31 +140,191 @@ public sealed partial class SettingsTests
     });
 
     [Fact]
-    public Task ReadingDataResetSettings_BookOpeningWaitsForSyncAndRechecksResetState() => Run(async () =>
+    public Task ReadingDataResetSettings_BookOpeningBlockedDuringLocalReset() => Run(async () =>
     {
         await using var scope = await TestWindow.Create();
+        scope.Set("_readingDataResetBusy", true);
+        try
+        {
+            var card = new BookCardViewModel(new Book { Id = Guid.NewGuid(), Title = "Blocked during reset" }, scope.Paths.Data);
+            await scope.Call<Task>("OpenBookAsync", card, null, true);
+            Assert.Equal(0, scope.Field<int>("_bookOpenInProgress"));
+            Assert.False(scope.Get<Control>("ReaderRoot").IsVisible);
+            Assert.False(scope.Get<Control>("MessageOverlay").IsVisible);
+            Assert.Equal(UiText.Get("阅读数据正在重置，请稍后再打开书籍。"), scope.Get<TextBlock>("TaskStatusText").Text);
+        }
+        finally
+        {
+            scope.Set("_readingDataResetBusy", false);
+        }
+    });
+
+    [Fact]
+    public Task ReadingDataResetSettings_LocalBookOpensImmediatelyDuringSync() => Run(async () =>
+    {
+        var factory = new PortablePdfFactory();
+        await using var scope = await TestWindow.Create(readerHostFactory: factory);
+        var path = PdfFixture.Write(scope.Paths.ReaderCache);
+        var library = scope.Field<IBookLibraryService>("_library");
+        await library.ImportAsync([path]);
+        await scope.Call<Task>("RefreshLibraryDataAsync", CancellationToken.None);
+        var card = Assert.Single(scope.Window.ViewModel.Books);
+
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         scope.Set("_s3SyncBusy", true);
         scope.Set("_s3SyncCompletion", completion);
         try
         {
-            var card = new BookCardViewModel(new Book { Id = Guid.NewGuid(), Title = "Wait for reset" }, scope.Paths.Data);
             var opening = scope.Call<Task>("OpenBookAsync", card, null, true);
-            await Task.Yield();
-            Assert.False(opening.IsCompleted);
-            Assert.Equal(0, scope.Field<int>("_bookOpenInProgress"));
-            scope.Set("_readingDataResetBusy", true);
-            scope.Set("_s3SyncBusy", false);
-            completion.TrySetResult(true);
             await opening.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(scope.Get<Control>("ReaderRoot").IsVisible);
+            Assert.True(scope.Field<bool>("_s3SyncBusy"));
+            Assert.False(completion.Task.IsCompleted);
             Assert.Equal(0, scope.Field<int>("_bookOpenInProgress"));
-            Assert.False(scope.Get<Control>("MessageOverlay").IsVisible);
         }
         finally
         {
             scope.Set("_s3SyncBusy", false);
-            scope.Set("_readingDataResetBusy", false);
+            scope.Set("_s3SyncCompletion", null);
             completion.TrySetResult(true);
+        }
+    });
+
+    [Fact]
+    public Task ReadingDataResetSettings_RemoteResetWhileBookOpenResetsReaderAndSkipsStaleSave() => Run(async () =>
+    {
+        var factory = new PortablePdfFactory();
+        await using var scope = await TestWindow.Create(readerHostFactory: factory);
+        var path = PdfFixture.Write(scope.Paths.ReaderCache);
+        var library = scope.Field<IBookLibraryService>("_library");
+        await library.ImportAsync([path]);
+        await scope.Call<Task>("RefreshLibraryDataAsync", CancellationToken.None);
+        var card = Assert.Single(scope.Window.ViewModel.Books);
+        var file = Assert.Single(card.Book.Files);
+        var reader = scope.Field<ReaderDataService>("_readerData");
+        await reader.SaveProgressAsync(new ReaderProgressRow(
+            card.Book.Id, file.Id, "pdf:page:2", null, 1, 0, 100, 0, DateTimeOffset.UtcNow));
+        await reader.AddReadingTimeAsync(card.Book.Id, file.Id, 120, 100, 1, 2);
+
+        scope.Set("_s3SyncBusy", true);
+        try
+        {
+            await scope.Call<Task>("OpenBookAsync", card, null, true);
+            Assert.True(scope.Get<Control>("ReaderRoot").IsVisible);
+            Assert.Equal(2, scope.Field<int>("_readerPdfPage"));
+
+            // Simulate a remote reading-data reset applied by the in-flight sync.
+            await reader.ResetReadingDataAsync();
+            await scope.Call<Task>("RefreshOpenReaderAfterS3SyncAsync");
+            await Render();
+
+            Assert.Equal(1, scope.Field<int>("_readerPdfPage"));
+            Assert.Null(scope.Field<ReaderReadingStats?>("_readerBookReadingStats"));
+            Assert.True(scope.Field<bool>("_readerSuppressProgressSaveAfterRemoteReset"));
+
+            // Closing without reading further must not write a stale progress row into the new generation.
+            await scope.Call<Task>("CloseReaderCoreAsync", false, true);
+            Assert.False(scope.Get<Control>("ReaderRoot").IsVisible);
+            Assert.Null(await reader.GetProgressAsync(file.Id));
+        }
+        finally
+        {
+            scope.Set("_s3SyncBusy", false);
+        }
+    });
+
+    [Fact]
+    public Task ReadingDataResetSettings_RemoteDeletionWhileBookOpenClosesReaderWithoutSaving() => Run(async () =>
+    {
+        var factory = new PortablePdfFactory();
+        await using var scope = await TestWindow.Create(readerHostFactory: factory);
+        var path = PdfFixture.Write(scope.Paths.ReaderCache);
+        var library = scope.Field<IBookLibraryService>("_library");
+        await library.ImportAsync([path]);
+        await scope.Call<Task>("RefreshLibraryDataAsync", CancellationToken.None);
+        var card = Assert.Single(scope.Window.ViewModel.Books);
+        var file = Assert.Single(card.Book.Files);
+        var reader = scope.Field<ReaderDataService>("_readerData");
+
+        scope.Set("_s3SyncBusy", true);
+        try
+        {
+            await scope.Call<Task>("OpenBookAsync", card, null, true);
+            Assert.True(scope.Get<Control>("ReaderRoot").IsVisible);
+
+            // Simulate remote sync removing the book from the library and clearing its progress.
+            await library.DeleteAsync(card.Book.Id);
+            await reader.ResetReadingDataAsync();
+            await scope.Call<Task>("RefreshOpenReaderAfterS3SyncAsync");
+            await Render();
+
+            Assert.False(scope.Get<Control>("ReaderRoot").IsVisible);
+            Assert.True(scope.Get<Control>("LibraryRoot").IsVisible);
+            Assert.Equal(UiText.Get("《{0}》已在其他设备上移除，已返回书库。", card.Title),
+                scope.Get<TextBlock>("TaskStatusText").Text);
+            Assert.Null(await reader.GetProgressAsync(file.Id));
+        }
+        finally
+        {
+            scope.Set("_s3SyncBusy", false);
+        }
+    });
+
+    [Fact]
+    public Task ReadingDataResetSettings_CloudOnlyBookDuringSyncShowsWaitingTransitionAndCancelsWithEscape() => Run(async () =>
+    {
+        var sync = new PortableSyncService();
+        var pendingDownload = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sync.PendingDownload = pendingDownload.Task;
+        var profile = new S3SyncSettings
+        {
+            Provider = SyncProvider.WebDav,
+            ProviderChosenByUser = true,
+            WebDavEndpoint = "https://fixture.invalid",
+            EncryptionKey = Guid.NewGuid().ToString("N"),
+            Enabled = true
+        };
+        sync.StoredSettings = new("test-device", profile);
+
+        await using var scope = await TestWindow.Create(syncService: sync);
+        scope.Window.Width = 1024;
+        scope.Window.Height = 768;
+        await Render();
+
+        var (_, fileId) = await SeedSettingsReadingResetAsync(scope);
+        await scope.Call<Task>("RefreshLibraryDataAsync", CancellationToken.None);
+        var card = Assert.Single(scope.Window.ViewModel.Books);
+        Assert.Contains(card.Book.Files, candidate => candidate.Id == fileId);
+
+        scope.Set("_appSettings", scope.Field<AppSettings>("_appSettings") with { NetworkEnabled = true });
+        scope.Set("_s3SyncStoredSettings", sync.StoredSettings);
+        using var syncCts = new CancellationTokenSource();
+        scope.Set("_s3SyncBusy", true);
+        scope.Set("_s3SyncCancellation", syncCts);
+        try
+        {
+            var opening = scope.Call<Task>("OpenBookAsync", card, null, true);
+            await Until(() => scope.Field<int>("_bookOpenInProgress") > 0
+                && scope.Get<Control>("ReaderOpenTransitionLayer").IsVisible);
+
+            Assert.Equal(UiText.Get("正在等待云端同步完成…"),
+                scope.Get<TextBlock>("ReaderOpenTransitionLoadingText").Text);
+            Assert.True(scope.Get<ProgressBar>("ReaderOpenTransitionProgressBar").IsIndeterminate);
+
+            scope.Call("MainWindow_GlobalKeyDown", scope.Window, new KeyEventArgs { Key = Key.Escape });
+            await opening.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.False(scope.Get<Control>("ReaderOpenTransitionLayer").IsVisible);
+            Assert.False(scope.Get<Control>("ReaderRoot").IsVisible);
+            Assert.Equal(0, scope.Field<int>("_bookOpenInProgress"));
+            Assert.Equal(UiText.Get("已取消打开书籍。"), scope.Get<TextBlock>("TaskStatusText").Text);
+            Assert.False(syncCts.IsCancellationRequested);
+        }
+        finally
+        {
+            scope.Set("_s3SyncBusy", false);
+            scope.Set("_s3SyncCancellation", null);
+            pendingDownload.TrySetCanceled();
         }
     });
 

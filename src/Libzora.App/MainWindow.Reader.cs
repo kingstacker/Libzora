@@ -58,6 +58,9 @@ public partial class MainWindow
         try
         {
             SetTaskStatus(T("正在准备《{0}》的阅读缓存…", card.Title));
+            _readerSuppressProgressSaveAfterRemoteReset = false;
+            _readerBookExistedInLibrary = await _library.GetBookAsync(card.Book.Id, sessionToken) is not null;
+            _readerOpenedReadingDataReset = await _readerData.GetReadingDataResetAsync(sessionToken);
             var savedProgressTask = initialLocation is null && restoreProgress
                 ? _readerData.GetProgressAsync(file.Id, sessionToken)
                 : Task.FromResult<ReaderProgressRow?>(null);
@@ -247,9 +250,12 @@ public partial class MainWindow
             await UpdateReaderBookmarkIndicatorAsync();
             await RefreshReaderSeriesContextAsync(card, sessionToken);
             // Do not replace a breakpoint with the chapter origin when its
-            // first restore attempt reported that the DOM was not ready.
-            if (_readerRestoredProgress is null)
-                await SaveReaderProgressAsync(sessionToken);
+            // first restore attempt reported that the DOM was not ready, or
+            // when a remote reading-data reset landed while opening.
+            if (await _readerData.GetReadingDataResetAsync(sessionToken) != _readerOpenedReadingDataReset)
+                _pendingOpenReaderRefreshAfterS3Sync = true;
+            else if (_readerRestoredProgress is null)
+                await SaveReaderProgressAsync(sessionToken, isUserNavigation: false);
             _ = PreloadNextReaderChapterAsync(sessionToken);
             if (_readerPendingSyncedPositionConflict is not null)
                 _ = ResolvePendingDesktopSyncedPositionConflictAsync(sessionToken);

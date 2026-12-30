@@ -77,7 +77,7 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
         var file = Path.Combine(_root, "restore.libzora");
         await a.Engine.PrepareCloudRestoreAsync(target, source.Id, preview.Cursor, preview.Epoch, CloudRestoreMode.Replace, null, file);
         Assert.Equal(1, a.Store.RestoreEpoch);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => a.Sync());
+        await Assert.ThrowsAsync<CloudRestoreRequiredException>(() => a.Sync());
         var protector = new TestHelpers.PlaintextSecretProtector();
         await new S3SyncSettingsStore(a.Paths, protector).SaveAsync(a.Device, a.Settings);
         var backups = new AppBackupService(a.Paths, protector);
@@ -147,7 +147,7 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
         await backups.ImportAsync(protection);
         Assert.Equal("Late edit", Assert.Single(await a.Library.SearchAsync()).Title);
         var writes = a.Store.Puts;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => a.Sync());
+        await Assert.ThrowsAsync<CloudRestoreRequiredException>(() => a.Sync());
         Assert.Equal(writes, a.Store.Puts);
     }
 
@@ -164,7 +164,7 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
         var preview = await a.Engine.PreviewCloudVersionAsync(target,source.Id);
         var archive = Path.Combine(_root,"replica.libzora");
         await a.Engine.PrepareCloudRestoreAsync(target,source.Id,preview.Cursor,preview.Epoch,CloudRestoreMode.Replace,null,archive);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => b.Sync());
+        await Assert.ThrowsAsync<CloudRestoreRequiredException>(() => b.Sync());
         var remote = new S3SyncStoredSettings(b.Device,b.Settings);
         var current = await b.Engine.CloudVersionsAsync(remote);
         Assert.True(current.NeedsLocalRestore);

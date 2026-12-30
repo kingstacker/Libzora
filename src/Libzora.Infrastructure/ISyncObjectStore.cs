@@ -128,6 +128,17 @@ public sealed class SyncObjectTooLargeException(string message, long actualBytes
 }
 
 /// <summary>
+/// Another device restored the cloud library to a snapshot, advancing the cloud
+/// restore epoch. Local sync must pause until the user explicitly applies the
+/// cloud version from version history.
+/// </summary>
+public sealed class CloudRestoreRequiredException(long cloudEpoch, string message)
+    : InvalidOperationException(message)
+{
+    public long CloudEpoch { get; } = cloudEpoch;
+}
+
+/// <summary>
 /// Optional authoritative time source. The account server returns its clock in
 /// response headers; custom S3/WebDAV stores do not, so the client falls back
 /// to its own clock there.

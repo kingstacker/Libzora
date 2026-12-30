@@ -39,6 +39,13 @@ internal sealed partial class IOSNativeFrontend
             if (progress.Started) await Finish("skipped", "");
             throw;
         }
+        catch (CloudRestoreRequiredException exception)
+        {
+            if (!progress.Started) progress.Report(UiText.Get("云端书库已恢复"));
+            await Finish("error", UiText.Localize(exception.Message));
+            PromptCloudRestoreRequired(exception.CloudEpoch, automatic: true);
+            throw;
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             if (!progress.Started) progress.Report(UiText.Get("同步失败"));

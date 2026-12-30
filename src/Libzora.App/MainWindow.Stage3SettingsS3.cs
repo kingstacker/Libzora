@@ -199,7 +199,7 @@ public partial class MainWindow
         if (IsSelectedDesktopCloudSyncRestricted)
         {
             // The backup key remains editable without activating the paused provider.
-            if (settings.EncryptionKey == _s3SyncStoredSettings.Settings.EncryptionKey) return false;
+            if (!_syncKeyEditing && settings.EncryptionKey == _s3SyncStoredSettings.Settings.EncryptionKey) return false;
         }
         else settings = settings with { ProviderChosenByUser = true };
         var editVersion = _s3SettingsEditVersion;
@@ -235,7 +235,9 @@ public partial class MainWindow
                 return false;
             }
         }
-        if (!string.Equals(settings.EncryptionKey, storedEncryptionKey, StringComparison.Ordinal))
+        var confirmedSyncKeyInThisSave = _syncKeyEditing
+            || !string.Equals(settings.EncryptionKey, storedEncryptionKey, StringComparison.Ordinal);
+        if (confirmedSyncKeyInThisSave)
         {
             var repeatedKey = S3EncryptionKeyConfirmBox.Text ?? string.Empty;
             if (settings.EncryptionKey.Length > 0
@@ -267,12 +269,23 @@ public partial class MainWindow
         {
             using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
             settings = await BindSyncRegionAsync(settings, linkedCancellation.Token);
-            if (settings.Provider == SyncProvider.OfficialCloud && settings.Enabled && _officialSyncOffer is { } offer)
+            if (settings.Provider == SyncProvider.OfficialCloud && _officialSyncOffer is { } offer)
             {
                 if (_s3SyncStoredSettings.Settings.Provider == SyncProvider.OfficialCloud
                     && _s3SyncStoredSettings.Settings.OfficialCloudGeneration != offer.SyncGeneration)
                 {
-                    if (OfficialSyncScope(_syncAccountStatus) is { } scope && _s3SyncService is S3SyncService officialSync)
+                    if (confirmedSyncKeyInThisSave && !string.IsNullOrWhiteSpace(settings.EncryptionKey)
+                        && OfficialSyncScope(_syncAccountStatus) is { } confirmedScope
+                        && _s3SyncService is S3SyncService confirmedOfficialSync)
+                    {
+                        await confirmedOfficialSync.PrepareOfficialCloudAfterResetAsync(
+                            confirmedScope, offer.SyncGeneration, linkedCancellation.Token);
+                        ClearS3SyncHistory();
+                        settings = settings with { OfficialCloudGeneration = offer.SyncGeneration };
+                    }
+                    else if (settings.Enabled
+                        && OfficialSyncScope(_syncAccountStatus) is { } scope
+                        && _s3SyncService is S3SyncService officialSync)
                     {
                         var confirmedReset = await ConfirmAsync(
                             T("云端同步"),
@@ -288,11 +301,12 @@ public partial class MainWindow
                         _s3SyncStoredSettings = await _s3SyncService.LoadSettingsAsync(linkedCancellation.Token);
                         RefreshS3SyncIndicatorFromSettings();
                         PopulateS3SyncControls();
+                        OpenSyncEncryptionKeySettings();
                         SetLocalizedStatusText(S3SyncStatusText, () => T("云端同步已重置，请设置新密钥并重新确认同步。"));
                         return false;
                     }
                 }
-                else if (_s3SyncStoredSettings.Settings.Provider != SyncProvider.OfficialCloud)
+                else if (settings.Enabled && _s3SyncStoredSettings.Settings.Provider != SyncProvider.OfficialCloud)
                 {
                     settings = settings with { OfficialCloudGeneration = offer.SyncGeneration };
                 }
@@ -339,7 +353,7 @@ public partial class MainWindow
             if (IsAutomaticS3SyncReady()) ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
             else _s3LocalChangeSyncTimer.Stop();
             UpdateOfficialCloudChangeListener();
-            if (showStatus) SetLocalizedStatusText(S3SyncStatusText, () => T("云端同步设置已保存。"));
+            if (showStatus) SetLocalizedStatusText(S3SyncStatusText, null);
             return true;
         }
         catch (Exception exception)

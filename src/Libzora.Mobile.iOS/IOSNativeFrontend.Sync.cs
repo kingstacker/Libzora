@@ -157,6 +157,11 @@ internal sealed partial class IOSNativeFrontend
         {
             return Data(("message", UiText.Get("后台同步已暂停。点按“继续同步”可接着处理。")), ("paused", true));
         }
+        catch (CloudRestoreRequiredException exception)
+        {
+            PromptCloudRestoreRequired(exception.CloudEpoch, automatic: false);
+            throw;
+        }
         catch (SyncQuotaExceededException) when (active.Settings.Provider == SyncProvider.OfficialCloud)
         {
             throw new InvalidOperationException(UiText.Get("官方云空间不足或订阅已到期。请检查云空间后重试。"));

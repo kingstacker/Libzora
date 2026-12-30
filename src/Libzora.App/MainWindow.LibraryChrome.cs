@@ -38,6 +38,8 @@ public partial class MainWindow
         else
             _localizedStatusTextFactories[status] = textFactory;
         status.Text = textFactory?.Invoke() ?? string.Empty;
+        if (ReferenceEquals(status, S3SyncStatusText))
+            status.IsVisible = !string.IsNullOrWhiteSpace(status.Text);
     }
 
     /// <summary>
@@ -50,7 +52,11 @@ public partial class MainWindow
     private void RefreshLocalizedStatusTexts()
     {
         foreach (var (status, textFactory) in _localizedStatusTextFactories.ToArray())
+        {
             status.Text = textFactory();
+            if (ReferenceEquals(status, S3SyncStatusText))
+                status.IsVisible = !string.IsNullOrWhiteSpace(status.Text);
+        }
     }
 
     private void ApplyApplicationIcon()

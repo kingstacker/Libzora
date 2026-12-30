@@ -27,7 +27,8 @@ public sealed partial class S3SyncService
             || delta.DeltaCursor < 0 || state.DeltaCursor > delta.DeltaCursor)
             throw new InvalidDataException("Cloud delta state is unavailable or has regressed.");
         if (delta.RestoreEpoch != await ReadLibraryEpochAsync(DeltaScope(settings), token))
-            throw new InvalidOperationException(UiText.Get("云端书库已恢复，请在历史快照中应用云端版本。"));
+            throw new CloudRestoreRequiredException(delta.RestoreEpoch,
+                UiText.Get("云端书库已恢复，请在历史快照中应用云端版本。"));
         var cursor = delta.DeltaCursor;
         var latest = new Dictionary<string, CloudDeltaChange>(StringComparer.OrdinalIgnoreCase);
         var reset = state.DeltaCursor is null || state.LastUploadedSnapshot is null;

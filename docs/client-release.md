@@ -15,6 +15,58 @@
 - **发布前**按[签名指南](macos-notarization.md)配置 Developer ID、公证及分环境描述文件。将 `client-production` 限定到 `master`，将仓库所有者设为唯一必审人，允许本人审批自己发起的发布，禁止管理员绕过。`client-beta` 限定到 `dev`。保护这两个分支和工作流变更。仅在稳定版准备分支维护中英文变更日志，通过 PR 合入 `dev`，再由维护者合入 `master`。Beta 不检查也不生成变更说明。
 - **正式审批**在 macOS 公证完成后开始。核对 Summary 中的提交、回滚版本、计划摘要与八个文件的 SHA-256，在 45 分钟内打开本次 Actions 运行，点击 **Review deployments**，勾选 `client-production`，再点 **Approve and deploy**。发起和审批可以是同一个人，填写确认词不能代替这一步。发布前重新核对计划、文件、分支和版本。已有标签、已有 Release、并发冲突或分支前移都会停止。若标签已创建但上传失败，人工核查对应提交和草稿，不自动覆盖或移动标签。`Development Build` 仅保留预览，Windows 打包由两个流程共用。
 
+## 桌面下载双源（按需启用）
+
+GitHub Releases 是永久归档。原始 `update-manifest.json` 只写 GitHub，不依赖镜像是否在线。`publish` 真正创建 Release 后才运行 [download-mirror.py](../scripts/download-mirror.py)，不改变签名、审批、标签或 GitHub 产物；默认关闭，`package`、`dry-run`、PR 和 Development Build 都不上传。镜像失败会在 Actions Summary 单独警告，不要重新发版。
+
+### 1. 独立下载桶和发布权限
+
+- 新建**只存公开桌面安装包**的 R2 Standard 桶，绝不复用用户云存储桶或凭据。通过 R2 Custom Domains 绑定 `dl.libzora.org`，关闭 `r2.dev`。启用 HTTPS，支持原始字节 Range；禁止内容转换、压缩和交互式浏览器挑战。对带版本号的成功响应启用缓存（包含 `.deb`，30 天），404 等失败响应 TTL 设为 0，避免上传前的探测造成负缓存。根域三个清单 URL 绕过缓存。不需要 Worker。
+- 在受保护的 `client-production` 和 `client-beta` 环境分别配置专用 S3 凭据，仅能对下载桶列举、读、写和删除对象。环境 Secrets：`DOWNLOAD_R2_ACCOUNT_ID`、`DOWNLOAD_R2_BUCKET`、`DOWNLOAD_R2_ACCESS_KEY_ID`、`DOWNLOAD_R2_SECRET_ACCESS_KEY`。环境变量 `DOWNLOAD_R2_BUCKET_SHA256` 为桶名原始 UTF-8 字节的 SHA-256 小写十六进制（无换行、无前缀）。不要把真实桶名或密钥提交到仓库、打印到日志或传给 VPS。两个环境均可写此公开桶，须保护两个分支和工作流，禁止不受信任的代码使用发布环境。
+- 发布端需要 Python 3.9+ 和支持 `s3api put-object --if-none-match` 的 AWS CLI v2。上传前对照 GitHub Release API 的 `digest`、大小和 `SHA256SUMS.txt` 核实八个安装包；只补缺失对象，同名不覆盖。用公开域名流式复核 SHA-256，检查 `bytes=0-0` 返回 206、正确总长和范围；全部通过后才上传 `SHA256SUMS.txt` 作为完成标记。历史版本缺少 GitHub SHA-256 元数据时不绕过校验。
+
+### 2. 先准备 VPS，再切换
+
+将脚本安装到 `/opt/libzora/download-mirror.py`，由普通服务账号运行，只有该账号可写 `/var/lib/libzora-downloads`，Nginx 只读。脚本只访问公开 GitHub API 和下载域名，无需 SSH 部署凭据或 GitHub Token。先各运行一次以下命令，确认文件可读；每个通道使用独立锁。建议用户 crontab 每四分钟刷新，错开两个通道（共约 30 次 GitHub API 请求/小时）：
+
+```cron
+*/4 * * * * flock -n /var/lib/libzora-downloads/stable.lock python3 -I /opt/libzora/download-mirror.py refresh --channel stable --directory /var/lib/libzora-downloads
+2-59/4 * * * * flock -n /var/lib/libzora-downloads/dev.lock python3 -I /opt/libzora/download-mirror.py refresh --channel dev --directory /var/lib/libzora-downloads
+```
+
+稳定版读取 GitHub latest，开发版从最近 100 条中按版本号选择最新 `-dev.N`。GitHub 不可用或资产缺失时保留原文件；新版本镜像未就绪时先提供 GitHub 单源，不阻塞更新。完成标记与 GitHub 摘要相符、所有安装包分段探测通过后，原子替换同一份清单。安装包和校验文件的 `browser_download_url` 指向下载域名，`mirror_urls` 为对应 GitHub 文件。开发版不带日志。已切换的相同版本不反复探测大文件。
+
+在官网 HTTPS `server` 中合并以下示例（替换冲突的旧规则，不要盲目追加）。稳定版地址映射同一文件，静态站重新部署不会覆盖它。若站点还提供 `/release.json`，与 `/_release.json` 一样映射，并将清单和 `/dl/` 路径排除在 CDN 缓存之外。只有 Libzora 包和发布元数据的历史直链用 307 到永久归档，避免历史版本在 R2 清理后失效；不生成旧品牌别名或校验行，其他 `/dl/` 路径返回 410。下载任务只刷新版本信息，不拉取或重写网页，静态站单独部署。
+
+```nginx
+location = /_release.json {
+    alias /var/lib/libzora-downloads/update-manifest.json;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+}
+location = /update-manifest.json {
+    root /var/lib/libzora-downloads;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+}
+location = /update-manifest-dev.json {
+    root /var/lib/libzora-downloads;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+}
+location ~ ^/dl/(v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?)/((?:Libzora-|libzora_)[A-Za-z0-9_.-]+|SHA256SUMS\.txt|update-manifest\.json)$ {
+    return 307 https://github.com/kingstacker/Libzora/releases/download/$1/$2;
+}
+location /dl/ { return 410; }
+```
+
+### 3. 迁移、检查和回退
+
+1. 在可信发布机上，从 GitHub 对应的已发布标签准备八个原包和 `SHA256SUMS.txt` 到单独的新目录，不在下载目录里执行脚本。使用安全凭据注入，与 Actions 同名设置账号、桶和摘要，访问密钥映射到 `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`。从受信任的仓库运行 `python3 -I scripts/download-mirror.py publish --tag "$TAG" --packages "$PACKAGES"`（标签含 `v`）。可先补当前正式版、开发版，再按需补历史版；首次不加 `--prune`。失败重试同一命令，无需重发 GitHub Release。校验不符时停止，先调查原包、对象和缓存，不自动覆盖。
+2. 部署新版官网、运行刷新，核对两个通道清单、官网 `_release.json`、旧链接 307、下载域名 206 和完整文件 SHA-256，确认自动更新、断点续传及 GitHub 备用下载；检查三网速度和 CDN 命中。确认配置与现有安全响应头兼容，`nginx -t` 通过后再平滑切换。停用旧安装包同步及基于日志的每日下载配额任务；验证完成、备份可恢复后另行确认清理 VPS 旧文件。
+3. 最后在相应发布环境将 `DOWNLOAD_R2_ENABLED` 设为 `true`。以后 Actions 带 `--prune`，等待官网和客户端公开清单均指向该版双源后，只清理当前通道的过期镜像，保留最近 3 个正式版、1 个开发版；未切换不清理，不删除 GitHub 归档。若检查超时，确认 VPS 刷新后可在上述重试命令中追加 `--prune`。清理桶内对象不会立即清除边缘缓存，紧急撤回时还须清缓存。
+4. 回退：关闭 `DOWNLOAD_R2_ENABLED`，暂停自动刷新，分别给上述 `refresh` 命令追加 `--github-only` 并核对线上三个地址。GitHub API 不通时恢复事先备份的 GitHub 单源清单。修复后重新启用刷新即可。无需改客户端地址。
+
 ## 本机离线预检
 
 ```sh

@@ -48,7 +48,9 @@ enum NativeAdaptiveLayout {
 
     static func dashboardColumns(pageWidth: CGFloat) -> Int {
         let available = max(1, finiteWidth(pageWidth) - pageInset * 2)
-        return min(4, max(1, Int((available + 10) / 160)))
+        // Keep all six cards in complete rows, allowing at least 150 pt per card.
+        let capacity = max(1, Int((available + 10) / 160))
+        return capacity >= 6 ? 6 : min(3, capacity)
     }
 
     static func readerWidth(viewportWidth: CGFloat, isPdf: Bool, isTwoPage: Bool = false) -> CGFloat {

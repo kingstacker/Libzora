@@ -234,6 +234,7 @@ public partial class ReaderPage
         if (_pendingDragScroll is { } pending)
         {
             _pendingDragScroll = null;
+            ObserveReadingWords(forward: _interactiveDragDirection > 0);
             ApplyScrollUpdate(pending.Top, pending.Left);
         }
     }

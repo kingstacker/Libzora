@@ -65,8 +65,15 @@ public sealed partial class S3SyncService
             if (string.IsNullOrWhiteSpace(versioned.SyncVersion))
             {
                 var key = VersionKey(entity.Type, row.Key);
-                if (baselineRows.TryGetValue(key, out var old)
-                    && old is ISyncVersionedRow oldVersioned
+                var old = baselineRows.GetValueOrDefault(key);
+                if (row.Value is S3SyncReadingStats { PaceByDevice: not null } stats
+                    && old is S3SyncReadingStats previous && previous.UpdatedAt == stats.UpdatedAt
+                    && previous.ProgressPercent == stats.ProgressPercent
+                    && previous.CompletedChapters == stats.CompletedChapters && previous.TotalChapters == stats.TotalChapters)
+                {
+                    stats.ProgressStamp = new(stats.UpdatedAt, previous.EffectiveProgressVersion);
+                }
+                if (old is ISyncVersionedRow oldVersioned
                     && !string.IsNullOrWhiteSpace(oldVersioned.SyncVersion)
                     && SnapshotRowContentEqual(row.Value, old))
                 {
@@ -78,6 +85,8 @@ public sealed partial class S3SyncService
                         row.Version == default ? snapshot.CreatedAt : row.Version);
                 }
             }
+            if (row.Value is S3SyncReadingStats { PaceByDevice: not null } reading)
+                reading.ProgressStamp ??= new(reading.UpdatedAt, versioned.SyncVersion);
             clock.ObserveVersion(versioned.SyncVersion);
         }
 

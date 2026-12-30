@@ -7,7 +7,8 @@ namespace Libzora;
 
 /// <summary>
 /// Unified USB bidirectional sync between the computer library and a connected
-/// Kindle device: books, bookmarks, highlights, and notes.
+/// Kindle device: books, resume positions, bookmarks, highlights and notes.
+/// Reading time and word counts travel only from Kindle to the computer.
 /// </summary>
 public partial class MainWindow
 {
@@ -22,59 +23,6 @@ public partial class MainWindow
     private Func<string>? _kindleSyncOverlayStageFactory;
     private Func<string>? _kindleSyncOverlayHintFactory;
     private double? _kindleSyncOverlayPercent;
-    private TaskCompletionSource<KindleAnnotationBackupEntry?>? _kindleBackupPickerCompletion;
-    private IReadOnlyList<KindleAnnotationBackupEntry> _kindleBackupPickerEntries = [];
-
-    private Task<KindleAnnotationBackupEntry?> PickKindleBackupAsync(IReadOnlyList<KindleAnnotationBackupEntry> backups)
-    {
-        if (_kindleBackupPickerCompletion is not null || KindleBackupPickerOverlay is null)
-            return Task.FromResult<KindleAnnotationBackupEntry?>(null);
-
-        _kindleBackupPickerEntries = backups;
-        KindleBackupPickerTitleText.Text = T("选择要回退的 Kindle 备份");
-        KindleBackupPickerSubtitleText.Text = T(
-            "最多保留最近 {0} 份自动备份。回退前会先自动备份 Kindle 当前数据库，请保持 Kindle 解锁且不要操作设备。",
-            KindleAnnotationBackupStore.MaxRetainedBackups);
-        KindleBackupPickerConfirmButton.Content = T("确认回退");
-        KindleBackupPickerList.ItemsSource = backups.Select((item, index) =>
-        {
-            var reason = item.Reason == "pre-restore" ? T("回退前自动备份") : T("同步写入前自动备份");
-            var hash = string.IsNullOrWhiteSpace(item.Sha256)
-                ? T("旧版备份")
-                : item.Sha256[..Math.Min(12, item.Sha256.Length)];
-            var sizeLabel = ByteSizeFormat.Format(item.FileSizeBytes, fractionFormat: "0.#");
-            var tag = index == 0 ? T(" [最新]") : string.Empty;
-            return $"{item.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}{tag} · {reason}\n{sizeLabel} · SHA-256: {hash}";
-        }).ToArray();
-        KindleBackupPickerList.SelectedIndex = backups.Count > 0 ? 0 : -1;
-        KindleBackupPickerOverlay.IsVisible = true;
-
-        _kindleBackupPickerCompletion = new TaskCompletionSource<KindleAnnotationBackupEntry?>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        return _kindleBackupPickerCompletion.Task;
-    }
-
-    private void KindleBackupPickerCancelButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (KindleBackupPickerOverlay is not null) KindleBackupPickerOverlay.IsVisible = false;
-        var completion = _kindleBackupPickerCompletion;
-        _kindleBackupPickerCompletion = null;
-        _kindleBackupPickerEntries = [];
-        completion?.TrySetResult(null);
-    }
-
-    private void KindleBackupPickerConfirmButton_Click(object? sender, RoutedEventArgs e)
-    {
-        var index = KindleBackupPickerList?.SelectedIndex ?? -1;
-        var selected = index >= 0 && index < _kindleBackupPickerEntries.Count
-            ? _kindleBackupPickerEntries[index]
-            : null;
-        if (KindleBackupPickerOverlay is not null) KindleBackupPickerOverlay.IsVisible = false;
-        var completion = _kindleBackupPickerCompletion;
-        _kindleBackupPickerCompletion = null;
-        _kindleBackupPickerEntries = [];
-        completion?.TrySetResult(selected);
-    }
 
     private void ShowKindleSyncBlockingOverlay(
         Func<string> titleFactory,
@@ -258,93 +206,6 @@ public partial class MainWindow
         }
     }
 
-    private async void RestoreKindleBackupButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (CurrentDevice is not { Profile.Family: ReaderDeviceFamily.Kindle } device || _kindle is null) return;
-        await RunKindleBackupRestoreAsync(device);
-    }
-
-    private async Task RunKindleBackupRestoreAsync(KindleDevice device)
-    {
-        if (_kindle is null
-            || _kindleFullSyncBusy
-            || _kindleAnnotationSyncPromptBusy
-            || _isTransferring
-            || !IsCurrentDevice(device))
-            return;
-
-        var backups = KindleAnnotationBackupStore.ListBackups(_paths, device);
-        if (backups.Count == 0)
-        {
-            Func<string> emptyMessageFactory = () => T("当前 Kindle 还没有可用的自动备份。每次同步写入 Kindle 前都会自动创建本机和设备双备份。");
-            var emptyMessage = emptyMessageFactory();
-            SetLocalizedStatusText(DevicePageStatusText, emptyMessageFactory);
-            await ShowMessageAsync(T("回退 Kindle 批注备份"), emptyMessage);
-            return;
-        }
-
-        var target = await PickKindleBackupAsync(backups);
-        if (target is null || !IsCurrentDevice(device)) return;
-
-        _kindleFullSyncBusy = true;
-        UpdateKindleFullSyncButtonState();
-        UpdateKindleAnnotationSyncButtonVisibility();
-        try
-        {
-            ShowKindleSyncBlockingOverlay(
-                () => T("正在回退 Kindle 批注备份"),
-                () => T("正在校验备份并备份当前 Kindle 数据库…"),
-                hintFactory: () => T("回退期间已锁定操作，请保持 Kindle 解锁且不要操作设备或断开数据线。"));
-            KindleAnnotationRestoreResult? result = null;
-            await TrackDeviceOperationAsync(async () =>
-                result = await RunKindleAnnotationTaskAsync(
-                    T("回退 Kindle 批注备份"),
-                    cancellable: false,
-                    (progress, _) => Task.Run(() => _kindle.RestoreAnnotationDatabaseAsync(
-                        device, target, _lifetimeCancellation.Token, progress),
-                        _lifetimeCancellation.Token),
-                    _lifetimeCancellation.Token, isFullSyncTask: true,
-                        localizedTitleFactory: () => T("回退 Kindle 批注备份")), allowDuringKindleFullSync: true);
-            HideKindleSyncBlockingOverlay();
-            if (result is not { } restoredResult || _lifetimeCancellation.IsCancellationRequested) return;
-
-            await RefreshAfterKindleAnnotationSyncAsync(device);
-            string BuildSuccessMessage()
-            {
-                var text = T("已成功回退 Kindle 批注与书签数据库（SHA-256：{0}）。", restoredResult.RestoredSha256[..12]);
-                if (!string.IsNullOrWhiteSpace(restoredResult.PreRestoreLocalBackupPath))
-                    text += Environment.NewLine + T("回退前备份：{0}", restoredResult.PreRestoreLocalBackupPath);
-                if (device.Transport != KindleTransport.MassStorage)
-                    text += Environment.NewLine + T("如果 Kindle 上暂未立即生效，请断开连接后重启 Kindle 再查看。");
-                return text;
-            }
-            var message = BuildSuccessMessage();
-            SetLocalizedStatusText(DevicePageStatusText,
-                () => BuildSuccessMessage().ReplaceLineEndings(" · "));
-            await ShowMessageAsync(T("回退完成"), message);
-        }
-        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
-        {
-            HideKindleSyncBlockingOverlay();
-            var errorMessage = exception.Message;
-            Func<string> messageFactory = () => T("回退 Kindle 批注备份失败：{0}", UiText.Localize(errorMessage));
-            var message = messageFactory();
-            SetLocalizedStatusText(DevicePageStatusText, messageFactory);
-            await ShowMessageAsync(T("回退失败"), message);
-        }
-        finally
-        {
-            HideKindleSyncBlockingOverlay();
-            _kindleFullSyncTaskId = null;
-            _kindleFullSyncBusy = false;
-            UpdateKindleFullSyncButtonState();
-            UpdateKindleAnnotationSyncButtonVisibility();
-        }
-    }
-
     private async void SyncKindleFullButton_Click(object? sender, RoutedEventArgs e)
     {
         if (CurrentDevice is not { Profile.Family: ReaderDeviceFamily.Kindle } device || _kindle is null) return;
@@ -377,36 +238,46 @@ public partial class MainWindow
         var bookChangesAttempted = false;
         var annotationChangesAttempted = false;
         KindleAnnotationSyncResult? annotationResult = null;
+        KindleReadingPlan? readingResult = null;
         try
         {
             SetLocalizedStatusText(DevicePageStatusText,
-                () => T("正在分析电脑书库与 Kindle 的书籍、书签、划线与批注差异…"));
+                () => T("正在检查 Kindle 书籍、阅读进度、时长与批注…"));
             ShowKindleSyncBlockingOverlay(
                 () => T("正在检查 Kindle 双向同步差异"),
-                () => T("正在比对书籍、书签、划线与批注…"),
+                () => T("正在检查 Kindle 书籍、阅读进度、时长与批注…"),
                 hintFactory: () => T("正在读取设备数据，请稍候，期间请保持 Kindle 解锁。"),
                 allowMinimize: true,
                 allowCancel: true);
-            var localBooks = await _library.SearchAsync(cancellationToken: syncToken);
             var deviceBooks = DeviceBooks.Select(card => card.Book).ToArray();
-            var bookPlan = KindleBookSyncPlanner.Plan(localBooks, deviceBooks, device.Profile);
-
+            KindleBookSyncPlan? bookPlan = null;
+            var reading = new KindleReadingPlan([]);
             KindleAnnotationSyncPreview? annotationPreview = null;
             var annotationSyncSupported = true;
             try
             {
                 await TrackDeviceOperationAsync(async () =>
-                    annotationPreview = await RunKindleAnnotationTaskAsync(
-                        T("检查 Kindle 书签与批注差异"),
-                        cancellable: true,
-                        (progress, token) => Task.Run(() => _kindleAnnotationSync.AnalyzeAsync(
-                            device, deviceBooks, _kindle, token, progress), token),
-                        syncToken, isFullSyncTask: true,
-                        localizedTitleFactory: () => T("检查 Kindle 书签与批注差异")), allowDuringKindleFullSync: true);
-            }
-            catch (NotSupportedException)
-            {
-                annotationSyncSupported = false;
+                    annotationPreview = await RunKindleAnnotationTaskAsync<KindleAnnotationSyncPreview?>(
+                        T("正在检查 Kindle 双向同步差异"), cancellable: true, async (progress, token) =>
+                        {
+                            var localBooks = await _library.SearchAsync(cancellationToken: token);
+                            bookPlan = KindleBookSyncPlanner.Plan(localBooks, deviceBooks, device.Profile);
+                            reading = await Task.Run(() => _kindleAnnotationSync.AnalyzeReadingAsync(
+                                device, deviceBooks, _kindle, token), token);
+                            KindleAnnotationSyncPreview? preview = null;
+                            try
+                            {
+                                preview = await Task.Run(() => _kindleAnnotationSync.AnalyzeAsync(
+                                    device, deviceBooks, _kindle, token, progress), token);
+                            }
+                            catch (NotSupportedException)
+                            {
+                                annotationSyncSupported = false;
+                            }
+                            await WaitForKindleSyncLibraryAsync(token);
+                            return preview;
+                        }, syncToken, isFullSyncTask: true,
+                        localizedTitleFactory: () => T("正在检查 Kindle 双向同步差异")), allowDuringKindleFullSync: true);
             }
             catch (OperationCanceledException) when (!_lifetimeCancellation.IsCancellationRequested)
             {
@@ -422,20 +293,21 @@ public partial class MainWindow
             }
             HideKindleSyncBlockingOverlay();
 
-            if (!IsCurrentDevice(device)) return;
+            if (bookPlan is null || !IsCurrentDevice(device)) return;
 
             var hasAnnotationChanges = annotationPreview?.HasChanges ?? false;
             var skippedFormats = bookPlan.SkippedLocalBookCount + bookPlan.SkippedDeviceBookCount;
-            if (!bookPlan.HasBookChanges && !hasAnnotationChanges)
+            if (!bookPlan.HasBookChanges && !hasAnnotationChanges && !reading.HasChanges)
             {
                 var unsupportedCount = annotationPreview?.UnsupportedCount ?? 0;
                 var skippedBookCount = annotationPreview?.SkippedBookCount ?? 0;
                 var skippedBooks = annotationPreview?.SkippedBooks;
                 string BuildUpToDateMessage()
                 {
-                    if (skippedFormats > 0 || unsupportedCount > 0 || skippedBookCount > 0)
+                    if (skippedFormats > 0 || unsupportedCount > 0 || skippedBookCount > 0 || reading.Skipped > 0 || reading.Books.Any(b => b.LocalOnly))
                     {
                         var lines = new List<string>();
+                        if (reading.Books.Count > 0) lines.Add(DescribeKindleReading(reading));
                         if (skippedFormats > 0)
                             lines.Add(T("有 {0} 本书的格式暂不支持同步，两端内容保持原样。", skippedFormats));
                         if (unsupportedCount > 0)
@@ -445,7 +317,7 @@ public partial class MainWindow
                         return T("没有发现可安全同步的差异。") + Environment.NewLine + string.Join(Environment.NewLine, lines);
                     }
                     return annotationSyncSupported
-                        ? T("电脑书库与 Kindle 已同步，未发现书籍、书签、划线或批注差异。")
+                        ? T("未发现可同步的书籍、阅读进度、时长、书签或批注差异。")
                         : T("书籍已同步，未发现需要传输的差异。（当前 Kindle 未检测到批注数据库，跳过书签与批注同步。）");
                 }
                 var upToDate = BuildUpToDateMessage();
@@ -455,26 +327,26 @@ public partial class MainWindow
                 return;
             }
 
-            var summary = DescribeKindleFullSyncSummary(bookPlan, annotationPreview, annotationSyncSupported);
-            var confirmed = await ConfirmAsync(
-                T("Kindle USB 双向同步"),
-                T("检测到以下差异（双向合并，不会自动删除任一端书籍、书签或批注）：")
-                + Environment.NewLine + Environment.NewLine
-                + summary
-                + Environment.NewLine + Environment.NewLine
-                + T("同步期间请保持 Kindle 解锁，并暂时不要操作设备。"),
-                T("开始双向同步"),
-                _lifetimeCancellation.Token,
-                allowDiagnosticAutoConfirm: false,
-                cancelText: T("取消"),
-                onViewDetails: () => ShowKindleSyncDiffDetailsOverlay(annotationPreview, bookPlan, annotationSyncSupported));
-            if (!confirmed || !IsCurrentDevice(device)) return;
+            var reviewed = await ConfirmKindleFullSyncAsync(bookPlan, annotationPreview, annotationSyncSupported, reading, syncToken);
+            if (!IsCurrentDevice(device)) return;
+            if (reviewed is null)
+            {
+                SetLocalizedStatusText(DevicePageStatusText, () => T("已取消双向同步。"));
+                return;
+            }
+            reading = reviewed;
+            if (!bookPlan.HasBookChanges && !hasAnnotationChanges && !reading.HasChanges)
+            {
+                SetLocalizedStatusText(DevicePageStatusText, () => DescribeKindleReading(reading));
+                return;
+            }
 
             var bookFailures = new List<string>();
             var totalBookSteps = bookPlan.BooksToDevice.Count + bookPlan.BooksToComputer.Count;
             var completedBookSteps = 0;
             var mayHaveAnnotationWork = annotationSyncSupported && (hasAnnotationChanges || totalBookSteps > 0);
-            var bookPhaseWeight = mayHaveAnnotationWork ? 85d : 100d;
+            var hasReadingWork = reading.HasChanges || bookPlan.BooksToComputer.Any(KindleAnnotationSyncService.SupportsReadingState);
+            var bookPhaseWeight = mayHaveAnnotationWork || hasReadingWork ? 85d : 100d;
             ShowKindleSyncBlockingOverlay(
                 () => T("正在双向同步 Kindle"),
                 () => T("正在准备同步任务…"),
@@ -672,7 +544,33 @@ public partial class MainWindow
                     hasAnnotationChanges = annotationPreview.HasChanges;
                 }
 
-                // 3. Highlights, Notes, and Bookmarks bidirectional sync
+                if (hasReadingWork)
+                {
+                    taskToken.ThrowIfCancellationRequested();
+                    // The reader saves its live position on close. Don't import behind it or let a
+                    // fresh session load an old checkpoint while the reviewed positions are applied.
+                    if (reading.Imported > 0 || booksImported > 0)
+                    {
+                        if (_kindleFullSyncMinimized)
+                        {
+                            await WaitForKindleSyncLibraryAsync(taskToken);
+                            HideBackgroundTaskFlyoutIfAutoOpened();
+                            RestoreMinimizedKindleSyncOverlay();
+                        }
+                        KindleSyncProgressMinimizeButton.IsVisible = false;
+                    }
+                    await EnsureCurrentDeviceCancellableAsync(device, taskToken);
+                    SetKindleSyncCancelEnabled(false);
+                    UpdateKindleSyncBlockingOverlay(() => T("正在同步阅读进度并导入 Kindle 阅读时长…"), totalBookSteps > 0 ? 92d : null);
+                    readingResult = await Task.Run(() => _kindleAnnotationSync.SynchronizeReadingAsync(
+                        device, deviceBooks, _kindle, reading, booksImported > 0 ? bookPlan.BooksToComputer : [],
+                        _lifetimeCancellation.Token), _lifetimeCancellation.Token);
+                    KindleSyncProgressMinimizeButton.IsVisible = true;
+                    if (readingResult.Imported > 0 || readingResult.Milliseconds > 0)
+                        _localSyncChanges.MarkChanged();
+                }
+
+                // Highlights, Notes, and Bookmarks bidirectional sync
                 if (annotationSyncSupported && hasAnnotationChanges)
                 {
                     taskToken.ThrowIfCancellationRequested();
@@ -701,6 +599,10 @@ public partial class MainWindow
                 var doneLines = new List<string>();
                 if (booksSent > 0 || booksImported > 0)
                     doneLines.Add(T("书籍：发送到 Kindle {0} 本，导入电脑 {1} 本。", booksSent, booksImported));
+                var completedReading = readingResult ?? reading;
+                if (completedReading.Books.Count > 0 || completedReading.IndexWriteFailed)
+                    doneLines.Add(DescribeKindleReading(completedReading, completed: true));
+                if (!annotationSyncSupported) doneLines.Add(T("未检测到设备批注数据库，跳过书签、划线与批注。"));
                 if (annotationResult is not null)
                 {
                     var annIn = annotationResult.ChangesToComputer - annotationResult.BookmarksToComputer;
@@ -765,6 +667,22 @@ public partial class MainWindow
             UpdateKindleFullSyncButtonState();
             UpdateKindleAnnotationSyncButtonVisibility();
         }
+    }
+
+    private async Task WaitForKindleSyncLibraryAsync(CancellationToken token)
+    {
+        // Both Kindle overlays are children of LibraryRoot, which is hidden while reading.
+        if (_readerOpenTransition is { } transition) await transition.Completion.Task.WaitAsync(token);
+        if (!ReaderRoot.IsVisible) return;
+        UpdateKindleSyncBlockingOverlay(() => T("返回书库后继续 Kindle 同步。"));
+        var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnVisibilityChanged(object? sender, Avalonia.AvaloniaPropertyChangedEventArgs e)
+        {
+            if (LibraryRoot.IsVisible) returned.TrySetResult();
+        }
+        LibraryRoot.PropertyChanged += OnVisibilityChanged;
+        try { await returned.Task.WaitAsync(token); }
+        finally { LibraryRoot.PropertyChanged -= OnVisibilityChanged; }
     }
 
     private async Task RefreshKindleFullSyncChangesAsync(KindleDevice device, bool booksAttempted, bool annotationsAttempted)

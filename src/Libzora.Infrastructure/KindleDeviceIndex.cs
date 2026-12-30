@@ -1,15 +1,15 @@
-using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
 internal sealed class KindleDeviceIndexDocument
 {
-    public int Version { get; set; } = KindleDeviceIndex.CurrentVersion;
-    public string DeviceId { get; set; } = string.Empty;
+    [JsonRequired] public int Version { get; set; } = KindleDeviceIndex.CurrentVersion;
+    [JsonRequired] public string DeviceId { get; set; } = string.Empty;
     public DateTimeOffset UpdatedAt { get; set; }
-    public List<KindleDeviceIndexEntry> Entries { get; set; } = [];
+    [JsonRequired] public List<KindleDeviceIndexEntry> Entries { get; set; } = [];
 }
 
 internal sealed class KindleDeviceIndexEntry
@@ -24,6 +24,42 @@ internal sealed class KindleDeviceIndexEntry
     public string? ThumbnailFileName { get; set; }
     public bool HasEmbeddedCover { get; set; }
     public bool IsDictionary { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(ReadingBaselineConverter))]
+    public KindleReadingBaseline? ReadingSync
+    {
+        get;
+        set
+        {
+            InvalidReadingSync = value is not null && !KindleDeviceIndex.ValidBaseline(value);
+            field = InvalidReadingSync ? null : value;
+        }
+    }
+
+    [JsonIgnore] public bool InvalidReadingSync { get; private set; }
+
+    // Isolate malformed or newer records. Other books remain readable, but a scan must
+    // not silently drop a record whose schema or values we cannot interpret.
+    private sealed class ReadingBaselineConverter : JsonConverter<KindleReadingBaseline>
+    {
+        public override KindleReadingBaseline? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            using var json = JsonDocument.ParseValue(ref reader);
+            var item = json.RootElement;
+            if (item.ValueKind == JsonValueKind.Object && item.EnumerateObject().Count() == 6
+                && item.TryGetProperty(nameof(KindleReadingBaseline.KindlePosition), out _)
+                && item.TryGetProperty(nameof(KindleReadingBaseline.ProgressPercent), out _))
+            {
+                try { return item.Deserialize<KindleReadingBaseline>(options); }
+                catch (JsonException) { }
+            }
+            return new(-1, string.Empty, string.Empty, 0, default, 0);
+        }
+
+        public override void Write(Utf8JsonWriter writer, KindleReadingBaseline value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, options);
+    }
 
     public bool Matches(long size, DateTimeOffset? modifiedAt)
     {
@@ -47,7 +83,7 @@ internal sealed class KindleDeviceIndexEntry
 /// Lightweight, privacy-safe metadata index stored at the root of Kindle devices
 /// so cross-machine and cold-start scans can skip downloading whole books.
 /// </summary>
-internal static class KindleDeviceIndex
+internal static partial class KindleDeviceIndex
 {
     public const string FileName = "libzora-index.json";
     public const int CurrentVersion = 1;
@@ -55,6 +91,10 @@ internal static class KindleDeviceIndex
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+#if NET10_0_OR_GREATER
+        AllowDuplicateProperties = false,
+#endif
         WriteIndented = false
     };
 
@@ -68,26 +108,6 @@ internal static class KindleDeviceIndex
             || path.StartsWith(booksPrefix + "/", StringComparison.OrdinalIgnoreCase))
             return path;
         return $"{booksPrefix}/{path}";
-    }
-
-    public static KindleDeviceIndexDocument? TryRead(string deviceRootPath)
-    {
-        if (string.IsNullOrWhiteSpace(deviceRootPath)) return null;
-        try
-        {
-            var root = Path.GetFullPath(deviceRootPath);
-            if (!Directory.Exists(root) || IsReparsePoint(root)) return null;
-            var path = Path.GetFullPath(Path.Combine(root, FileName));
-            if (!IsDirectlyUnderRoot(path, root) || !File.Exists(path) || IsReparsePoint(path)) return null;
-            var info = new FileInfo(path);
-            if (info.Length <= 0 || info.Length > MaximumIndexBytes) return null;
-            var json = File.ReadAllText(path, Encoding.UTF8);
-            return TryParse(json);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            return null;
-        }
     }
 
     public static KindleDeviceIndexDocument? TryParse(string? json)
@@ -154,7 +174,7 @@ internal static class KindleDeviceIndex
             };
         }
 
-        if (existing?.Entries is not null && enumeratedBooks is not null)
+        if (existing is { Version: CurrentVersion, Entries: not null } && enumeratedBooks is not null)
         {
             var enumeratedMap = new Dictionary<string, KindleBook>(StringComparer.OrdinalIgnoreCase);
             foreach (var book in enumeratedBooks)
@@ -171,7 +191,9 @@ internal static class KindleDeviceIndex
                 var key = NormalizeKey(oldEntry.RelativePath, booksDirectory);
                 if (key.Length == 0 || deduped.ContainsKey(key)) continue;
                 if (!enumeratedMap.TryGetValue(key, out var presentBook)) continue;
-                if (!oldEntry.Matches(presentBook.Size, presentBook.ModifiedAt)) continue;
+                if (!oldEntry.Matches(presentBook.Size, presentBook.ModifiedAt)
+                    || (!string.IsNullOrWhiteSpace(presentBook.Sha256)
+                        && !string.Equals(presentBook.Sha256, oldEntry.Sha256, StringComparison.OrdinalIgnoreCase))) continue;
 
                 deduped[key] = new KindleDeviceIndexEntry
                 {
@@ -202,6 +224,17 @@ internal static class KindleDeviceIndex
             ? existing!.DeviceId.Trim()
             : Guid.NewGuid().ToString("N");
 
+        if (hasValidExistingId && ValidDeviceId(existing, out _))
+        {
+            var previous = ToDictionary(existing, booksDirectory);
+            foreach (var entry in sortedNew)
+            {
+                if (!entry.IsDictionary && previous.TryGetValue(entry.RelativePath, out var old)
+                    && SameBook(old, entry.Format, entry.Sha256, entry.Size))
+                    entry.ReadingSync = old.ReadingSync;
+            }
+        }
+
         var changed = !hasValidExistingId || !EntriesEqual(existing!.Entries, sortedNew, booksDirectory);
         var document = new KindleDeviceIndexDocument
         {
@@ -217,40 +250,6 @@ internal static class KindleDeviceIndex
     {
         ArgumentNullException.ThrowIfNull(document);
         return JsonSerializer.Serialize(document, JsonOptions);
-    }
-
-    public static void TryWriteMassStorage(string deviceRootPath, KindleDeviceIndexDocument document)
-    {
-        if (string.IsNullOrWhiteSpace(deviceRootPath) || document is null) return;
-        string? temporary = null;
-        try
-        {
-            var root = Path.GetFullPath(deviceRootPath);
-            if (!Directory.Exists(root) || IsReparsePoint(root)) return;
-            var target = Path.GetFullPath(Path.Combine(root, FileName));
-            if (!IsDirectlyUnderRoot(target, root)) return;
-            if (File.Exists(target) && IsReparsePoint(target)) return;
-
-            temporary = Path.GetFullPath(Path.Combine(root, $"{FileName}.libzora-part"));
-            if (!IsDirectlyUnderRoot(temporary, root)) return;
-            if (File.Exists(temporary) && IsReparsePoint(temporary)) return;
-
-            var json = Serialize(document);
-            File.WriteAllText(temporary, json, new UTF8Encoding(false));
-            File.Move(temporary, target, overwrite: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            // Device index updates must never fail a completed scan.
-        }
-        finally
-        {
-            if (temporary is not null)
-            {
-                try { if (File.Exists(temporary)) File.Delete(temporary); }
-                catch { }
-            }
-        }
     }
 
     private static bool EntriesEqual(
@@ -286,20 +285,71 @@ internal static class KindleDeviceIndex
         && string.Equals(current.Authors ?? string.Empty, next.Authors ?? string.Empty, StringComparison.Ordinal)
         && string.Equals(current.ThumbnailFileName ?? string.Empty, next.ThumbnailFileName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
         && current.HasEmbeddedCover == next.HasEmbeddedCover
-        && current.IsDictionary == next.IsDictionary;
+        && current.IsDictionary == next.IsDictionary
+        && current.ReadingSync == next.ReadingSync;
+
+    internal static bool ValidBaseline(KindleReadingBaseline value) =>
+        value is { KindlePosition: >= 0 and <= int.MaxValue, SyncRevision: > 0 and < long.MaxValue, ProgressPercent: >= 0 and <= 100 }
+        && value.LastSyncedAt > DateTimeOffset.UnixEpoch
+        && IsHash(value.LibzoraPositionFingerprint) && IsHash(value.Edition);
+
+    private static bool IsHash(string? text) => text is { Length: 64 } && text.All(char.IsAsciiHexDigitUpper);
+
+    private static bool ValidDeviceId(KindleDeviceIndexDocument? index, out Guid id)
+    {
+        id = Guid.Empty;
+        return index is { Version: CurrentVersion } && Guid.TryParse(index.DeviceId, out id) && id != Guid.Empty;
+    }
+
+    private static bool SameBook(KindleDeviceIndexEntry entry, string format, string hash, long size) =>
+        !entry.IsDictionary && entry.Size == size && size > 0
+        && !string.IsNullOrWhiteSpace(format) && string.Equals(entry.Format, format, StringComparison.OrdinalIgnoreCase)
+        && hash is { Length: 64 } && hash.All(char.IsAsciiHexDigit)
+        && string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesBook(KindleDeviceIndexEntry entry, KindleBook book) =>
+        SameBook(entry, book.Format, book.Sha256, book.Size) && entry.Matches(book.Size, book.ModifiedAt)
+        && ValidBookPath(entry.RelativePath, entry.Format) && ValidBookPath(book.RelativePath, book.Format);
+
+    private static bool ValidBookPath(string path, string format) =>
+        !string.IsNullOrWhiteSpace(path) && path[0] is not ('/' or '\\') && path.IndexOfAny([':', '\0']) < 0
+        && path.EndsWith("." + format, StringComparison.OrdinalIgnoreCase) && ReaderDeviceProfiles.Kindle.IsBookPath(path);
+
+    internal static void ApplyReadingIndex(KindleDeviceIndexDocument? index, IEnumerable<KindleBook> books,
+        string booksDirectory)
+    {
+        var valid = ValidDeviceId(index, out var id);
+        var map = ToDictionary(index, booksDirectory);
+        foreach (var book in books)
+        {
+            book.ReadingDeviceId = valid ? id : Guid.Empty;
+            book.ReadingSync = valid && map.TryGetValue(NormalizeKey(book.RelativePath, booksDirectory), out var entry)
+                && MatchesBook(entry, book) ? entry.ReadingSync : null;
+        }
+    }
+
+    // Only mutate a freshly read document, after the entire batch passes its preconditions.
+    internal static bool TryApplyUpdates(KindleDeviceIndexDocument? index, string booksDirectory,
+        IReadOnlyList<KindleReadingIndexUpdate> updates)
+    {
+        if (!ValidDeviceId(index, out var id) || updates.Count == 0) return false;
+        var map = ToDictionary(index, booksDirectory);
+        if (map.Count != index!.Entries.Count || index.Entries.Any(item => item.InvalidReadingSync)) return false;
+        var changes = new Dictionary<KindleDeviceIndexEntry, KindleReadingBaseline>();
+        foreach (var update in updates)
+        {
+            var book = update.Book;
+            if (book.ReadingDeviceId != id || !ValidBaseline(update.Value)
+                || !map.TryGetValue(NormalizeKey(book.RelativePath, booksDirectory), out var entry)
+                || !MatchesBook(entry, book) || entry.ReadingSync != update.Expected
+                || update.Value.SyncRevision <= (update.Expected?.SyncRevision ?? 0)
+                || !changes.TryAdd(entry, update.Value)) return false;
+        }
+        foreach (var (entry, value) in changes) entry.ReadingSync = value;
+        index.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
+    }
 
     private static string NormalizeSlashes(string? path) =>
         (path ?? string.Empty).Replace('\\', '/').Trim().Trim('/');
-
-    private static bool IsDirectlyUnderRoot(string path, string root)
-    {
-        var directory = Path.GetDirectoryName(path);
-        return directory is not null && string.Equals(
-            directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsReparsePoint(string path) =>
-        (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 }

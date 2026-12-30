@@ -63,28 +63,44 @@
         </StackPanel>
 
         <!-- Stat cards -->
-        <Grid ColumnDefinitions="*,10,*" RowDefinitions="Auto,10,Auto">
+        <Grid ColumnDefinitions="*,10,*" RowDefinitions="Auto,10,Auto,10,Auto">
           <Border Classes="card">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="muted" FontSize="12.5" Name="TotalWordsLabel" TextWrapping="Wrap" />
+              <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly">
+                <TextBlock Classes="stat" Name="TotalWordsText" Text="—" />
+              </Viewbox>
+            </StackPanel>
+          </Border>
+          <Border Grid.Column="2" Classes="card">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="muted" FontSize="12.5" Name="AverageSpeedLabel" TextWrapping="Wrap" />
+              <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly">
+                <TextBlock Classes="stat" Name="AverageSpeedText" Text="—" />
+              </Viewbox>
+            </StackPanel>
+          </Border>
+          <Border Grid.Row="2" Classes="card">
             <StackPanel Spacing="4">
               <TextBlock Classes="muted" FontSize="12.5" Text="已开始" />
               <TextBlock Classes="stat" Name="BooksStartedText" Text="0 本" />
               <TextBlock Classes="muted" FontSize="11.5" Name="AverageProgressText" />
             </StackPanel>
           </Border>
-          <Border Grid.Column="2" Classes="card">
+          <Border Grid.Row="2" Grid.Column="2" Classes="card">
             <StackPanel Spacing="4">
               <TextBlock Classes="muted" FontSize="12.5" Text="已读完" />
               <TextBlock Classes="stat" Name="BooksFinishedText" Text="0 本" />
               <TextBlock Classes="muted" FontSize="11.5" Name="FinishedRateText" />
             </StackPanel>
           </Border>
-          <Border Grid.Row="2" Classes="card">
+          <Border Grid.Row="4" Classes="card">
             <StackPanel Spacing="4">
               <TextBlock Classes="muted" FontSize="12.5" Text="书签" />
               <TextBlock Classes="stat" Name="BookmarksText" Text="0" />
             </StackPanel>
           </Border>
-          <Border Grid.Row="2" Grid.Column="2" Classes="card">
+          <Border Grid.Row="4" Grid.Column="2" Classes="card">
             <StackPanel Spacing="4">
               <TextBlock Classes="muted" FontSize="12.5" Text="划线与笔记" />
               <TextBlock Classes="stat" Name="AnnotationsText" Text="0" />

@@ -85,6 +85,69 @@ public sealed partial class SettingsTests
         await run;
     });
 
+    private static async Task<(KindleDevice Device, KindleBook DeviceBook, ReaderService Service, Book Book)>
+        PrepareKindleReadingAsync(TestWindow scope, bool includeTime = true)
+    {
+        var source = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Azw3", "native-compressed.azw3");
+        var library = scope.Field<IBookLibraryService>("_library");
+        await library.ImportAsync([source]);
+        var book = Assert.Single(await library.SearchAsync());
+        var device = Reader(scope, "KINDLE-READING", ReaderDeviceProfiles.Kindle);
+        var deviceBook = new KindleBook { RelativePath = "documents/native.azw3", Format = "azw3",
+            Title = book.Title, Authors = book.Authors };
+        // Synthetic sidecar: 60 seconds, 300 words, LPR 1537 in the fixture AZW3.
+        var state = Convert.FromHexString("00000000001AB1260200000000000000010100000005"
+            + "FE00000B74696D65722E6D6F64656C020000000000000000"
+            + (includeTime ? "02000000000000EA6002000000000000012C" : "020000000000000000020000000000000000")
+            + "040000000000000000"
+            + "FE00001874696D65722E617665726167652E63616C63756C61746F720100000000FFFF"
+            + "FE000003667072030000043135333702FFFFFFFFFFFFFFFF02FFFFFFFFFFFFFFFF03010301FF"
+            + "FE00000F626F6F6B2E696E666F2E73746F7265020000000000000064040000000000000000FF"
+            + "FE000012706167652E686973746F72792E73746F72650100000000FF"
+            + "FE0000036C707207020300000431353337020000019800000000FF");
+        var service = new ReaderService
+        {
+            Devices = [device], CachedBooks = [deviceBook], BooksReader = _ => Task.FromResult<IReadOnlyList<KindleBook>>([deviceBook]),
+            ExportHandler = _ => Task.FromResult(source), ReadingState = state
+        };
+        await UseReaderServiceAsync(scope, service);
+        await scope.Call<Task>("RefreshDevicesAsync", true, CancellationToken.None);
+        scope.Call("ShowStage3Page", scope.Get<Grid>("DevicePage"), null);
+        return (device, deviceBook, service, book);
+    }
+
+    [Fact]
+    public Task FullSyncPreviewsAndImportsReadingOnlyWithoutAnnotationDatabase() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        var (device, _, service, book) = await PrepareKindleReadingAsync(scope);
+        var reader = scope.Field<ReaderDataService>("_readerData");
+        foreach (var action in new[] { "ConfirmationCancelButton", "ConfirmationOkButton" })
+        {
+            var run = scope.Call<Task>("RunKindleFullSyncAsync", device);
+            await Until(() => scope.Get<Control>("ConfirmationOverlay").IsVisible || scope.Get<Control>("MessageOverlay").IsVisible);
+            Assert.True(scope.Get<Control>("ConfirmationOverlay").IsVisible, scope.Get<TextBlock>("MessageBodyText").Text);
+            var summary = scope.Get<TextBlock>("ConfirmationMessageText").Text;
+            Assert.Contains("阅读进度：导入电脑 1 本", summary);
+            Assert.Contains("00:01:00", summary);
+            Assert.Equal(0, (await reader.GetReadingDashboardAsync()).TotalSeconds);
+            scope.Get<Button>(action).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (action == "ConfirmationOkButton")
+            {
+                await Until(() => scope.Get<Control>("MessageOverlay").IsVisible);
+                Assert.Contains("00:01:00", scope.Get<TextBlock>("MessageBodyText").Text);
+                scope.Get<Button>("MessageOkButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            await run;
+        }
+        var dashboard = await reader.GetReadingDashboardAsync();
+        Assert.Equal(60, dashboard.TotalSeconds);
+        Assert.Equal(300, dashboard.TotalWords);
+        Assert.Equal(300, dashboard.AverageWordsPerMinute);
+        Assert.NotNull(await reader.GetProgressAsync(book.Files.Single().Id));
+        Assert.Equal(0, service.AnnotationWriteRequests);
+    });
+
     [Fact]
     public Task FullKindleSyncImportsNewSharedBookAndItsBookmarkInOneRun() => Run(async () =>
     {

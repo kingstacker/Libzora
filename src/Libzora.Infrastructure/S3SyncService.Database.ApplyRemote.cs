@@ -1167,12 +1167,14 @@ public sealed partial class S3SyncService
                     connection, transaction, localFileId, stats.SecondsByDevice, stats.CumulativeSeconds, cancellationToken);
                 var mergedListening = Math.Min(mergedSeconds, await ReadingTimeSyncTracker.MergeListeningAsync(
                     connection, transaction, localFileId, stats.ListeningSecondsByDevice, cancellationToken));
+                await ReadingTimeSyncTracker.MergePaceAsync(
+                    connection, transaction, localFileId, stats.PaceByDevice, cancellationToken);
                 var localStatsRow = currentStatsRows.GetValueOrDefault(localFileId);
                 var hasFinished = stats.HasFinished || stats.ProgressPercent >= 99.5 || localStatsRow?.HasFinished == true;
-                var statsIsNewer = localStatsRow is null
-                    || IsRowNewer(
-                        stats.SyncVersion, stats.UpdatedAt,
-                        localStatsRow.SyncVersion, localStatsRow.UpdatedAt);
+                var statsIsNewer = localStatsRow is null || localStatsRow.UpdatedAt == default
+                    || stats.UpdatedAt != default && IsRowNewer(
+                        stats.EffectiveProgressVersion, stats.UpdatedAt,
+                        localStatsRow.EffectiveProgressVersion, localStatsRow.UpdatedAt);
                 var progressPercent = statsIsNewer ? stats.ProgressPercent : localStatsRow!.ProgressPercent;
                 var completedChapters = statsIsNewer ? stats.CompletedChapters : localStatsRow!.CompletedChapters;
                 var totalChapters = statsIsNewer ? stats.TotalChapters : localStatsRow!.TotalChapters;

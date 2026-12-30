@@ -219,7 +219,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     }
 
     /// <summary>Performs an in-chapter page turn. Returns false at a chapter edge.</summary>
-    public bool TurnPage(int direction)
+    public bool TurnPage(int direction) => TurnPageCore(direction, readingMovement: direction > 0);
+
+    private bool TurnPageCore(int direction, bool readingMovement)
     {
         if (!CanTurn(direction))
         {
@@ -234,7 +236,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _pagePixelPrewarmTimer?.Stop();
         InvalidateVisual();
         PrefetchVisibleImages();
-        EmitScroll();
+        EmitScroll(readingMovement: readingMovement);
         return true;
     }
 
@@ -273,7 +275,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var carryUpDelta = edge < 0 && UsesContinuousChapterScroll ? Math.Max(0.0, -rawNext) : 0.0;
         if (_activeHandoffDirection != 0) _activeHandoffScrollDelta += delta;
 
-        SetScrollOffset(next, allowNextChapterRunway: UsesContinuousChapterScroll, userInitiated: userInitiated);
+        SetScrollOffset(next, allowNextChapterRunway: UsesContinuousChapterScroll,
+            userInitiated: userInitiated, readingMovement: delta > 0);
         if (edge != 0 && _activeHandoffDirection != edge)
         {
             // Chapter edge reached while scrolling: hand the direction to the
@@ -284,11 +287,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     }
 
     private bool _pendingUserInitiatedScrollEmit;
+    private bool _pendingReadingMovement;
 
     private void SetScrollOffset(
         double value,
         bool allowNextChapterRunway = false,
-        bool userInitiated = false)
+        bool userInitiated = false,
+        bool readingMovement = false)
     {
         var next = allowNextChapterRunway ? ClampLiveScrollOffset(value) : ClampScrollOffset(value);
         if (Math.Abs(next - _scrollOffset) < 0.01)
@@ -310,6 +315,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 PrefetchVisibleImages();
             }
         }
+        _pendingReadingMovement = readingMovement;
         ScheduleScrollEmit(userInitiated);
     }
 
@@ -331,7 +337,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _lastScrollEmitUtc = now;
             var isUser = _pendingUserInitiatedScrollEmit;
             _pendingUserInitiatedScrollEmit = false;
-            EmitScroll(userInitiated: isUser);
+            EmitScroll(userInitiated: isUser, readingMovement: _pendingReadingMovement);
             return;
         }
 
@@ -344,7 +350,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _lastScrollEmitUtc = DateTime.UtcNow;
                 var isUser = _pendingUserInitiatedScrollEmit;
                 _pendingUserInitiatedScrollEmit = false;
-                EmitScroll(userInitiated: isUser);
+                EmitScroll(userInitiated: isUser, readingMovement: _pendingReadingMovement);
             };
         }
         _scrollEmitTimer.Stop();

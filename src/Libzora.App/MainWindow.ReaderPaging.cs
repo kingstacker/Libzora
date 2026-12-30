@@ -213,8 +213,9 @@ public partial class MainWindow
         if (direction == 0 || _readerIsPdf || _readerLayout.FlowMode != 0) return;
         if (_readerScrollPollRunning || _readerDocument is null) return;
         if (direction < 0 && _readerChapterIndex <= 0) return;
-        if (direction > 0 && _readerChapterIndex + 1 >= _readerDocument.Chapters.Count)
+        if (direction > 0 && ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) >= _readerDocument.Chapters.Count)
         {
+            if (!_readerTtsAutoNavigation) _readerWords?.FinishBook(CurrentReaderHost);
             TryShowReaderNextVolumePrompt();
             return;
         }
@@ -240,11 +241,11 @@ public partial class MainWindow
             && CurrentReaderHost is NativeReaderHost { IsAutoScrolling: true };
         try
         {
-            await MoveReaderChapterAsync(direction);
+            await MoveReaderChapterCoreAsync(direction, startAtChapterTitle: false, positionAtStart: false, readingTurn: true);
             if (resumeAutoScroll && !_readerIsPdf && !IsReaderMangaMode && _readerLayout.FlowMode == 0
                 && CurrentReaderHost is NativeReaderHost nextHost)
             {
-                nextHost.CanContinueAutoScrollPastEnd = _readerDocument is not null && _readerChapterIndex + 1 < _readerDocument.Chapters.Count;
+                nextHost.CanContinueAutoScrollPastEnd = _readerDocument is not null && ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) < _readerDocument.Chapters.Count;
                 SetReaderAutoScrollHost(nextHost);
                 nextHost.SetAutoScroll(true);
             }
@@ -607,10 +608,13 @@ public partial class MainWindow
 
         if (direction > 0 && _readerDocument is not null)
         {
-            if (_readerChapterIndex < _readerDocument.Chapters.Count - 1)
-                await MoveReaderChapterAsync(1);
+            if (ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) < _readerDocument.Chapters.Count)
+                await MoveReaderChapterCoreAsync(1, startAtChapterTitle: false, positionAtStart: false, readingTurn: true);
             else
+            {
+                if (!_readerTtsAutoNavigation) _readerWords?.FinishBook(host);
                 TryShowReaderNextVolumePrompt();
+            }
         }
         else if (direction < 0 && _readerChapterIndex > 0)
         {

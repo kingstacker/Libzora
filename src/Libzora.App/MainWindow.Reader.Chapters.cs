@@ -10,11 +10,14 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
-    private async Task MoveReaderChapterAsync(
-        int offset,
-        bool startAtChapterTitle = false,
-        bool positionAtStart = false)
+    private Task MoveReaderChapterAsync(int offset, bool startAtChapterTitle = false, bool positionAtStart = false) =>
+        MoveReaderChapterCoreAsync(offset, startAtChapterTitle, positionAtStart, readingTurn: false);
+
+    private async Task MoveReaderChapterCoreAsync(
+        int offset, bool startAtChapterTitle, bool positionAtStart, bool readingTurn)
     {
+        var words = _readerWords;
+        var delta = readingTurn && offset == 1 && !_readerTtsAutoNavigation ? words?.CaptureTurn() ?? default : default;
         if (!_readerTtsAutoNavigation)
         {
             LogTtsDebug("chapter.stop",
@@ -107,6 +110,7 @@ public partial class MainWindow
                     // first jump (TOC / next-chapter worked only once).
                     _readerShowingPreload = ReferenceEquals(host, _readerPreloadHost);
                     SetReaderHostLayer();
+                    if (!token.IsCancellationRequested && ReferenceEquals(words, _readerWords)) words?.Commit(delta);
                     if (host is not IReaderLocationHost)
                         await UpdateReaderScrollStateAsync(host);
                     await UpdateLinuxReaderTextFallbackAsync(token);
@@ -257,6 +261,8 @@ public partial class MainWindow
 
     private string GetReaderChapterPositionLabel()
     {
+        if (_appSettings.ReaderProgressDisplay != ReaderProgressDisplayMode.BookTimeRemaining)
+            _readerWords?.StopBookScan();
         if (_readerIsPdf)
         {
             return _appSettings.ReaderProgressDisplay == ReaderProgressDisplayMode.BookTimeRemaining
@@ -283,25 +289,13 @@ public partial class MainWindow
 
     private string GetReaderRemainingTimeLabel()
     {
-        const long paceLearningSeconds = 120;
-        const double paceLearningProgress = 1;
-        var stats = _readerBookReadingStats;
-        var totalSeconds = (stats?.CumulativeSeconds ?? 0) + _readerTimeAccumulator.PendingTotalSeconds;
-        var progress = Math.Clamp(CalculateReaderProgressPercent(), 0, 100);
-        if (totalSeconds < paceLearningSeconds
-            || stats is null
-            || !double.IsFinite(stats.ProgressPercent)
-            || stats.ProgressPercent < paceLearningProgress)
-        {
-            return T("阅读速度估计中");
-        }
-
-        var visualSeconds = Math.Max(0, stats.CumulativeSeconds - stats.ListeningSeconds);
-        var paceSeconds = visualSeconds >= paceLearningSeconds ? visualSeconds : stats.CumulativeSeconds;
-        var measured = Math.Clamp(stats.ProgressPercent, paceLearningProgress, 100);
-        var secondsPerPercent = paceSeconds / measured;
-        var seconds = secondsPerPercent * Math.Max(0, 100 - progress);
-        return T("剩余约 {0}", ReaderReadingTimeEstimate.FormatDuration(seconds));
+        if (!_readerIsPdf && (IsReaderMangaMode || IsAuxiliaryReaderChapter(_readerChapterIndex)))
+            return FormatReaderPagePositionLabel();
+        if (_readerWords is not { HasPace: true } words) return T("阅读速度估计中");
+        var seconds = words.RemainingSeconds(CurrentReaderHost, _readerIsPdf ? null : _readerDocument,
+            _readerChapterIndex, _readerBookPageCounts);
+        return seconds is not null ? T("剩余约 {0}", ReaderReadingTimeEstimate.FormatDuration(seconds))
+            : _readerIsPdf ? GetPdfPagePositionLabel() : FormatReaderPagePositionLabel();
     }
 
     private async Task MoveReaderFooterTocAsync(int direction)
@@ -391,6 +385,7 @@ public partial class MainWindow
         hiddenSlot.IsHitTestVisible = false;
         activeSlot.ZIndex = 1;
         hiddenSlot.ZIndex = 0;
+        ObserveReaderWords();
     }
 
     private void FocusCurrentReaderHost()

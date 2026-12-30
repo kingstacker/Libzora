@@ -362,6 +362,8 @@ struct ReadingDashboard: Decodable {
     let booksFinished: Int
     let totalSeconds: Int64
     let listeningSeconds: Int64?
+    let totalWords: Int64?
+    let averageWordsPerMinute: Double?
     let averageProgress: Double
     let bookmarkCount: Int
     let annotationCount: Int
@@ -369,6 +371,18 @@ struct ReadingDashboard: Decodable {
     let dailyReading: [ReadingDay]
     let books: [DashboardBook]
     let mostReadBooks: [DashboardBook]
+
+    var totalWordsText: String {
+        let words = max(0, totalWords ?? 0)
+        // Round to hundreds of words before formatting, including exact half steps.
+        let value = (Double(words) / 100).rounded() / 100
+        return L("{0}w 字", (1..<100).contains(words) ? "<0.01" : String(format: "%.2f", value))
+    }
+
+    var averageSpeedText: String {
+        guard let speed = averageWordsPerMinute, speed.isFinite, speed > 0 else { return "—" }
+        return L("{0} 字/分钟", speed < 1 ? "<1" : String(format: "%.0f", speed.rounded()))
+    }
 }
 struct Medal: Decodable, Identifiable {
     let name: String

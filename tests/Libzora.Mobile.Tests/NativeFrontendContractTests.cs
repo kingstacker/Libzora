@@ -741,6 +741,17 @@ public sealed class NativeFrontendContractTests
     }
 
     [Fact]
+    public void ReadingDashboardReplyPreservesWordCountAndFractionalSpeed()
+    {
+        var dashboard = new ReadingDashboard(0, 0, 0, 0, 0, 0, [], [])
+            { TotalWords = 3_000_123_400L, AverageWordsPerMinute = 312.5 };
+        using var reply = JsonDocument.Parse(Serialize(Data(("dashboard", dashboard))));
+        var payload = reply.RootElement.GetProperty("dashboard");
+        Assert.Equal(dashboard.TotalWords, payload.GetProperty("totalWords").GetInt64());
+        Assert.Equal(dashboard.AverageWordsPerMinute, payload.GetProperty("averageWordsPerMinute").GetDouble());
+    }
+
+    [Fact]
     public void FeatureRepliesSerializeWithOnlyGeneratedMetadata()
     {
         var now = DateTimeOffset.UtcNow;

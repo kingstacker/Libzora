@@ -1,35 +1,49 @@
-using Avalonia.Threading;
-using Libzora.ApplicationServices;
 using Libzora.Core;
 
 namespace Libzora.Mobile.Views;
 
 public partial class ReaderPage
 {
-    /// <summary>
-    /// Active reading time needed before the measured pace is trusted. Below
-    /// this the footer says the speed is still being learned.
-    /// </summary>
-    private const long PaceLearningSeconds = 120;
-    private const double PaceLearningProgress = 1;
-    private static readonly TimeSpan PaceRefreshInterval = TimeSpan.FromSeconds(30);
-
-    private bool _readingStatsRequested;
-    private bool _readingStatsLoading;
-    private ReaderReadingStats? _readingStats;
-    private DispatcherTimer? _readingStatsTimer;
+    private ReaderWordSession? _readingWords;
     private bool _hasPdfOutline;
+
+    private void StartWordSession()
+    {
+        if (_bookFile is null || _disposed) return;
+        _readingWords = new ReaderWordSession(_modules.Reader.Data, _book.Id, _bookFile.Id,
+            RefreshPaceLabel, _lifetime.Token, MobileDataCoordinator.TryBeginOperation);
+        ObserveReadingWords();
+        _ = _readingWords.LoadAsync();
+    }
+
+    private void ObserveReadingWords(bool forward = false)
+    {
+        if (_readingWords is null) return;
+        if (_disposed || !_ready || !_isReaderForeground || _listeningClock.IsPlaying || IsContinuousSpeechActive
+            || _footnoteProgressSuppressed || (!_isPdf && (IsMangaMode || IsAuxiliaryChapter(_chapterIndex))))
+            _readingWords.Pause();
+        else
+            _readingWords.Observe(_readerHost, forward);
+    }
+
+    private void RefreshPaceLabel()
+    {
+        if (!_disposed && _ready && _shell.Preferences.Current.ReaderProgressDisplay == MobileReaderProgressDisplay.BookTimeRemaining)
+            RefreshPositionPresentation(notifyNative: true);
+    }
 
     private string ProgressDetail(string pages)
     {
-        switch (_shell.Preferences.Current.ReaderProgressDisplay)
+        var display = _shell.Preferences.Current.ReaderProgressDisplay;
+        if (display != MobileReaderProgressDisplay.BookTimeRemaining) _readingWords?.StopBookScan();
+        switch (display)
         {
             case MobileReaderProgressDisplay.Chapters:
                 return ChapterPosition(pages);
             // Retired stored values are mapped to BookTimeRemaining when the
             // preferences load, so only the whole-book estimate remains here.
             case MobileReaderProgressDisplay.BookTimeRemaining:
-                return RemainingTimeLabel();
+                return RemainingTimeLabel(pages);
             default:
                 return pages;
         }
@@ -64,110 +78,13 @@ public partial class ReaderPage
         return pages;
     }
 
-    /// <summary>
-    /// Estimates the whole book from the reader's own measured pace instead of
-    /// a fixed characters-per-minute constant. The first two minutes only say
-    /// the speed is being learned.
-    /// </summary>
-    private string RemainingTimeLabel()
+    private string RemainingTimeLabel(string pages)
     {
-        EnsureReadingStatsLoaded();
-        var progress = Math.Clamp(_overallProgress * 100, 0, 100);
-        if (_readingStats is not { } stats
-            || !double.IsFinite(stats.ProgressPercent)
-            || stats.ProgressPercent < PaceLearningProgress)
-            return UiText.Get("阅读速度估计中");
-
-        var visualSeconds = Math.Max(0, stats.CumulativeSeconds - stats.ListeningSeconds);
-        var paceSeconds = visualSeconds >= PaceLearningSeconds ? visualSeconds : stats.CumulativeSeconds;
-        if (paceSeconds < PaceLearningSeconds)
-            return UiText.Get("阅读速度估计中");
-
-        var measured = Math.Clamp(stats.ProgressPercent, PaceLearningProgress, 100);
-        var secondsPerPercent = paceSeconds / measured;
-        var seconds = secondsPerPercent * Math.Max(0, 100 - progress);
-        return UiText.Get("剩余约 {0}", ReaderReadingTimeEstimate.FormatDuration(seconds));
-    }
-
-    private void EnsureReadingStatsLoaded(bool force = false)
-    {
-        if (_readingStatsLoading || _bookFile is null || _disposed) return;
-        if (!force && _readingStatsRequested) return;
-        _readingStatsRequested = true;
-        _readingStatsLoading = true;
-        _ = LoadReadingStatsAsync(_lifetime.Token);
-    }
-
-    private async Task LoadReadingStatsAsync(CancellationToken token)
-    {
-        try
-        {
-            var stats = await _modules.Reader.Data.GetReadingStatsAsync(_bookFile!.Id, token);
-            if (_disposed || token.IsCancellationRequested) return;
-            _readingStats = stats;
-            RefreshPositionLabels();
-            if (HasLearnedReadingPace(stats))
-                StopReadingStatsTimer();
-            else
-                StartReadingStatsTimer();
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
-        catch (Exception)
-        {
-            // The time label is cosmetic; a missing or unreadable statistics
-            // row must only keep it in the learning state.
-        }
-        finally
-        {
-            _readingStatsLoading = false;
-        }
-    }
-
-    private static bool HasLearnedReadingPace(ReaderReadingStats? stats) =>
-        stats is { CumulativeSeconds: >= PaceLearningSeconds }
-        && double.IsFinite(stats.ProgressPercent)
-        && stats.ProgressPercent >= PaceLearningProgress;
-
-    private void StartReadingStatsTimer()
-    {
-        if (_readingStatsTimer is not null || _disposed || IsPowerSavingActive) return;
-        var timer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = PaceRefreshInterval
-        };
-        timer.Tick += (_, _) =>
-        {
-            if (_disposed || _shell.Preferences.Current.ReaderProgressDisplay
-                != MobileReaderProgressDisplay.BookTimeRemaining)
-            {
-                StopReadingStatsTimer();
-                return;
-            }
-            EnsureReadingStatsLoaded(force: true);
-        };
-        _readingStatsTimer = timer;
-        timer.Start();
-    }
-
-    private void StopReadingStatsTimer()
-    {
-        _readingStatsTimer?.Stop();
-        _readingStatsTimer = null;
-    }
-
-    /// <summary>
-    /// Restarts the remaining-time refresh that power saving stopped. The load
-    /// callback owns the actual start so a pace that is already learned does
-    /// not bring the timer back.
-    /// </summary>
-    private void ResumeReadingStatsTimer()
-    {
-        if (_disposed || IsPowerSavingActive) return;
-        if (_shell.Preferences.Current.ReaderProgressDisplay != MobileReaderProgressDisplay.BookTimeRemaining) return;
-        if (_readingStats is { } stats && HasLearnedReadingPace(stats)) return;
-        EnsureReadingStatsLoaded(force: true);
+        if (_footnoteProgressSuppressed || (!_isPdf && (IsMangaMode || IsAuxiliaryChapter(_chapterIndex)))) return pages;
+        if (_readingWords is not { HasPace: true } words) return UiText.Get("阅读速度估计中");
+        var seconds = words.RemainingSeconds(_readerHost, _epubDocument, _chapterIndex, _bookPageCounts,
+            allowBookScan: !IsPowerSavingActive && _isReaderForeground);
+        return seconds is not null ? UiText.Get("剩余约 {0}", ReaderReadingTimeEstimate.FormatDuration(seconds)) : pages;
     }
 
     private void RefreshPositionLabels()

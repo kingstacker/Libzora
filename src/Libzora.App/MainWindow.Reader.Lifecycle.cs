@@ -115,7 +115,7 @@ public partial class MainWindow
                 // window is active and the reader is visible.
                 try
                 {
-                    var flush = FlushReaderActiveSecondsAsync();
+                    var flush = Task.WhenAll(FlushReaderActiveSecondsAsync(), _readerWords?.FlushAsync() ?? Task.CompletedTask);
                     try { await flush.WaitAsync(ReaderCloseCheckpointTimeout); }
                     catch (TimeoutException) { _ = ObserveLateReadingTimeFlushAsync(flush); }
                 }
@@ -294,7 +294,7 @@ public partial class MainWindow
         ReaderHeaderBar.IsVisible = true;
         ReaderContentPanel.RowDefinitions[2].Height = new GridLength(42);
         ReaderFooterBar.IsVisible = true;
-        _readerBookReadingStats = null;
+        _readerWords = null;
         ReaderTransitionCover.Opacity = 0;
         _readerAssistantVisibleBeforeZen = false;
         _readerIsPdf = false;

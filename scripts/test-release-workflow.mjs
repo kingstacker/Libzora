@@ -194,6 +194,20 @@ test('only the unified release publisher can write, after review and inventory c
   assert.match(developmentWorkflow, /cancel-in-progress: false/);
 });
 
+test('optional R2 sync is only after reviewed publication, never in preview or packaging', () => {
+  const start = workflow.indexOf('- name: Mirror published desktop packages');
+  assert(start > workflow.indexOf('gh release create'));
+  const step = workflow.slice(start, workflow.indexOf('\n      - name:', start));
+  assert.match(step, /github.repository == 'kingstacker\/Libzora' && vars.DOWNLOAD_R2_ENABLED == 'true'/);
+  assert.match(step, /continue-on-error: true/);
+  assert.match(step, /python3 -I scripts\/download-mirror.py publish --tag "\$RELEASE_TAG" --packages artifacts --prune/);
+  assert.doesNotMatch(step, /GH_TOKEN|github\.token|APPLE_/);
+  assert.match(step, /secrets\.DOWNLOAD_R2_SECRET_ACCESS_KEY/);
+  for (const other of [workflow.replace(step, ''), developmentWorkflow, windowsWorkflow]) {
+    assert.doesNotMatch(other, /secrets\.DOWNLOAD_R2_|download-mirror\.py publish/);
+  }
+});
+
 test('development versions still advance from stable and existing development releases without changelogs', async () => {
   const script = scriptFor('Resolve version', developmentWorkflow);
   for (const [base, expected] of [['', '1.1.9-dev.4'], ['1.2.0-dev', '1.2.0-dev.1']]) {

@@ -68,7 +68,7 @@ public sealed record Stage3DashboardRecentViewModel(
         ? UiText.Get("{0}（含听书 {1}）", FormatTime(Seconds), FormatTime(ListeningSeconds))
         : FormatTime(Seconds);
 
-    public string UpdatedLabel => UpdatedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+    public string UpdatedLabel => UpdatedAt == default ? "—" : UpdatedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
 
     private static string FormatTime(long seconds) => seconds switch
     {

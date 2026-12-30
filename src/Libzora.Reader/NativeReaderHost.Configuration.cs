@@ -47,6 +47,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return end > start ? (start, end) : null;
     }
 
+    internal int ReadingPageStep => HasSecondPage(CurrentPage) ? 2 : 1;
+
     /// <summary>Keep the current page's first text at a page boundary when settings change.</summary>
     public bool PreservePageStartOnSettingsChange { get; set; }
 

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using System.Text;
 using Libzora.Core;
 using Libzora.Infrastructure;
 using Libzora.Platform.MacOS.Mtp;
@@ -133,9 +132,8 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
         Directory.CreateDirectory(stagingDirectory);
         try
         {
-            KindleDeviceIndexDocument? deviceIndex = null;
-            if (device.Profile.SupportsRootIndex)
-                deviceIndex = TryReadRootIndex(session, stagingDirectory, cancellationToken);
+            var indexStore = new MtpIndex(session);
+            var deviceIndex = device.Profile.SupportsRootIndex ? indexStore.Read(cancellationToken) : null;
             var deviceIndexMap = KindleDeviceIndex.ToDictionary(deviceIndex, device.Profile.BooksDirectory);
 
             var entries = new List<KindleScanCacheEntry>(books.Count);
@@ -399,15 +397,7 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
 
             if (device.Profile.SupportsRootIndex)
-            {
-                var (updatedIndex, indexChanged) = KindleDeviceIndex.BuildUpdated(
-                    deviceIndex,
-                    entries,
-                    device.Profile.BooksDirectory,
-                    books);
-                if (indexChanged)
-                    TryWriteRootIndex(session, updatedIndex, stagingDirectory, cancellationToken);
-            }
+                indexStore.FinishScan(device, deviceIndex, entries, books, visible, cancellationToken);
 
             return visible;
         }
@@ -419,50 +409,33 @@ public sealed partial class MtpKindleDeviceService : IKindleDeviceService, IDevi
         }
     }
 
-    private static KindleDeviceIndexDocument? TryReadRootIndex(
-        MtpDeviceSession session,
-        string stagingDirectory,
-        CancellationToken cancellationToken)
-    {
-        var tempPath = Path.Combine(stagingDirectory, $"{Guid.NewGuid():N}-{KindleDeviceIndex.FileName}");
-        try
-        {
-            var entry = session.Find(KindleDeviceIndex.FileName);
-            if (entry is null || entry.IsFolder || entry.Size <= 0 || entry.Size > KindleDeviceIndex.MaximumIndexBytes)
-                return null;
-            session.Download(entry, tempPath, cancellationToken: cancellationToken);
-            var json = File.ReadAllText(tempPath, Encoding.UTF8);
-            return KindleDeviceIndex.TryParse(json);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-        finally
-        {
-            TryDelete(tempPath);
-        }
-    }
+    public Task<bool> SaveReadingIndexAsync(KindleDevice device, IReadOnlyList<KindleReadingIndexUpdate> updates,
+        CancellationToken cancellationToken = default) =>
+        device.Transport != KindleTransport.Mtp || !device.Profile.SupportsRootIndex || updates.Count == 0
+            ? Task.FromResult(false)
+            : WithSessionAsync(device, session => new MtpIndex(session).SaveReading(device, updates, cancellationToken),
+                cancellationToken);
 
-    private static void TryWriteRootIndex(
-        MtpDeviceSession session,
-        KindleDeviceIndexDocument document,
-        string stagingDirectory,
-        CancellationToken cancellationToken)
+    private sealed class MtpIndex(MtpDeviceSession session) : KindleDeviceIndex.Portable<MtpEntry>
     {
-        var tempPath = Path.Combine(stagingDirectory, $"{Guid.NewGuid():N}-{KindleDeviceIndex.FileName}");
-        try
+        protected override IEnumerable<Entry> Root(CancellationToken token)
         {
-            File.WriteAllText(tempPath, KindleDeviceIndex.Serialize(document), new UTF8Encoding(false));
-            session.Upload(string.Empty, tempPath, KindleDeviceIndex.FileName, cancellationToken: cancellationToken);
+            token.ThrowIfCancellationRequested();
+            return session.RefreshChildren(null).Select(item => new Entry(item, $"{item.StorageId}:{item.ItemId}",
+                item.Name, item.Size, item.IsFolder));
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-        }
-        finally
-        {
-            TryDelete(tempPath);
-        }
+
+        protected override void Download(MtpEntry file, string destination, CancellationToken token) =>
+            session.Download(file, destination, cancellationToken: token, maximumBytes: KindleDeviceIndex.MaximumIndexBytes);
+
+        protected override void Upload(string source, string name, CancellationToken token) =>
+            session.UploadNew(session.EnsureDirectory(string.Empty), source, name, null, token);
+
+        protected override void Delete(MtpEntry file) => session.Delete(file);
+
+        protected override void Install(MtpEntry current, MtpEntry staged, string candidate, string name,
+            string backup, CancellationToken token) =>
+            session.CommitStaged(session.EnsureDirectory(string.Empty), current, staged, candidate, name, token, backup);
     }
 
     private sealed record CoverHydrationWork(

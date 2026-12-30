@@ -7,16 +7,6 @@ internal static partial class ReadingTimeSyncTracker
 {
     private static async Task EnsureListeningCountersAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken token)
     {
-        using var inspect = Command(connection, transaction, "PRAGMA table_info(S3SyncReadingTimeCounters);");
-        var exists = false;
-        await using (var rows = await inspect.ExecuteReaderAsync(token))
-            while (await rows.ReadAsync(token)) exists |= rows.GetString(1) == "ListeningSeconds";
-        if (!exists)
-        {
-            using var alter = Command(connection, transaction,
-                "ALTER TABLE S3SyncReadingTimeCounters ADD COLUMN ListeningSeconds INTEGER NOT NULL DEFAULT 0 CHECK (ListeningSeconds >= 0);");
-            await alter.ExecuteNonQueryAsync(token);
-        }
         // Old local totals are attached once to this device/file component, not
         // to 'legacy' (which would collapse independent listening on two devices).
         var localDevice = await ReadLocalDeviceIdAsync(connection, transaction, token);

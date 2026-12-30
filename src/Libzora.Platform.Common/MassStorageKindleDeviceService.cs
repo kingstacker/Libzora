@@ -106,8 +106,9 @@ public sealed partial class MassStorageKindleDeviceService : IKindleDeviceServic
         }, cancellationToken).ConfigureAwait(false);
 
         var cached = await _scanCache.GetDeviceEntriesAsync(device.Identity, cancellationToken).ConfigureAwait(false);
+        var indexStore = new KindleDeviceIndex.Mounted(device.RootPath);
         var deviceIndex = device.Profile.SupportsRootIndex
-            ? await Task.Run(() => KindleDeviceIndex.TryRead(device.RootPath), cancellationToken).ConfigureAwait(false)
+            ? await Task.Run(() => indexStore.Read(cancellationToken), cancellationToken).ConfigureAwait(false)
             : null;
         var deviceIndexMap = KindleDeviceIndex.ToDictionary(deviceIndex, device.Profile.BooksDirectory);
 
@@ -353,17 +354,8 @@ public sealed partial class MassStorageKindleDeviceService : IKindleDeviceServic
 
         if (device.Profile.SupportsRootIndex)
         {
-            var (updatedIndex, changed) = KindleDeviceIndex.BuildUpdated(
-                deviceIndex,
-                entries,
-                device.Profile.BooksDirectory,
-                books);
-            if (changed)
-            {
-                await Task.Run(
-                    () => KindleDeviceIndex.TryWriteMassStorage(device.RootPath, updatedIndex),
-                    cancellationToken).ConfigureAwait(false);
-            }
+            await Task.Run(() => indexStore.FinishScan(device, deviceIndex, entries, books, visible, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
 
         return visible;

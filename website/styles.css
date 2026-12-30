@@ -794,9 +794,28 @@ details[open] > .hero-platform .hero-platform-arrow {
 
 .download-menu .asset-list {
   margin: 0 -8px -8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 4px;
+}
+
+.asset-backup {
+  grid-column: 2;
+  align-self: center;
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.asset-backup:hover,
+.asset-backup:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
 .asset {
+  grid-column: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -804,10 +823,6 @@ details[open] > .hero-platform .hero-platform-arrow {
   padding: 12px 10px;
   border-radius: 7px;
   transition: background var(--ease);
-}
-
-.asset + .asset {
-  margin-top: 4px;
 }
 
 .asset:hover,
@@ -1095,6 +1110,58 @@ details[open] > .hero-platform .hero-platform-arrow {
 .guide-copy {
   max-width: 60ch;
   margin-top: clamp(16px, 1.6vw, 22px);
+}
+
+.kindle-scope {
+  margin-top: 12px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.6;
+  scroll-margin-top: calc(var(--header-h) + 16px);
+}
+
+.kindle-scope summary {
+  width: fit-content;
+  padding-block: 8px;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kindle-scope summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.kindle-scope table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--ink);
+  font-size: 13px;
+  margin-block: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kindle-scope th,
+.kindle-scope td {
+  padding: 9px 5px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.kindle-scope th:first-child {
+  text-align: start;
+  padding-inline-start: 0;
+}
+
+.kindle-scope thead {
+  background: var(--surface-tint);
+}
+
+.kindle-scope p + p {
+  margin-top: 10px;
 }
 
 .guide-mobile-showcase,

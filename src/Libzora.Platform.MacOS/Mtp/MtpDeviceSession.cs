@@ -1,3 +1,4 @@
+using Libzora.Core;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -211,11 +212,20 @@ internal sealed class MtpDeviceSession : IDisposable
         };
     }
 
+    internal IReadOnlyList<MtpEntry> RefreshChildren(MtpEntry? folder)
+    {
+        var storage = folder?.StorageId ?? PrimaryStorage.Id;
+        var parent = folder?.ItemId ?? LibMtp.FilesAndFoldersRoot;
+        Invalidate(storage, parent);
+        return Children(storage, parent, folder?.RelativePath ?? string.Empty);
+    }
+
     public void Download(
         MtpEntry entry,
         string destinationPath,
         Action<long, long>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long maximumBytes = long.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(entry);
         cancellationToken.ThrowIfCancellationRequested();
@@ -224,9 +234,11 @@ internal sealed class MtpDeviceSession : IDisposable
         // Always install a callback: libmtp calls it periodically, and a
         // non-zero return aborts an in-flight transfer. Without the callback
         // cancellation could only take effect after the whole file moved.
+        var tooLarge = false;
         LibMtp.ProgressCallback callback = (sent, total, _) =>
         {
-            if (cancellationToken.IsCancellationRequested) return -1;
+            if (sent > (ulong)maximumBytes) tooLarge = true;
+            if (cancellationToken.IsCancellationRequested || tooLarge) return -1;
             progress?.Invoke((long)sent, (long)total);
             return 0;
         };
@@ -236,12 +248,13 @@ internal sealed class MtpDeviceSession : IDisposable
             destinationPath,
             callback,
             IntPtr.Zero);
-        if (result >= 0) return;
-        if (cancellationToken.IsCancellationRequested)
+        if (result >= 0 && !tooLarge) return;
+        if (cancellationToken.IsCancellationRequested || tooLarge)
         {
             try { File.Delete(destinationPath); } catch { }
             ClearErrors();
-            throw new OperationCanceledException(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidDataException(UiText.Get("设备文件超过读取上限。"));
         }
         Throw($"无法从设备读取 {entry.RelativePath}");
     }
@@ -274,14 +287,7 @@ internal sealed class MtpDeviceSession : IDisposable
         var staged = UploadNew(directory, sourcePath, temporaryName, progress, cancellationToken);
         try
         {
-            return MtpFileReplacement.Commit(
-                existing,
-                staged,
-                temporaryName,
-                sourcePath,
-                fileName,
-                cancellationToken,
-                new UploadReplacementOperations(this, directory));
+            return CommitStaged(directory, existing, staged, sourcePath, fileName, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -299,7 +305,12 @@ internal sealed class MtpDeviceSession : IDisposable
         Children(directory.StorageId, directory.ItemId, directory.RelativePath)
             .FirstOrDefault(entry => !entry.IsFolder && entry.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase));
 
-    private MtpEntry UploadNew(
+    internal MtpEntry CommitStaged(MtpEntry directory, MtpEntry existing, MtpEntry staged,
+        string sourcePath, string fileName, CancellationToken cancellationToken, string? verifiedBackup = null) =>
+        MtpFileReplacement.Commit(existing, staged, staged.Name, sourcePath, fileName, cancellationToken,
+            new UploadReplacementOperations(this, directory, verifiedBackup));
+
+    internal MtpEntry UploadNew(
         MtpEntry directory,
         string sourcePath,
         string fileName,
@@ -539,10 +550,13 @@ internal sealed class MtpDeviceSession : IDisposable
         private readonly MtpDeviceSession _session;
         private readonly MtpEntry _directory;
 
-        public UploadReplacementOperations(MtpDeviceSession session, MtpEntry directory)
+        private readonly string? _verifiedBackup;
+
+        public UploadReplacementOperations(MtpDeviceSession session, MtpEntry directory, string? verifiedBackup)
         {
             _session = session;
             _directory = directory;
+            _verifiedBackup = verifiedBackup;
         }
 
         public MtpEntry? Find(string fileName) => _session.FindChild(_directory, fileName);
@@ -569,6 +583,9 @@ internal sealed class MtpDeviceSession : IDisposable
 
         public string? CreateRecoveryCopy(MtpEntry entry)
         {
+            // Reading-state writes already own a verified durable copy. Reuse it
+            // rather than downloading another version after the freshness check.
+            if (_verifiedBackup is not null) return File.Exists(_verifiedBackup) ? _verifiedBackup : null;
             var recoveryDirectory = Path.Combine(Path.GetTempPath(), "Libzora", "mtp-recovery");
             var path = Path.Combine(recoveryDirectory, $"{Guid.NewGuid():N}.recovery");
             try
@@ -591,7 +608,10 @@ internal sealed class MtpDeviceSession : IDisposable
             }
         }
 
-        public void DeleteRecoveryCopy(string path) => TryDeleteFile(path);
+        public void DeleteRecoveryCopy(string path)
+        {
+            if (_verifiedBackup is null) TryDeleteFile(path);
+        }
 
         public void Log(string message) => Debug.WriteLine(message);
 

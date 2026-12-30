@@ -1207,6 +1207,24 @@ public sealed partial class SettingsTests
         public Task RemoveResourceAsync(KindleDevice device, KindleDeviceResource resource, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DeleteClippingAsync(KindleDevice device, string clippingId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DeleteClippingsAsync(KindleDevice device, IReadOnlyCollection<string> clippingIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public byte[]? ReadingState { get; set; }
+        public TaskCompletionSource? ReadingGate { get; set; }
+        public int ReadingWrites { get; private set; }
+        public async Task<byte[]?> ReadReadingStateAsync(KindleDevice device, KindleBook book,
+            CancellationToken cancellationToken = default)
+        {
+            if (ReadingGate is { } gate) await gate.Task.WaitAsync(cancellationToken);
+            return ReadingState?.ToArray();
+        }
+        public Task WriteReadingStateAsync(KindleDevice device, KindleBook book, byte[] expected, byte[] replacement,
+            CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(expected, ReadingState);
+            ReadingWrites++;
+            ReadingState = replacement.ToArray();
+            return Task.CompletedTask;
+        }
+
         public Task<KindleAnnotationSnapshot?> ReadAnnotationSnapshotAsync(KindleDevice device, CancellationToken cancellationToken = default)
         {
             AnnotationSnapshotRequests++;

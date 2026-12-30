@@ -39,7 +39,7 @@
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=20261113" />
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
     <script src="theme.js?v=edition2"></script>
-    <link rel="stylesheet" href="styles.css?v=edition2" />
+    <link rel="stylesheet" href="styles.css?v=downloads3" />
     <title>Libzora — 开源电子书阅读器与书库管理软件</title>
     <script type="application/ld+json">
       {
@@ -64,7 +64,7 @@
         "featureList": [
           "本地优先的书库管理，支持 EPUB / PDF / MOBI / AZW3 / TXT",
           "阅读器支持批注、脚注、词典与阅读进度",
-          "Kindle 设备连接、批量传书与安全退出",
+          "Kindle USB 传书、阅读进度同步、书签与批注管理",
           "AI 阅读助手：解释选文、总结章节、联网核实"
         ],
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -164,10 +164,12 @@
                   <span><span class="asset-name" data-i18n="windowsInstaller">安装版 · x64</span><span class="asset-meta" data-file-meta="windows-installer">Libzora-1.1.7-win-x64-setup.exe</span></span>
                   <span class="asset-arrow" aria-hidden="true">↓</span>
                 </a>
+                <a class="asset-backup" data-backup-key="windows-installer" hidden>GitHub ↗</a>
                 <a class="asset" data-download-key="windows-portable" href="https://github.com/kingstacker/Libzora/releases/download/v1.1.7/Libzora-1.1.7-win-x64-portable.zip">
                   <span><span class="asset-name" data-i18n="windowsPortable">便携版 · x64</span><span class="asset-meta" data-file-meta="windows-portable">Libzora-1.1.7-win-x64-portable.zip</span></span>
                   <span class="asset-arrow" aria-hidden="true">↓</span>
                 </a>
+                <a class="asset-backup" data-backup-key="windows-portable" hidden>GitHub ↗</a>
               </div>
             </div>
               </details>
@@ -179,10 +181,12 @@
                   <span><span class="asset-name" data-i18n="macArm64">DMG · Apple Silicon（ARM64）</span><span class="asset-meta" data-file-meta="mac-arm64">Libzora-1.1.7-osx-arm64.dmg</span></span>
                   <span class="asset-arrow" aria-hidden="true">↓</span>
                 </a>
+                <a class="asset-backup" data-backup-key="mac-arm64" hidden>GitHub ↗</a>
                 <a class="asset" data-download-key="mac-x64" href="https://github.com/kingstacker/Libzora/releases/download/v1.1.7/Libzora-1.1.7-osx-x64.dmg">
                   <span><span class="asset-name" data-i18n="macX64">DMG · Intel（x64）</span><span class="asset-meta" data-file-meta="mac-x64">Libzora-1.1.7-osx-x64.dmg</span></span>
                   <span class="asset-arrow" aria-hidden="true">↓</span>
                 </a>
+                <a class="asset-backup" data-backup-key="mac-x64" hidden>GitHub ↗</a>
               </div>
             </div>
               </details>
@@ -194,10 +198,12 @@
                   <span><span class="asset-name" data-i18n="linuxDebX64">.deb · Intel / AMD（x64）</span><span class="asset-meta" data-file-meta="linux-deb-x64">libzora_1.1.7_amd64.deb</span></span>
                   <span class="asset-arrow" aria-hidden="true">↓</span>
                 </a>
+                <a class="asset-backup" data-backup-key="linux-deb-x64" hidden>GitHub ↗</a>
                 <a class="asset" data-download-key="linux-deb-arm64" href="https://github.com/kingstacker/Libzora/releases/download/v1.1.7/libzora_1.1.7_arm64.deb">
                   <span><span class="asset-name" data-i18n="linuxDebArm64">.deb · ARM64</span><span class="asset-meta" data-file-meta="linux-deb-arm64">libzora_1.1.7_arm64.deb</span></span>
                   <span class="asset-arrow" aria-hidden="true">↓</span>
                 </a>
+                <a class="asset-backup" data-backup-key="linux-deb-arm64" hidden>GitHub ↗</a>
               </div>
             </div>
               </details>
@@ -372,8 +378,27 @@
               </button>
               <div class="guide-copy">
                 <p class="label"><span class="label-num" aria-hidden="true">03</span><span data-i18n="featureGuideKindle">Kindle 双向同步</span></p>
-                <h3 data-i18n="featureGuideKindleTitle">USB 传书与批注同步</h3>
-                <p class="body-copy" data-i18n="featureGuideKindleBody">在电脑和 Kindle 之间批量传书。设备和格式支持时，可合并同一本书的书签、划线和笔记。PDF 仅支持传书。</p>
+                <h3 data-i18n="featureGuideKindleTitle">USB 传书，换设备接着读</h3>
+                <p class="body-copy" data-i18n="featureGuideKindleBody">用 USB 连接并解锁 Kindle，在桌面版预览差异后再同步。两端进度冲突时，可以逐本选择保留哪个位置，或先跳过。</p>
+                <details class="kindle-scope" id="kindle-sync">
+                  <summary data-i18n="featureGuideKindleScope">按格式查看 Kindle 同步范围</summary>
+                  <p data-i18n="featureGuideKindleLegend">按 Kindle 上的格式列出。“导入”指从 Kindle 到电脑。新书请先在 Kindle 上打开、阅读并退出，生成阅读记录。</p>
+                  <table>
+                    <thead>
+                      <tr><th scope="col" data-i18n="featureGuideKindleFormat">同步内容</th><th scope="col">AZW3 / MOBI6</th><th scope="col">PDF</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr><th scope="row" data-i18n="featureGuideKindleBooks">书籍文件</th><td data-i18n="featureGuideKindleBoth">双向</td><td data-i18n="featureGuideKindleBoth">双向</td></tr>
+                      <tr><th scope="row" data-i18n="featureGuideKindlePosition">阅读进度</th><td data-i18n="featureGuideKindleBoth">双向</td><td data-i18n="featureGuideKindlePage">有条件双向</td></tr>
+                      <tr><th scope="row" data-i18n="featureGuideKindleNotes">书签和文字笔记</th><td data-i18n="featureGuideKindleBoth">双向</td><td data-i18n="featureGuideKindleImport">仅导入</td></tr>
+                      <tr><th scope="row" data-i18n="featureGuideKindleMarks">划线</th><td data-i18n="featureGuideKindleBoth">双向</td><td data-i18n="featureGuideKindleQuote">有条件导入</td></tr>
+                      <tr><th scope="row" data-i18n="featureGuideKindleStats">阅读时长和字数</th><td data-i18n="featureGuideKindleImport">仅导入</td><td data-i18n="featureGuideKindleNone">不支持</td></tr>
+                    </tbody>
+                  </table>
+                  <p data-i18n="featureGuideKindleText">从电脑发送 EPUB 或 MOBI 时，会先转为 AZW3。原生 MOBI6 需能确认书籍和正文位置才可写回。</p>
+                  <p data-i18n="featureGuideKindlePdf">PDF 同步阅读记录要求两端文件完全相同，且不超过 512 MiB。将电脑进度写回 Kindle 时，目标页需有 Kindle 原生书签。文字笔记按页保存，划线只导入能唯一匹配的原文，不导入手写笔迹。</p>
+                  <p class="guide-note" data-i18n="featureGuideKindleDevice">实际支持取决于设备和固件。书签和批注需要可读取的 Kindle 批注数据库。</p>
+                </details>
               </div>
             </article>
             <article class="guide-item">
@@ -639,7 +664,7 @@
                 <p class="compare-note" data-i18n="membershipPreviewTrialFoot">一次主动领取，到期不续费、不扣费</p>
                 <p class="compare-note" data-i18n="membershipPreviewExpiry">试用需主动领取，每个符合条件的账号一次。官云试用空间随试用一起到期。</p>
                 <p class="compare-note" data-i18n="membershipPreviewCloudLead">两档仅限国际区。订阅有效期内会自动解锁 Pro 功能；订阅到期或权益被撤销后，只关闭该订阅附带的 Pro。已有永久 Pro 或其他仍有效的权益不受影响。</p>
-                <p class="compare-note" data-i18n="compareCompatibilityNote">USB Kindle 双向批注同步的兼容范围因设备型号和书籍格式而异。</p>
+                <p class="compare-note" data-i18n="compareCompatibilityNote">Kindle 同步范围取决于设备、固件和书籍格式。</p>
               </div>
             </details>
           </div>
@@ -910,11 +935,11 @@
             <a href="https://github.com/kingstacker/Libzora/blob/master/LICENSE" target="_blank" rel="noreferrer" data-i18n="footerLicense">GPL-3.0 License</a>
           </div>
         </div>
-        <p class="footer-note" data-i18n="footerNote">源代码与安装包托管于 GitHub，更新与下载信息以最新 Release 为准。</p>
+        <p class="footer-note" data-i18n="footerNote">源代码和历史版本可在 GitHub 查看。</p>
       </div>
     </footer>
 
     <script src="gallery.js?v=edition2" defer></script>
-    <script src="app.js?v=edition2" defer></script>
+    <script src="app.js?v=downloads3" defer></script>
   </body>
 </html>

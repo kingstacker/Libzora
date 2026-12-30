@@ -269,7 +269,8 @@ internal static partial class WpdNativeTransfer
         string destinationPath,
         long expectedSize,
         uint optimalReadBufferSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long maximumBytes = long.MaxValue)
     {
         var bufferSize = optimalReadBufferSize is >= 4 * 1024 and <= 4 * 1024 * 1024
             ? checked((int)optimalReadBufferSize)
@@ -296,6 +297,7 @@ internal static partial class WpdNativeTransfer
                     throw new IOException($"设备数据流读取长度无效（{read} 字节）。");
                 if (read == 0) break;
 
+                if (read > maximumBytes - copied) throw new InvalidDataException(UiText.Get("设备文件超过读取上限。"));
                 destination.Write(buffer, 0, read);
                 copied = checked(copied + read);
             }

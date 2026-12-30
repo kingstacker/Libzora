@@ -235,9 +235,10 @@ public partial class MainWindow
         if (direction == 0) return;
         if (direction < 0) HideReaderNextVolumePrompt();
         var page = pdf.GetAdjacentPage(direction);
-        if (page == _readerPdfPage && direction > 0 && _readerPdfPages.Count > 0 && _readerPdfPage >= _readerPdfPages.Count)
+        if (page == _readerPdfPage && direction > 0 && _readerPdfPages.Count > 0)
         {
-            TryShowReaderNextVolumePrompt();
+            if (!_readerTtsAutoNavigation) _readerWords?.FinishBook(CurrentReaderHost);
+            if (_readerPdfPage >= _readerPdfPages.Count) TryShowReaderNextVolumePrompt();
             return;
         }
         if (page != _readerPdfPage)
@@ -245,8 +246,12 @@ public partial class MainWindow
             var token = ReaderToken;
             try
             {
-                await NavigatePdfPageCoreAsync(page, token, saveProgress: true, syncTocSelection: true,
-                    preserveVerticalPosition: pdf.DisplayMode == PdfReaderDisplayMode.TwoPage);
+                var session = _readerWords;
+                var delta = direction > 0 ? session?.CaptureTurn() ?? default : default;
+                if (await NavigatePdfPageCoreAsync(page, token, saveProgress: true, syncTocSelection: true,
+                    preserveVerticalPosition: pdf.DisplayMode == PdfReaderDisplayMode.TwoPage)
+                    && pdf.PageNumber == page && ReferenceEquals(session, _readerWords))
+                    session?.Commit(delta);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {

@@ -151,6 +151,15 @@ public partial class ReadingDataPage : UserControl
         HeroDetailText.Text =
             $"近 7 天日均 {average} · 连续阅读 {streak} 天{listening}";
 
+        TotalWordsLabel.Text = UiText.Get("阅读总字数");
+        AverageSpeedLabel.Text = UiText.Get("平均阅读速度");
+        var words = Math.Max(0, dashboard.TotalWords);
+        TotalWordsText.Text = UiText.Get("{0}w 字", words is > 0 and < 100
+            ? "<0.01" : (words / 10_000m).ToString("0.00", UiText.CurrentCulture));
+        var speed = dashboard.AverageWordsPerMinute;
+        AverageSpeedText.Text = speed > 0 && double.IsFinite(speed)
+            ? UiText.Get("{0} 字/分钟", speed < 1 ? "<1" : speed.ToString("0", UiText.CurrentCulture))
+            : "—";
         BooksStartedText.Text = $"{dashboard.BooksStarted} 本";
         AverageProgressText.Text = $"平均进度 {dashboard.AverageProgress:0.#}%";
         BooksFinishedText.Text = $"{dashboard.BooksFinished} 本";

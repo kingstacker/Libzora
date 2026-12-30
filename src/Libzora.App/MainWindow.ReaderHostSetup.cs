@@ -131,9 +131,11 @@ public partial class MainWindow
         _readerTocExpandedBeforeZen = true;
         _readerTocMinimalBeforeZen = false;
         ResetReaderReadingTime(DateTimeOffset.UtcNow);
-        _readerBookReadingStats = null;
-        if (_readerBookFile is { } statsFile)
-            _ = LoadReaderBookReadingStatsAsync(statsFile.Id, cancellationToken);
+        _readerWords = _readerBookFile is { } statsFile && _readerBookCard is { } card
+            ? new ReaderWordSession(_readerData, card.Book.Id, statsFile.Id, RefreshReaderPaceLabel, cancellationToken,
+                readingEpoch: _readerOpenedReadingDataReset, guardReset: true)
+            : null;
+        if (_readerWords is not null) _ = _readerWords.LoadAsync();
         ReaderBookInfoText.Text = _readerBookCard?.Title ?? UiText.Get("目录");
         BuildReaderTocRows();
         CollapseReaderTocToCurrentChapter(_readerChapterIndex);
@@ -188,23 +190,10 @@ public partial class MainWindow
         StartReaderFootnoteHoverPoll();
     }
 
-    private async Task LoadReaderBookReadingStatsAsync(Guid bookFileId, CancellationToken cancellationToken)
+    private void RefreshReaderPaceLabel()
     {
-        try
-        {
-            var stats = await _readerData.GetReadingStatsAsync(bookFileId, cancellationToken);
-            if (cancellationToken.IsCancellationRequested || _readerBookFile?.Id != bookFileId)
-                return;
-            _readerBookReadingStats = stats;
-            if (_appSettings.ReaderProgressDisplay == ReaderProgressDisplayMode.BookTimeRemaining)
-                ReaderChapterText.Text = GetReaderChapterPositionLabel();
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch
-        {
-        }
+        if (ReaderRoot.IsVisible && _appSettings.ReaderProgressDisplay == ReaderProgressDisplayMode.BookTimeRemaining)
+            ReaderChapterText.Text = GetReaderChapterPositionLabel();
     }
 
     private static IReadOnlyList<EpubReaderNavigationItem> BuildReaderNavigationItems(

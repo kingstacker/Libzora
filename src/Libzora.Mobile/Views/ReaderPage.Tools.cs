@@ -648,6 +648,7 @@ public partial class ReaderPage
         var now = DateTimeOffset.UtcNow;
         var isPlaying = e.State == TtsPlaybackState.Playing;
         var listeningDelta = _listeningClock.SetPlaying(isPlaying, now);
+        ObserveReadingWords();
         AddCountedReadingTime(listeningDelta, _listeningClock.LastSlice, listening: true);
         if (isPlaying)
         {

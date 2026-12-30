@@ -188,7 +188,10 @@ public sealed partial class S3SyncService
     private static S3SyncReadingStats MergeRemoteReadingStats(IEnumerable<S3SyncReadingStats> versions)
     {
         var rows = versions.ToArray();
+        // A counter-only row has no progress edit, even when its snapshot is newer.
         var latest = LatestVersioned(rows, row => row.UpdatedAt, row => row.SyncVersion)!;
+        var progress = LatestVersioned(rows.Where(row => row.UpdatedAt != default), row => row.UpdatedAt,
+            row => row.EffectiveProgressVersion) ?? latest;
         var counters = new Dictionary<string, long>(StringComparer.Ordinal);
         var dailyCounters = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
         foreach (var row in rows)
@@ -239,11 +242,12 @@ public sealed partial class S3SyncService
             FileSha256 = rows.Select(row => row.FileSha256).FirstOrDefault(IsSha256) ?? string.Empty,
             CumulativeSeconds = ReadingTimeSyncTracker.Total(counters), SecondsByDevice = counters,
             SecondsByDateByDevice = dailyCounters,
+            PaceByDevice = ReadingTimeSyncTracker.MergePaceCounters(rows),
             ListeningSecondsByDevice = listening, ListeningSecondsByDateByDevice = listeningDays,
             HasFinished = rows.Any(row => row.HasFinished || row.ProgressPercent >= 99.5),
-            ProgressPercent = latest.ProgressPercent, CompletedChapters = latest.CompletedChapters,
-            TotalChapters = latest.TotalChapters, UpdatedAt = latest.UpdatedAt,
-            SyncVersion = latest.SyncVersion
+            ProgressPercent = progress.ProgressPercent, CompletedChapters = progress.CompletedChapters,
+            TotalChapters = progress.TotalChapters, UpdatedAt = progress.UpdatedAt,
+            ProgressStamp = new(progress.UpdatedAt, progress.EffectiveProgressVersion), SyncVersion = latest.SyncVersion
         };
     }
 

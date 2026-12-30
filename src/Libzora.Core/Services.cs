@@ -174,8 +174,22 @@ public interface IMetadataService
     Task<BookMetadata> ReadMetadataAsync(string path, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Optional read-only MTP/WPD preview. Missing files have no entry; invalid records have zero bytes.</summary>
+public interface IKindleReadingBatch
+{
+    Task<IReadOnlyDictionary<KindleBook, byte[]>> ReadReadingStatesAsync(KindleDevice device,
+        IReadOnlyList<KindleBook> books, CancellationToken token);
+}
+
 public interface IKindleDeviceService
 {
+    Task<bool> SaveReadingIndexAsync(KindleDevice device, IReadOnlyList<KindleReadingIndexUpdate> updates,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+    // A missing sidecar is not a request to create one. Replace only the exact state reviewed.
+    Task<byte[]?> ReadReadingStateAsync(KindleDevice device, KindleBook book,
+        CancellationToken cancellationToken = default) => Task.FromResult<byte[]?>(null);
+    Task WriteReadingStateAsync(KindleDevice device, KindleBook book, byte[] expected, byte[] replacement,
+        CancellationToken cancellationToken = default) => throw new NotSupportedException();
     Task<IReadOnlyList<KindleDevice>> DetectDevicesAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<KindleBook>> GetCachedBooksAsync(KindleDevice device, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<KindleBook>>([]);

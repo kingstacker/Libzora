@@ -2587,36 +2587,50 @@
                 <ScrollViewer x:Name="ReadingDashboardScrollViewer" Classes="dashboardScroll"
                               Grid.Row="1" Margin="0,20,0,0" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="16">
-                        <Grid x:Name="DashboardMetricsGrid" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="12">
-                            <Border Classes="flatMetric" Padding="14,12">
-                                <StackPanel Spacing="3">
-                                    <TextBlock Text="{DynamicResource Ui.Auto.3CCEA88494F876E9}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DashboardTotalTimeText" Text="0" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DashboardDailyAverageText" Text="{DynamicResource Ui.Auto.E1FD8BC385380027}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DashboardListeningHintText" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" IsVisible="False" />
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="1" Classes="flatMetric" Padding="14,12">
+                        <Grid x:Name="DashboardMetricsGrid" RowDefinitions="Auto,Auto" ColumnDefinitions="*,*,*,*" RowSpacing="12" ColumnSpacing="12">
+                            <Grid Grid.ColumnSpan="4" ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                                <Border Classes="flatMetric" Padding="14,12">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="{DynamicResource Ui.Auto.3CCEA88494F876E9}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardTotalTimeText" Text="0" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardDailyAverageText" Text="{DynamicResource Ui.Auto.E1FD8BC385380027}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardListeningHintText" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" IsVisible="False" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Classes="flatMetric" Padding="14,12">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="{DynamicResource Ui.Reading.TotalWords}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardTotalWordsText" Text="—" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="2" Classes="flatMetric" Padding="14,12">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="{DynamicResource Ui.Reading.AverageSpeed}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardAverageSpeedText" Text="—" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                            <Border Grid.Row="1" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.A4D3E9ED3C64AE28}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardStreakText" Text="{DynamicResource Ui.Auto.2E878CA6410E7711}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{DynamicResource Ui.Auto.FBD5755F75159075}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="2" Classes="flatMetric" Padding="14,12">
+                            <Border Grid.Row="1" Grid.Column="1" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.39198D42F3794824}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardBooksStartedText" Text="{DynamicResource Ui.Auto.106392390AAB29EF}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardAverageProgressText" Text="{DynamicResource Ui.Auto.4CDF93F7A6D263FC}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="3" Classes="flatMetric" Padding="14,12">
+                            <Border Grid.Row="1" Grid.Column="2" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.8F8C2CA5EC429922}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardBooksFinishedText" Text="{DynamicResource Ui.Auto.106392390AAB29EF}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="4" Classes="flatMetric" Padding="14,12">
+                            <Border Grid.Row="1" Grid.Column="3" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.7B77D050A183CB98}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardBookmarksText" Text="0 / 0" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -4130,7 +4144,7 @@
                                    TextWrapping="Wrap"
                                    FontSize="12"
                                    Foreground="{DynamicResource MutedInkBrush}" />
-                        <ScrollViewer Grid.Row="2"
+                        <ScrollViewer x:Name="KindleSyncDiffDetailsScroll" Grid.Row="2"
                                       MaxHeight="420"
                                       VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="KindleSyncDiffDetailsBooksHost" Spacing="10" Margin="0,0,6,0" />
@@ -4138,7 +4152,12 @@
                         <StackPanel Grid.Row="3"
                                     Orientation="Horizontal"
                                     HorizontalAlignment="Right"
+                                    Spacing="7"
                                     Margin="0,4,0,0">
+                            <Button x:Name="KindleSyncCancelAllButton" Classes="quiet" Padding="13,7"
+                                    IsVisible="False" Click="ConfirmationCancelButton_Click" />
+                            <Button x:Name="KindleSyncReviewButton" Padding="13,7"
+                                    IsVisible="False" Click="KindleSyncDiffDetailsCloseButton_Click" />
                             <Button x:Name="KindleSyncDiffDetailsCloseButton"
                                     Content="{DynamicResource Ui.Auto.3FD47EDCE45B3603}"
                                     Padding="13,7"

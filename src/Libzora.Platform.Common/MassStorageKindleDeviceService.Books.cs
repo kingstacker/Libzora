@@ -8,6 +8,18 @@ namespace Libzora.Platform.Common;
 /// </summary>
 public sealed partial class MassStorageKindleDeviceService : IKindleDeviceService
 {
+    public Task<bool> SaveReadingIndexAsync(KindleDevice device, IReadOnlyList<KindleReadingIndexUpdate> updates,
+        CancellationToken cancellationToken = default) =>
+        KindleDeviceIndex.SaveMountedAsync(device, updates, cancellationToken);
+
+    public Task<byte[]?> ReadReadingStateAsync(KindleDevice device, KindleBook book,
+        CancellationToken cancellationToken = default) =>
+        KindleReadingStateFiles.ReadMountedAsync(device, book, cancellationToken);
+
+    public Task WriteReadingStateAsync(KindleDevice device, KindleBook book, byte[] expected, byte[] replacement,
+        CancellationToken cancellationToken = default) =>
+        KindleReadingStateFiles.WriteMountedAsync(_paths, device, book, expected, replacement, cancellationToken);
+
     public async Task SendBookAsync(
         KindleDevice device,
         BookFile bookFile,

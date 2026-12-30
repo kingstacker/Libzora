@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Libzora.Core\Libzora.Core.csproj" />
     <ProjectReference Include="..\Libzora.Infrastructure\Libzora.Infrastructure.csproj" />
+    <ProjectReference Include="..\Libzora.Platform.Common\Libzora.Platform.Common.csproj" />
     <PackageReference Include="NAudio" Version="3.0.1" />
   </ItemGroup>
 </Project>

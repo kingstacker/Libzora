@@ -238,6 +238,7 @@ public partial class MainWindow
             FocusCurrentReaderHost();
             SetReaderTocSelectionForLocation(_readerChapterIndex, _readerCurrentFragment);
             await UpdateReaderScrollStateAsync(CurrentReaderHost!);
+            ObserveReaderWords();
             if (_readerActiveSyncedMarker is not null)
             {
                 _readerSyncedMarkerScrollOrigin = _readerScrollPosition;

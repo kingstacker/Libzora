@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
-using System.Text;
 using Libzora.Core;
 
 namespace Libzora.Platform.Windows;
@@ -159,7 +158,8 @@ internal sealed class WpdNativeSession : IDisposable
 
     public string StorageObjectId { get; }
 
-    public IReadOnlyList<WpdObjectInfo> EnumerateChildren(string parentObjectId, CancellationToken cancellationToken)
+    public IReadOnlyList<WpdObjectInfo> EnumerateChildren(string parentObjectId, CancellationToken cancellationToken,
+        bool requireComplete = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         IEnumPortableDeviceObjectIDs? enumerator = null;
@@ -186,9 +186,10 @@ internal sealed class WpdNativeSession : IDisposable
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var objectId = Marshal.PtrToStringUni(idBuffer[index]);
-                        if (string.IsNullOrWhiteSpace(objectId)) continue;
-                        if (TryReadObjectInfo(objectId, out var info))
+                        if (!string.IsNullOrWhiteSpace(objectId) && TryReadObjectInfo(objectId, out var info))
                             results.Add(info);
+                        else if (requireComplete)
+                            throw new InvalidDataException();
                     }
                 }
                 finally
@@ -275,7 +276,8 @@ internal sealed class WpdNativeSession : IDisposable
         string destinationPath,
         long expectedSize,
         CancellationToken cancellationToken,
-        bool overwrite = true)
+        bool overwrite = true,
+        long maximumBytes = long.MaxValue)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(objectId))
@@ -304,7 +306,8 @@ internal sealed class WpdNativeSession : IDisposable
                 temporaryPath,
                 expectedSize,
                 optimalReadBufferSize,
-                cancellationToken);
+                cancellationToken,
+                maximumBytes);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destinationPath))!);
             File.Move(temporaryPath, destinationPath, overwrite);
         }
@@ -333,88 +336,6 @@ internal sealed class WpdNativeSession : IDisposable
 
         CopyObjectToLocal(entry.ObjectId, destinationPath, entry.Size, cancellationToken, overwrite: true);
         return File.Exists(destinationPath);
-    }
-
-    public string? TryReadRootFileText(
-        string fileName,
-        long maxBytes,
-        CancellationToken cancellationToken)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.IndexOfAny(['\\', '/']) >= 0)
-            return null;
-
-        var stagingDirectory = Path.Combine(Path.GetTempPath(), "Libzora", "wpd-index-read", Guid.NewGuid().ToString("N"));
-        try
-        {
-            var children = EnumerateChildren(StorageObjectId, cancellationToken);
-            var target = children.FirstOrDefault(child =>
-                !child.IsFolder && string.Equals(child.FileName, fileName, StringComparison.OrdinalIgnoreCase));
-            if (target is null || target.Size <= 0 || target.Size > maxBytes)
-                return null;
-
-            Directory.CreateDirectory(stagingDirectory);
-            var localPath = Path.Combine(stagingDirectory, fileName);
-            CopyObjectToLocal(target.ObjectId, localPath, target.Size, cancellationToken, overwrite: true);
-            return File.ReadAllText(localPath, Encoding.UTF8);
-        }
-        catch (Exception exception) when (exception is COMException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-        finally
-        {
-            try { if (Directory.Exists(stagingDirectory)) Directory.Delete(stagingDirectory, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
-
-    public void TryWriteRootFileText(
-        string fileName,
-        string content,
-        CancellationToken cancellationToken)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.IndexOfAny(['\\', '/']) >= 0)
-            return;
-
-        var stagingDirectory = Path.Combine(Path.GetTempPath(), "Libzora", "wpd-index-write", Guid.NewGuid().ToString("N"));
-        try
-        {
-            Directory.CreateDirectory(stagingDirectory);
-            var localPath = Path.Combine(stagingDirectory, fileName);
-            File.WriteAllText(localPath, content, new UTF8Encoding(false));
-
-            var children = EnumerateChildren(StorageObjectId, cancellationToken);
-            var existing = children.FirstOrDefault(child =>
-                !child.IsFolder && string.Equals(child.FileName, fileName, StringComparison.OrdinalIgnoreCase));
-            if (existing is not null)
-            {
-                DeleteObjectById(existing.ObjectId);
-                var deadline = DateTime.UtcNow.AddSeconds(10);
-                while (DateTime.UtcNow < deadline)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var remaining = EnumerateChildren(StorageObjectId, cancellationToken).Any(child =>
-                        !child.IsFolder && string.Equals(child.FileName, fileName, StringComparison.OrdinalIgnoreCase));
-                    if (!remaining) break;
-                    Thread.Sleep(150);
-                }
-            }
-
-            UploadFileToParent(StorageObjectId, localPath, fileName, cancellationToken);
-        }
-        catch (Exception exception) when (exception is COMException or IOException or UnauthorizedAccessException)
-        {
-            // Device-root index writes are best-effort and must never fail a scan.
-        }
-        finally
-        {
-            try { if (Directory.Exists(stagingDirectory)) Directory.Delete(stagingDirectory, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
     }
 
     public (IReadOnlyList<WpdAnnotationDbInfo> Databases, IReadOnlyList<string> SdrFolders) FindAnnotationMetadata(
@@ -636,7 +557,7 @@ internal sealed class WpdNativeSession : IDisposable
         }
     }
 
-    private void DeleteObjectById(string objectId)
+    internal void DeleteObjectById(string objectId)
     {
         WpdNativeTransfer.IPortableDevicePropVariantCollection? ids = null;
         WpdNativeTransfer.IPortableDevicePropVariantCollection? results = null;
@@ -668,7 +589,7 @@ internal sealed class WpdNativeSession : IDisposable
         }
     }
 
-    private void UploadFileToParent(
+    internal void UploadFileToParent(
         string parentObjectId,
         string sourcePath,
         string fileName,

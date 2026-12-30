@@ -103,6 +103,7 @@ public partial class MainWindow
                         ? Math.Max(0, _readerScrollWidth - _readerClientWidth)
                         : Math.Max(0, _readerScrollHeight - _readerClientHeight);
                     _readerScrollRatio = max > 0 ? Math.Clamp(_readerScrollPosition / max, 0, 1) : 0;
+                    ObserveReaderWords(ReadBool(root, "readingMovement"));
                     if (IsReaderMangaMode) UpdateMangaProgressSlider();
                     if (_readerSyncedMarkerScrollArmed
                         && _readerActiveSyncedMarker is not null

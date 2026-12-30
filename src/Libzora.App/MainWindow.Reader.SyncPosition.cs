@@ -63,6 +63,9 @@ public partial class MainWindow
                 if (token.IsCancellationRequested || _readerBookFile?.Id != file.Id) return;
             }
 
+            // An imported Kindle or phone sample can change the weighted pace mid-book.
+            if (_readerWords is { } words) await words.LoadAsync();
+            token.ThrowIfCancellationRequested();
             await RefreshReaderAnnotationsAsync(token);
             if (IsLinuxReaderTextFallbackActive())
                 ApplyLinuxReaderTextFallbackAnnotationRanges();
@@ -96,10 +99,12 @@ public partial class MainWindow
         _readerPendingSyncedPositionConflict = null;
         _readerHandledSyncedMarkerAt = null;
         ClearActiveReaderSyncedMarker(clearPersisted: false);
-        _readerBookReadingStats = null;
+        _readerWords?.StopBookScan();
         ResetReaderReadingTime(DateTimeOffset.UtcNow);
 
         var bookId = _readerBookCard?.Book.Id ?? file.BookId;
+        _readerWords = new ReaderWordSession(_readerData, bookId, file.Id, RefreshReaderPaceLabel, token,
+            readingEpoch: _readerOpenedReadingDataReset, guardReset: true);
         _readerChapterIndex = 0;
         _readerPdfPage = 1;
         _readerScrollPosition = 0;

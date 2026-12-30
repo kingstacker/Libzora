@@ -265,8 +265,11 @@ public sealed partial class ReaderDataService
             }
         }
 
+        var pace = await ReadPaceAsync(connection, cancellationToken);
         return new ReadingDashboard(started, finished, seconds, average, bookmarks, annotations, recentBooks, dailyReading)
         {
+            TotalWords = pace.TotalWords,
+            AverageWordsPerMinute = pace.AverageWordsPerMinute,
             ListeningSeconds = listeningSeconds,
             StreakDays = streakDays,
             Books = books,

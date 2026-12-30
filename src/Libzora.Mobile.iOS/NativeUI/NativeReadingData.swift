@@ -359,6 +359,8 @@ struct NativeReadingDashboard: View {
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
                         count: NativeAdaptiveLayout.dashboardColumns(pageWidth: width)), spacing: 10) {
+                        statistic(L("阅读总字数"), value.dashboard.totalWordsText)
+                        statistic(L("平均阅读速度"), value.dashboard.averageSpeedText)
                         statistic(L("已开始"), L("{0} 本", value.dashboard.booksStarted), detail: String(format: L("平均进度 %.1f%%"), value.dashboard.averageProgress))
                         statistic(NativeLocalization.compact("finished", fallback: L("已读完")), L("{0} 本", value.dashboard.booksFinished), detail: L("共 {0} 本书", value.dashboard.books.count))
                         statistic(NativeLocalization.compact("bookmarks", fallback: L("书签")), "\(value.dashboard.bookmarkCount)")

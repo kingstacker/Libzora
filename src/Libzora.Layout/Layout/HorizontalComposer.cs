@@ -65,10 +65,22 @@ internal sealed partial class HorizontalComposer
         var previousBlockWasHeading = false;
         var previousBlockWasParagraph = false;
         var previousBlockWasImage = false;
+        var afterQuote = false;
         var blockIndex = 0;
         foreach (var block in content.Blocks)
         {
             _context.CancellationToken.ThrowIfCancellationRequested();
+            // EPUB epigraphs often stack an attribution, empty <br> paragraphs,
+            // padding and margins. Collapse only unadorned spacing on the way
+            // back to prose; leave the parsed blocks and text offsets intact.
+            var plain = _context.Options.CompactQuoteSpacing && IsPlainQuoteFlow(block);
+            if (afterQuote && plain && block.FragmentIds.Count == 0 && block.ElementId is null
+                && block.Items.All(i => i.Kind == InlineKind.LineBreak || (i.Kind == InlineKind.Text && string.IsNullOrWhiteSpace(i.Text))))
+            {
+                blockIndex++;
+                continue;
+            }
+            var quote = plain && (block.Kind == BlockKind.Blockquote || block.AlignRight);
             switch (block.Kind)
             {
                 case BlockKind.Image:
@@ -91,16 +103,25 @@ internal sealed partial class HorizontalComposer
                         previousBlockWasParagraph,
                         nextKind == BlockKind.Paragraph,
                         nextKind == BlockKind.Heading,
-                        previousBlockWasImage);
+                        previousBlockWasImage,
+                        followsQuote: afterQuote && plain,
+                        compactQuote: quote);
                     break;
             }
 
+            afterQuote = quote;
             previousBlockWasHeading = block.Kind == BlockKind.Heading;
             previousBlockWasParagraph = block.Kind == BlockKind.Paragraph;
             previousBlockWasImage = block.Kind == BlockKind.Image;
             blockIndex++;
         }
     }
+
+    private static bool IsPlainQuoteFlow(ContentBlock block) =>
+        block.Kind is BlockKind.Paragraph or BlockKind.Blockquote
+        && !block.PageBreakBefore && !block.PageBreakAfter && !block.IsCaption && !block.Style.PreserveWhitespace
+        && block.Style.BlockBackground is null && block.BorderLeftEm == 0 && block.Box.BorderRightEm == 0
+        && block.Box.BorderTopEm == 0 && block.Box.BorderBottomEm == 0;
 
     private static bool IsLatinProse(ContentBlock block)
     {
@@ -129,7 +150,9 @@ internal sealed partial class HorizontalComposer
         bool followsImage = false,
         bool allowHyphenation = true,
         bool compactNavigationEntry = false,
-        ContentBlock? tablePreview = null)
+        ContentBlock? tablePreview = null,
+        bool followsQuote = false,
+        bool compactQuote = false)
     {
         var isHeading = block.Kind == BlockKind.Heading;
         var naturalLatin = _context.Options.NaturalLatinTypography
@@ -233,7 +256,8 @@ internal sealed partial class HorizontalComposer
                 // or image's bottom space instead of stacking both margins.
                 beforeSpace = Math.Max(0f, beforeSpace - _previousBlockBottomSpace);
             }
-            _cursorY += beforeSpace;
+            // The preceding quote has already paid the entire inter-block gap.
+            if (!followsQuote) _cursorY += beforeSpace;
         }
 
         // True float:left drop cap: extract an initial oversized floated letter
@@ -290,6 +314,11 @@ internal sealed partial class HorizontalComposer
                 allowPageAnchor: true, continuationIndent: hangingIndent, preferLatinFont: naturalLatin,
                 dropCapWidth: dropCapWidth, dropCapLines: dropCapLines, allowHyphenation: effectiveHyphenation);
         }
+        if (compactQuote)
+        {
+            while (lines.Count > 1 && lines[^1].Cells.Count == 0 && !lines[^1].StartsAnchoredPage)
+                lines.RemoveAt(lines.Count - 1);
+        }
         var anchorLineIndex = lines.FindIndex(line => line.StartsAnchoredPage);
 
         // Compute line height per line rather than taking the paragraph maximum:
@@ -307,6 +336,8 @@ internal sealed partial class HorizontalComposer
         // line metrics, glyph baselines and selection bounds stay unchanged.
         var topSpace = (box.PaddingTopEm + box.BorderTopEm) * BaseFontSize;
         var bottomSpace = (box.PaddingBottomEm + box.BorderBottomEm) * BaseFontSize;
+        if (followsQuote) topSpace = 0;
+        if (compactQuote) bottomSpace = Math.Min(bottomSpace, BaseFontSize * 0.25f);
         var textHeights = lineHeights;
         if (lines.Count > 0 && (topSpace > 0 || bottomSpace > 0))
         {
@@ -546,6 +577,10 @@ internal sealed partial class HorizontalComposer
         else
         {
             var paragraphGap = ComputeBlockBottomSpace(block, precedesParagraph, precedesHeading, paragraphSpacing);
+            // Cap before scroll slicing so even a large CSS margin cannot push
+            // the next block into an empty slice and then rewind its cursor.
+            if (compactQuote && !precedesHeading)
+                paragraphGap = Math.Min(paragraphGap, Math.Max(0.55f * BodyLineHeight, paragraphSpacing * BaseFontSize));
             _previousBlockBottomSpace = paragraphGap;
             _cursorY += paragraphGap;
             WrapContinuousScrollPage();

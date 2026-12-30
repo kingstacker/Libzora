@@ -4034,6 +4034,19 @@
     <x:String x:Key="Ui.Account.CloudRequestCount">请求次数</x:String>
     <x:String x:Key="Ui.Account.CloudUsageUnavailable">本期使用统计暂不可用。</x:String>
     <x:String x:Key="Ui.Account.CloudUsedSpace">已使用空间</x:String>
+    <x:String x:Key="Ui.Auto.7B1D888F52FEAECB">灰猫</x:String>
+    <x:String x:Key="Ui.Auto.D9EB15200CA1A81B">橘猫</x:String>
+    <x:String x:Key="Ui.Auto.D7C52484984CDB87">狸花猫</x:String>
+    <x:String x:Key="Ui.Auto.1159884C24E72F6E">奶牛猫</x:String>
+    <x:String x:Key="Ui.Auto.89BAAEA1C8E218E2">三花猫</x:String>
+    <x:String x:Key="Ui.Auto.A500E036528899D4">布偶猫</x:String>
+    <x:String x:Key="Ui.Auto.88E95FCCABDF6EA7">金毛</x:String>
+    <x:String x:Key="Ui.Auto.0752B3B45F523BD3">柴犬</x:String>
+    <x:String x:Key="Ui.Auto.6583252CF7A66A06">柯基</x:String>
+    <x:String x:Key="Ui.Auto.D64521DA4641FDA4">萨摩耶</x:String>
+    <x:String x:Key="Ui.Auto.81110CE390BAD324">边牧</x:String>
+    <x:String x:Key="Ui.Auto.54FBED6140E8AB08">拉布拉多</x:String>
+    <x:String x:Key="Ui.Auto.86A63F23A076B11E">外观</x:String>
     <x:String x:Key="Ui.Settings.ReadingCompanion">阅读伙伴</x:String>
     <x:String x:Key="Ui.Auto.0BB01FFFE68D6650">管理账号、设备与同步权益</x:String>
     <x:String x:Key="Ui.Auto.81ECAB649F5D2452">修改登录密码</x:String>
@@ -4184,6 +4197,15 @@
     <x:String x:Key="Ui.Auto.B3FA945811552F15">官方云单个快照最多可引用 {0} 个对象。书籍文件、封面、回收站文件和同步数据段均计入上限，请减少同步文件后重试。</x:String>
     <x:String x:Key="Ui.Auto.3564036B68F937EF">远端文件长度超过响应声明，已拒绝安装。</x:String>
     <x:String x:Key="Ui.Auto.C0A86D42A13E219C">回收站中的封面尚未下载或校验失败，请同步后重试。</x:String>
+    <x:String x:Key="Ui.Auto.8771E3682DF14B36">回退</x:String>
+    <x:String x:Key="Ui.Auto.3F5C4D100DF67441">回退到 {0} 的快照</x:String>
+    <x:String x:Key="Ui.Auto.013AE9E02CEBF693">回退到 {0} 的快照？</x:String>
+    <x:String x:Key="Ui.Auto.1C647CFAA8782E56">本机和云端书库将回退到此时的状态，系统会保留回退前的快照，回退完成后请点击重启应用。其他设备在下次同步时会收到提示，需在历史快照中应用云端版本。</x:String>
+    <x:String x:Key="Ui.Auto.3D72A2BEA59E38C6">恢复已完成</x:String>
+    <x:String x:Key="Ui.Auto.700B6C80D9543EBE">立即重启</x:String>
+    <x:String x:Key="Ui.Auto.14461A361D93347F">本机书库已更新，请点击下方按钮重启应用以重新加载。</x:String>
+    <x:String x:Key="Ui.Auto.69482E227B728F14">云端书库已恢复</x:String>
+    <x:String x:Key="Ui.Auto.70EF1081DB0ECFA9">其他设备已将云端书库回退到历史快照。为避免覆盖已恢复的数据，当前设备的同步已暂停。请打开历史快照应用云端版本。</x:String>
     <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">已取消打开书籍。</x:String>
     <x:String x:Key="Ui.Auto.1D55811D72D025CF">《{0}》已在其他设备上移除，已返回书库。</x:String>
 </ResourceDictionary>

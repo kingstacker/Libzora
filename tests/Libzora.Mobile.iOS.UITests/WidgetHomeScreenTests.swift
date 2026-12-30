@@ -93,14 +93,13 @@ final class WidgetHomeScreenTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.排版"].waitForExistence(timeout: 10))
         app.buttons["reader.排版"].tap()
         let flow = app.segmentedControls["typography.flowMode"]
-        for _ in 0..<10 {
-            if flow.exists && flow.isHittable { break }
-            app.scrollViews["typography.scroll"].swipeUp()
-        }
+        app.buttons["typography.advanced"].tap()
+        XCTAssertTrue(flow.waitForExistence(timeout: 10))
         XCTAssertTrue(flow.exists && flow.isHittable)
         let originalMode = flow.buttons["翻页"].isSelected ? "翻页" : "滚动"
         flow.buttons["滚动"].tap()
         XCTAssertTrue(flow.buttons["滚动"].isSelected)
+        app.buttons["advancedTypography.done"].tap()
         app.buttons["typography.done"].tap()
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         XCTAssertTrue(waitUntil { !app.buttons["reader.close"].exists })
@@ -115,12 +114,11 @@ final class WidgetHomeScreenTests: XCTestCase {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         XCTAssertTrue(app.buttons["reader.排版"].waitForExistence(timeout: 10))
         app.buttons["reader.排版"].tap()
-        for _ in 0..<10 {
-            if flow.exists && flow.isHittable { break }
-            app.scrollViews["typography.scroll"].swipeUp()
-        }
+        app.buttons["typography.advanced"].tap()
+        XCTAssertTrue(flow.waitForExistence(timeout: 10))
         flow.buttons[originalMode].tap()
         XCTAssertTrue(flow.buttons[originalMode].isSelected)
+        app.buttons["advancedTypography.done"].tap()
         app.buttons["typography.done"].tap()
         app.terminate()
     }

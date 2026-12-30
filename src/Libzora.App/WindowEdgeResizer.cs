@@ -28,6 +28,9 @@ internal sealed class WindowEdgeResizer
             || !TryParseEdge(edge, out var windowEdge, out var horizontal, out var vertical))
             return false;
 
+        if (OperatingSystem.IsMacOS() && _window.WindowDecorations == WindowDecorations.Full)
+            return false;
+
         if (!OperatingSystem.IsMacOS())
         {
             _window.BeginResizeDrag(windowEdge, e);
@@ -97,11 +100,10 @@ internal sealed class WindowEdgeResizer
 
         private void OnPointerMoved(object? sender, PointerEventArgs e)
         {
-            // macOS screen points match Avalonia layout units one-to-one, so
-            // the native deltas need no scaling conversion.
+            var scaling = Math.Max(_window.RenderScaling, 1.0);
             var pointer = _window.PointToScreen(e.GetPosition(_window));
-            var deltaX = pointer.X - _startScreenPointer.X;
-            var deltaY = pointer.Y - _startScreenPointer.Y;
+            var deltaX = (pointer.X - _startScreenPointer.X) / scaling;
+            var deltaY = (pointer.Y - _startScreenPointer.Y) / scaling;
             var minWidth = Math.Max(_window.MinWidth, 0);
             var minHeight = Math.Max(_window.MinHeight, 0);
             var width = _startSize.Width;
@@ -114,8 +116,8 @@ internal sealed class WindowEdgeResizer
 
             var left = (double)_startPosition.X;
             var top = (double)_startPosition.Y;
-            if (_horizontal < 0) left += _startSize.Width - width;
-            if (_vertical < 0) top += _startSize.Height - height;
+            if (_horizontal < 0) left += (_startSize.Width - width) * scaling;
+            if (_vertical < 0) top += (_startSize.Height - height) * scaling;
 
             _window.Width = width;
             _window.Height = height;

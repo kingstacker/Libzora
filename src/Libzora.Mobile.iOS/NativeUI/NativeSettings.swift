@@ -554,7 +554,7 @@ private struct NativeColorfulModeSection: View {
 }
 
 @MainActor
-private func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
+func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
     HStack(spacing: 12) {
         Text(title).font(NativeTheme.font()).accessibilityHidden(true)
         Spacer(minLength: 12)

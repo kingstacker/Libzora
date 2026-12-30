@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct NativePageTabEditor: View {
+    @EnvironmentObject private var store: NativeStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focused: Bool
@@ -55,10 +56,11 @@ struct NativePageTabEditor: View {
     }
 
     @ViewBuilder private var sheet: some View {
-        // Let the sheet own the wash so navigation insets and keyboard avoidance
-        // only affect the form. The presentation clips it to the system corners.
+        // On inset sheets a custom background view can receive the form's safe
+        // area rather than the presentation bounds. A ShapeStyle fills the entire
+        // system sheet, including the curved corners and home indicator region.
         if #available(iOS 16.4, *) {
-            editor.presentationBackground { NativeAmbientBackground() }
+            editor.modifier(PageTabSheetBackground(ambient: store.ambient, colorful: store.isColorfulModeActive))
         } else {
             editor
         }
@@ -259,6 +261,35 @@ struct NativePageTabEditor: View {
                 busy = false
                 failure = error.localizedDescription
             }
+        }
+    }
+}
+
+@available(iOS 16.4, *)
+private struct PageTabSheetBackground: ViewModifier {
+    @ObservedObject var ambient: NativeAmbientState
+    let colorful: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content.presentationBackground(LinearGradient(colors: stops, startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    private var stops: [Color] {
+        let colors = ambient.colors
+        guard colorful, let first = colors.first, let last = colors.last else {
+            return [NativeTheme.page, NativeTheme.page]
+        }
+        let opacity = scheme == .dark ? 0.20 : 0.24
+        return [first, colors[colors.count / 2], last].map { color in
+            let amount = opacity * color.strength
+            if #available(iOS 18, *) {
+                return NativeTheme.page.mix(with: color.color, by: amount)
+            }
+            // Match the page color on pre-mix SDKs without adding a translucent layer.
+            let base = (scheme == .dark ? 18.0 / 255 : 1) * (1 - amount)
+            return Color(red: base + amount * color.red, green: base + amount * color.green,
+                         blue: base + amount * color.blue)
         }
     }
 }

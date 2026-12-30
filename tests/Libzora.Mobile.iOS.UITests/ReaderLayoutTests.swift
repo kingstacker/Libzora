@@ -54,10 +54,11 @@ final class ReaderLayoutTests: XCTestCase {
 
         XCTAssertTrue(app.buttons["typography.fontFamily"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["typography.fontScale"].exists)
-        for key in ["paper", "spacing", "flowMode"] {
+        for key in ["paper", "spacing", "animation"] {
             XCTAssertTrue(app.segmentedControls["typography.\(key)"].isHittable)
         }
-        XCTAssertFalse(app.buttons["typography.advanced"].exists)
+        XCTAssertTrue(app.buttons["typography.advanced"].isHittable)
+        XCTAssertFalse(app.segmentedControls["typography.indent"].exists)
         checkpoint("阅读设置-五项同屏")
         app.buttons["typography.done"].tap()
     }

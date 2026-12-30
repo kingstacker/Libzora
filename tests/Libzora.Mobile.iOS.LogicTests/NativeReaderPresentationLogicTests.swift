@@ -8,19 +8,19 @@ struct NativeReaderPresentationLogicTests {
             assertions += 1
             if !condition { fatalError(message) }
         }
-        func hidesTopBar(_ panel: ReaderPanel? = nil, speech: Bool = false,
+        func blocksSearch(_ panel: ReaderPanel? = nil, speech: Bool = false,
                          openingAI: Bool = false, assistant: Bool = false) -> Bool {
-            NativeReaderPresentationPolicy.hidesTopBar(panel: panel, speechPlayerPresented: speech,
+            NativeReaderPresentationPolicy.blocksSearch(panel: panel, speechPlayerPresented: speech,
                                                         openingAssistant: openingAI, assistantOpen: assistant)
         }
         for panel in [ReaderPanel.toc, .typography, .speech, .speechCache, .assistant] {
-            check(hidesTopBar(panel), "The reader header must not show behind \(panel)")
+            check(blocksSearch(panel), "Search shortcuts must not compete with \(panel)")
         }
-        check(hidesTopBar(speech: true), "The player hides the header even without a settings sheet")
-        check(hidesTopBar(openingAI: true), "Do not flash the header while entering the assistant")
-        check(hidesTopBar(assistant: true), "The assistant sheet or sidebar must suppress the header")
-        check(!hidesTopBar(), "Dismissal or cancelled authorization returns control to reader chrome")
-        check(!hidesTopBar(.translation) && !hidesTopBar(.info), "Unrelated panels keep their current behavior")
+        check(blocksSearch(speech: true), "The player owns input without a settings sheet")
+        check(blocksSearch(openingAI: true), "Block search while entering the assistant")
+        check(blocksSearch(assistant: true), "The assistant sheet or sidebar owns search input")
+        check(!blocksSearch(), "Dismissal or cancelled authorization allows search again")
+        check(!blocksSearch(.translation) && !blocksSearch(.info), "Unrelated panels keep their current behavior")
 
         for pending in [false, true] {
             for target in [nil, 0, 1, 2, 3] as [Int?] {

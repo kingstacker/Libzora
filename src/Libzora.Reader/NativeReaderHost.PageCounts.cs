@@ -74,6 +74,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
         if (cacheRoot is not null)
         {
+            if (!settings.MangaMode) persistent.AddString("epub-hgroup-title-v1");
+            if (OperatingSystem.IsIOS() && !settings.MangaMode && !settings.VerticalWriting
+                && settings.TypographyMode == ReaderTypographyMode.Smart)
+                persistent.AddString("compact-quote-spacing-v1");
             persistent.AddDouble(width);
             persistent.AddDouble(height);
             persistent.AddBool(settings.VerticalWriting);

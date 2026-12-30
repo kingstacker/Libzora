@@ -16,6 +16,7 @@ private extension EnvironmentValues {
 struct KkReadingTreeCanvas: View {
     let profile: KkReadingTreeProfile
     var companion: ReadingCompanion = .tree
+    var appearance: CompanionAppearance? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.kkTreeFullColor) private var isFullColor
 
@@ -26,7 +27,8 @@ struct KkReadingTreeCanvas: View {
                 let side = min(size.width, size.height) * 0.96
                 let frame = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2,
                                    width: side, height: side)
-                CompanionPortrait(character: companion, reading: profile.hasReadToday, fullColor: isFullColor,
+                CompanionPortrait(character: companion, appearance: appearance,
+                                  reading: profile.hasReadToday, fullColor: isFullColor,
                                   stage: profile.stage, atmosphere: profile.atmosphere, scheme: scheme)
                     .draw(in: context, frame: frame)
                 return

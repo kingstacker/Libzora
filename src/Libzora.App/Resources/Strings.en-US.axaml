@@ -4045,6 +4045,19 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Account.CloudRequestCount">Requests</x:String>
     <x:String x:Key="Ui.Account.CloudUsageUnavailable">Period usage statistics are currently unavailable.</x:String>
     <x:String x:Key="Ui.Account.CloudUsedSpace">Used space</x:String>
+    <x:String x:Key="Ui.Auto.7B1D888F52FEAECB">Gray Cat</x:String>
+    <x:String x:Key="Ui.Auto.D9EB15200CA1A81B">Ginger Cat</x:String>
+    <x:String x:Key="Ui.Auto.D7C52484984CDB87">Brown Tabby</x:String>
+    <x:String x:Key="Ui.Auto.1159884C24E72F6E">Tuxedo Cat</x:String>
+    <x:String x:Key="Ui.Auto.89BAAEA1C8E218E2">Calico</x:String>
+    <x:String x:Key="Ui.Auto.A500E036528899D4">Ragdoll</x:String>
+    <x:String x:Key="Ui.Auto.88E95FCCABDF6EA7">Golden Retriever</x:String>
+    <x:String x:Key="Ui.Auto.0752B3B45F523BD3">Shiba Inu</x:String>
+    <x:String x:Key="Ui.Auto.6583252CF7A66A06">Corgi</x:String>
+    <x:String x:Key="Ui.Auto.D64521DA4641FDA4">Samoyed</x:String>
+    <x:String x:Key="Ui.Auto.81110CE390BAD324">Border Collie</x:String>
+    <x:String x:Key="Ui.Auto.54FBED6140E8AB08">Labrador</x:String>
+    <x:String x:Key="Ui.Auto.86A63F23A076B11E">Appearance</x:String>
     <x:String x:Key="Ui.Settings.ReadingCompanion">Reading Companion</x:String>
     <x:String x:Key="Ui.Auto.0BB01FFFE68D6650">Manage your account, devices, and sync benefits</x:String>
     <x:String x:Key="Ui.Auto.81ECAB649F5D2452">Change password</x:String>
@@ -4195,6 +4208,15 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.B3FA945811552F15">An official cloud snapshot can reference up to {0} objects, including book files, covers, files in Trash and sync segments. Reduce the number of files and try again.</x:String>
     <x:String x:Key="Ui.Auto.3564036B68F937EF">The remote file exceeded the declared response length and was not installed.</x:String>
     <x:String x:Key="Ui.Auto.C0A86D42A13E219C">The cover in Trash has not been downloaded or failed verification. Sync and try again.</x:String>
+    <x:String x:Key="Ui.Auto.8771E3682DF14B36">Restore</x:String>
+    <x:String x:Key="Ui.Auto.3F5C4D100DF67441">Restore the snapshot from {0}</x:String>
+    <x:String x:Key="Ui.Auto.013AE9E02CEBF693">Restore the snapshot from {0}?</x:String>
+    <x:String x:Key="Ui.Auto.1C647CFAA8782E56">This replaces the library on this device and in the cloud. A snapshot of the current library will be kept, and you can restart the app afterward. Other devices will be prompted on their next sync to apply the cloud version from Version history.</x:String>
+    <x:String x:Key="Ui.Auto.3D72A2BEA59E38C6">Restore complete</x:String>
+    <x:String x:Key="Ui.Auto.700B6C80D9543EBE">Restart now</x:String>
+    <x:String x:Key="Ui.Auto.14461A361D93347F">Your local library has been updated. Click below to restart the app and reload it.</x:String>
+    <x:String x:Key="Ui.Auto.69482E227B728F14">Cloud library restored</x:String>
+    <x:String x:Key="Ui.Auto.70EF1081DB0ECFA9">Another device restored the cloud library to a snapshot. Sync is paused on this device to avoid overwriting the restored library. Open Version history to apply the cloud version.</x:String>
     <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">Book opening canceled.</x:String>
     <x:String x:Key="Ui.Auto.1D55811D72D025CF">“{0}” was removed on another device. Returned to library.</x:String>
 </ResourceDictionary>

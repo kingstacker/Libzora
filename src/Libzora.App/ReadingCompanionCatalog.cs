@@ -79,6 +79,39 @@ internal static class ReadingCompanionCatalog
     internal static bool IsAnimal(this ReadingCompanionRole role) =>
         role is ReadingCompanionRole.Cat or ReadingCompanionRole.Dog or ReadingCompanionRole.Fox;
 
+    private static readonly string[] CatAppearances =
+        ["cat", "cat-orange", "cat-tabby", "cat-tuxedo", "cat-calico", "cat-ragdoll"];
+    private static readonly string[] DogAppearances =
+        ["dog", "dog-shiba", "dog-corgi", "dog-samoyed", "dog-collie", "dog-labrador"];
+
+    internal static IReadOnlyList<string> Appearances(this ReadingCompanionRole role) => role switch
+    {
+        ReadingCompanionRole.Cat => CatAppearances,
+        ReadingCompanionRole.Dog => DogAppearances,
+        _ => Array.Empty<string>()
+    };
+
+    internal static string PortraitId(this ReadingCompanionRole role, string? appearance) =>
+        appearance != null && role.Appearances().Contains(appearance, StringComparer.Ordinal)
+            ? appearance : role.RawValue();
+
+    internal static string AppearanceName(string id) => id switch
+    {
+        "cat" => UiText.Get("灰猫"),
+        "cat-orange" => UiText.Get("橘猫"),
+        "cat-tabby" => UiText.Get("狸花猫"),
+        "cat-tuxedo" => UiText.Get("奶牛猫"),
+        "cat-calico" => UiText.Get("三花猫"),
+        "cat-ragdoll" => UiText.Get("布偶猫"),
+        "dog" => UiText.Get("金毛"),
+        "dog-shiba" => UiText.Get("柴犬"),
+        "dog-corgi" => UiText.Get("柯基"),
+        "dog-samoyed" => UiText.Get("萨摩耶"),
+        "dog-collie" => UiText.Get("边牧"),
+        "dog-labrador" => UiText.Get("拉布拉多"),
+        _ => string.Empty
+    };
+
     internal static ReadingCompanionRole Effective(this ReadingCompanionRole role, bool memberUnlocked) =>
         memberUnlocked || !role.IsMemberRole() ? role : ReadingCompanionRole.Tree;
 

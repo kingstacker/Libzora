@@ -11,6 +11,8 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
+    private long _promptedCloudRestoreEpoch;
+
     private async Task<bool> RunS3SyncAsync(bool silent, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -79,6 +81,7 @@ public partial class MainWindow
         if (!silent) _s3SyncCancelledByUser = false;
         _s3SyncCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         SetS3SyncControlsBusy(true);
+        long? cloudRestoreRequiredEpoch = null;
         try
         {
             if (_s3SettingsSaveTask is { IsCompleted: false } saving && !await saving) return false;
@@ -280,6 +283,8 @@ public partial class MainWindow
         }
         catch (Exception exception)
         {
+            if (exception is CloudRestoreRequiredException restoreRequired)
+                cloudRestoreRequiredEpoch = restoreRequired.CloudEpoch;
             if (exception is SyncRateLimitedException { RetryAfter: { } delay })
                 _localSyncChanges.Throttle(DateTimeOffset.UtcNow, delay);
             else if (exception is AccountApiException { RetryAfterSeconds: int seconds })
@@ -287,11 +292,20 @@ public partial class MainWindow
             SoftwareLog.ErrorWithoutMessage("sync.run", exception, ("silent", silent));
             var errorMessage = exception.Message;
             Func<string> errorFactory = () => UiText.Localize(errorMessage);
-            syncFinalLogMessage = T("云端同步失败：{0}", errorFactory());
+            syncFinalLogMessage = cloudRestoreRequiredEpoch is not null
+                ? errorFactory()
+                : T("云端同步失败：{0}", errorFactory());
             syncFinalLogIsError = true;
             SetS3SyncStatus(
-                () => T("云端同步失败：{0}", errorFactory()), silent);
-            UpdateS3SyncIndicator(S3SyncIndicatorState.Failed, errorFactory);
+                () => cloudRestoreRequiredEpoch is not null
+                    ? errorFactory()
+                    : T("云端同步失败：{0}", errorFactory()),
+                silent);
+            UpdateS3SyncIndicator(
+                cloudRestoreRequiredEpoch is not null
+                    ? S3SyncIndicatorState.ConfirmationRequired
+                    : S3SyncIndicatorState.Failed,
+                errorFactory);
         }
         finally
         {
@@ -322,7 +336,12 @@ public partial class MainWindow
             // A write or remote SSE signal that landed while the network
             // operation was running needs one follow-up pass. Never acknowledge
             // a newer version on partial success.
-            if (_pendingRemoteSyncAfterCurrentSync && !_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
+            if (cloudRestoreRequiredEpoch is not null)
+            {
+                _pendingRemoteSyncAfterCurrentSync = false;
+                _s3LocalChangeSyncTimer.Stop();
+            }
+            else if (_pendingRemoteSyncAfterCurrentSync && !_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
             {
                 if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
                 {
@@ -347,6 +366,19 @@ public partial class MainWindow
             {
                 ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
             }
+        }
+
+        if (cloudRestoreRequiredEpoch is { } restoreEpoch
+            && !_s3SyncExitInProgress
+            && !_lifetimeCancellation.IsCancellationRequested
+            && (!silent || _promptedCloudRestoreEpoch != restoreEpoch))
+        {
+            _promptedCloudRestoreEpoch = restoreEpoch;
+            await ShowMessageAsync(
+                T("云端书库已恢复"),
+                T("其他设备已将云端书库回退到历史快照。为避免覆盖已恢复的数据，当前设备的同步已暂停。请打开历史快照应用云端版本。"),
+                secondaryActionText: T("历史快照"),
+                secondaryAction: () => CloudHistory_Click(null, new Avalonia.Interactivity.RoutedEventArgs()));
         }
 
         return succeeded;

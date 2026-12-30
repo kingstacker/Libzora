@@ -86,12 +86,12 @@ struct NativeReaderFontPicker: View {
                         label(option)
                         Spacer(minLength: 0)
                         if selected {
-                            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tint)
                         } else if !option.installed && !active {
                             if failure?.key == option.key {
-                                Text(L("重试")).font(NativeTheme.font(13))
+                                Text(L("重试")).font(NativeTheme.font(13)).foregroundStyle(.tint)
                             } else {
-                                Image(systemName: "arrow.down.circle").font(.system(size: 20))
+                                Image(systemName: "arrow.down.circle").font(.system(size: 20)).foregroundStyle(.tint)
                                     .accessibilityLabel(L("下载字体"))
                             }
                         }

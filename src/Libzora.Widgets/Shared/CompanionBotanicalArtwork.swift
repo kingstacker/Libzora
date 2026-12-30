@@ -111,19 +111,33 @@ private struct Drawing {
         stroke(point(125, 62), [.quad(point(116, 56), point(116, 49))], wood, width: 1.8)
         plumBud(point(89, 100), angle: -118, size: mature ? 6.2 : 8.0)
         plumBud(point(142, 71), angle: -41, size: mature ? 6.0 : 8.0)
-        plumBud(point(116, 48), angle: -87, size: 7)
         plumBud(tip, angle: -54, size: 7.5)
+        if level < 6 { plumBud(point(116, 48), angle: -87, size: 7) }
         if mature {
             stroke(point(106, 151), [.quad(point(82, 146), point(72, 126))], wood, width: 4)
             stroke(point(110, 147), [.quad(point(143, 139), point(161, 124))], wood, width: 2.4)
+            plumBud(point(161, 123), angle: -35, size: 8)
+            if level >= 5 {
+                // Continue the lower bough up and out, leaving space between the two sprays.
+                stroke(point(72, 126), [.quad(point(50, 98), point(53, 55))], wood, width: 2.7)
+                stroke(point(58, 99), [.quad(point(45, 96), point(30, 78))], wood, width: 1.9)
+                stroke(point(54, 78), [.quad(point(76, 59), point(74, 43))], wood, width: 1.7)
+                plumBud(point(53, 55), angle: -78, size: 6)
+                plumBud(point(30, 78), angle: -128, size: 6)
+                plumBud(point(74, 43), angle: -95, size: 6)
+                plumBlossom(point(56, 85), radius: 14, angle: 12)
+                plumBlossom(point(135, 138), radius: 10, angle: -9)
+            }
+            if level == 6 {
+                stroke(point(134, 51), [.quad(point(151, 58), point(169, 47))], wood, width: 1.8)
+                plumBud(point(169, 47), angle: -32, size: 5.5)
+                plumBlossom(point(116, 51), radius: 12, angle: 6)
+                plumBlossom(point(71, 57), radius: 9, angle: -16)
+                plumBlossom(point(38, 86), radius: 7, angle: -8)
+                plumBlossom(point(105, 108), radius: 8.5, angle: 4)
+            }
             plumBlossom(point(79, 131), radius: level == 4 ? 11 : 16, angle: -11)
             plumBlossom(point(132, 87), radius: level == 4 ? 15 : 22, angle: -25)
-            plumBud(point(161, 123), angle: -35, size: 8.0)
-            if level >= 5 {
-                stroke(point(112, 125), [.quad(point(103, 117), point(101, 102))], wood, width: 2.1)
-                plumBud(point(101, 101), angle: -98, size: 5.5)
-            }
-            if level == 6 { plumBlossom(point(105, 108), radius: 8.5, angle: 4) }
         } else if level == 3 {
             stroke(point(106, 146), [.quad(point(122, 145), point(125, 133))], wood, width: 2.7)
             plumBud(point(125, 132), angle: -53, size: 7)
@@ -324,7 +338,7 @@ private struct Drawing {
     func chrysanthemum(_ level: Int) {
         let size: [CGFloat] = [0.43, 0.55, 0.68, 0.80, 0.87, 0.95, 1.0]
         drawAboutBase(scale: size[level]) { art in
-            let center = point(100, level < 2 ? 113 : (level <= 3 ? 73 : 64))
+            let center = point(100, level < 2 ? 113 : (level <= 3 ? 73 : 57))
             let base = point(100, 183)
             let bend = level < 2 ? point(102, 145) : point(95, 124)
             art.stroke(base, [.quad(bend, center)], green,
@@ -333,25 +347,43 @@ private struct Drawing {
                 art.mumLeaf(point(100, 161), angle: -158, length: 42, breadth: 14, light: false)
                 art.mumLeaf(point(100, 149), angle: -27, length: 43, breadth: 14, light: true)
                 art.mumLeaf(point(100, 127), angle: -124, length: 24, breadth: 8, light: true)
-            } else {
-                art.mumLeaf(point(99, 160), angle: -160, length: 52, breadth: 14, light: false)
-                art.mumLeaf(point(99, 144), angle: -18, length: 50, breadth: 15, light: false)
-                art.mumLeaf(point(98, 117), angle: -154, length: 43, breadth: 12, light: true)
-                if level > 2 {
-                    art.mumLeaf(point(99, 99), angle: -16, length: 25, breadth: 6.5, light: true)
-                }
-                if level >= 5 {
-                    let bud = point(154, 113)
-                    art.stroke(point(99, 169), [.quad(point(131, 153), bud)], green, width: 1.8)
-                    art.mumLeaf(point(134, 144), angle: -13, length: 29, breadth: 8, light: false)
-                    art.mumBud(bud, angle: -63, scale: level == 5 ? 0.53 : 0.65)
-                }
-                if level <= 3 {
-                    art.mumBud(center, angle: -64, scale: level == 2 ? 0.80 : 1.0)
-                } else {
-                    art.mumFlower(center, radius: [35, 42, 47][level - 4])
-                }
+                return
             }
+            if level >= 3 { art.mumSideShoots(level) }
+            art.mumLeaf(point(99, 160), angle: -160, length: 52, breadth: 14, light: false)
+            art.mumLeaf(point(99, 144), angle: -18, length: 43, breadth: 13, light: false)
+            art.mumLeaf(point(98, 117), angle: -154, length: level < 5 ? 43 : 29, breadth: 11, light: true)
+            if level > 2 {
+                art.mumLeaf(point(99, 99), angle: -2, length: 25, breadth: 6.5, light: true)
+            }
+            if level <= 3 {
+                art.mumBud(center, angle: -64, scale: level == 2 ? 0.80 : 1.0)
+            } else {
+                art.mumFlower(center, radius: [33, 37, 40][level - 4])
+            }
+        }
+    }
+
+    private func mumSideShoots(_ level: Int) {
+        let left = point(42, 94), right = point(154, 102)
+        stroke(point(98, 178), [.quad(point(53, 144), left)], green, width: 2.2)
+        mumLeaf(point(57, 132), angle: -163, length: 35, breadth: 10, light: true)
+        if level >= 5 {
+            mumFlower(left, radius: level == 5 ? 21 : 24)
+        } else {
+            mumBud(left, angle: -108, scale: 0.85)
+        }
+        guard level >= 4 else { return }
+        stroke(point(100, 175), [.quad(point(139, 158), right)], green, width: 2.2)
+        mumLeaf(point(131, 149), angle: -10, length: 42, breadth: 10, light: true)
+        if level >= 5 {
+            stroke(point(145, 128), [.quad(point(138, 90), point(157, 60))], green, width: 1.6)
+            mumBud(point(157, 60), angle: -59, scale: 0.68)
+        }
+        if level == 6 {
+            mumFlower(right, radius: 27)
+        } else {
+            mumBud(right, angle: -63, scale: 0.87)
         }
     }
 
@@ -398,8 +430,8 @@ private struct Drawing {
                 }
             }
         }
-        dot(center, radius: 4.1, tone: pigment(0xC98932, ink: 0.87))
-        dot(point(center.x - 1, center.y - 1), radius: 1.8, tone: pigment(0xEBB956, ink: 0.57))
+        dot(center, radius: radius * 0.09, tone: pigment(0xC98932, ink: 0.87))
+        dot(point(center.x - 1, center.y - 1), radius: radius * 0.04, tone: pigment(0xEBB956, ink: 0.57))
     }
 
     // MARK: - Vector primitives

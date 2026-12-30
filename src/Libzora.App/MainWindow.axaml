@@ -2936,6 +2936,10 @@
                                             <TextBlock x:Name="ReadingCompanionNameError" TextWrapping="Wrap"
                                                        IsVisible="False" />
                                         </StackPanel>
+                                        <StackPanel x:Name="ReadingCompanionAppearancePanel" IsVisible="False" Spacing="6">
+                                            <TextBlock x:Name="ReadingCompanionAppearanceTitle" FontSize="12" />
+                                            <WrapPanel x:Name="ReadingCompanionAppearances" ItemSpacing="6" LineSpacing="6" />
+                                        </StackPanel>
                                         <WrapPanel x:Name="ReadingCompanionOptionsPanel" Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
                                     </StackPanel>
                                 </Expander>
@@ -3783,7 +3787,7 @@
                                 <Button x:Name="S3DetailsButton" Content="{DynamicResource Ui.Auto.CEC0DB6C1E4D2837}" Margin="0,0,8,8" Classes="quiet" Click="S3DetailsButton_Click" />
                                 <Button x:Name="S3CancelSyncButton" Content="{DynamicResource Ui.Auto.5034DDC8102C5DF8}" Margin="0,0,0,8" Classes="quiet" IsVisible="False" Click="S3CancelSyncButton_Click" />
                             </WrapPanel>
-                            <TextBlock x:Name="S3SyncStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="S3SyncStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" IsVisible="False" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -8729,7 +8733,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="CloudHistoryButton" IsVisible="False" Margin="0,0,10,0" Click="CloudHistory_Click" />
+                        <Button x:Name="CloudHistoryButton" Classes="quiet" IsVisible="False" Margin="0,0,10,0" Click="CloudHistory_Click" />
                         <Button Grid.Column="1" x:Name="SyncDetailsOkButton"
                                 Content="{DynamicResource Ui.Auto.DE32E20193AD1042}"
                                 HorizontalAlignment="Stretch"

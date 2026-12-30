@@ -330,4 +330,48 @@ public sealed partial class SettingsTests
             ((Libzora.App)Application.Current!).ApplyLanguage("zh-CN");
         }
     });
+
+    [Fact]
+    public Task SettingsExpanderDescriptionsMoveToHeaderTooltips() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(new AppSettings { UiLanguage = "zh-CN", OnboardingCompleted = true });
+        scope.Window.ForceReadingCompanionSupportForTest = true;
+        scope.Call("SettingsButton_Click", null, new RoutedEventArgs());
+        await Render();
+
+        var targets = new (string Category, string Name)[]
+        {
+            ("General", "ReadingCompanionExpander"),
+            ("Library", "SettingsCalibreExpander"),
+            ("Reading", "SettingsLocalResourcesExpander"),
+            ("Reading", "SettingsAiExpander"),
+            ("Kindle", "SettingsSendToKindleExpander"),
+            ("Data", "SettingsS3Expander"),
+            ("Data", "SettingsBackupExpander"),
+            ("Data", "SettingsStorageUsageExpander"),
+            ("Data", "SettingsDataDirectoryExpander"),
+            ("Data", "SettingsTrashExpander"),
+            ("Advanced", "SettingsMcpExpander"),
+            ("Advanced", "SettingsDiagnosticsExpander"),
+        };
+
+        foreach (var (category, name) in targets)
+        {
+            scope.Call("ShowSettingsSection", category);
+            await Render();
+            var expander = scope.Get<Expander>(name);
+            var expected = Assert.IsType<string>(expander.Tag);
+            Assert.False(string.IsNullOrWhiteSpace(expected), name);
+
+            var header = expander.GetVisualDescendants()
+                .OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                .First(button => button.Name == "PART_HeaderSite");
+            var description = header.GetVisualDescendants()
+                .OfType<TextBlock>()
+                .First(text => text.Name == "SettingsExpanderDescription");
+
+            Assert.False(description.IsVisible, name);
+            Assert.Equal(expected, ToolTip.GetTip(header));
+        }
+    });
 }

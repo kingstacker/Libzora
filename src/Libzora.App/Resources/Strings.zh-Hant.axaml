@@ -4040,6 +4040,19 @@
     <x:String x:Key="Ui.Account.CloudRequestCount">請求次數</x:String>
     <x:String x:Key="Ui.Account.CloudUsageUnavailable">本期使用統計暫時無法取得。</x:String>
     <x:String x:Key="Ui.Account.CloudUsedSpace">已使用空間</x:String>
+    <x:String x:Key="Ui.Auto.7B1D888F52FEAECB">灰貓</x:String>
+    <x:String x:Key="Ui.Auto.D9EB15200CA1A81B">橘貓</x:String>
+    <x:String x:Key="Ui.Auto.D7C52484984CDB87">狸花貓</x:String>
+    <x:String x:Key="Ui.Auto.1159884C24E72F6E">奶牛貓</x:String>
+    <x:String x:Key="Ui.Auto.89BAAEA1C8E218E2">三花貓</x:String>
+    <x:String x:Key="Ui.Auto.A500E036528899D4">布偶貓</x:String>
+    <x:String x:Key="Ui.Auto.88E95FCCABDF6EA7">黃金獵犬</x:String>
+    <x:String x:Key="Ui.Auto.0752B3B45F523BD3">柴犬</x:String>
+    <x:String x:Key="Ui.Auto.6583252CF7A66A06">柯基</x:String>
+    <x:String x:Key="Ui.Auto.D64521DA4641FDA4">薩摩耶</x:String>
+    <x:String x:Key="Ui.Auto.81110CE390BAD324">邊境牧羊犬</x:String>
+    <x:String x:Key="Ui.Auto.54FBED6140E8AB08">拉布拉多</x:String>
+    <x:String x:Key="Ui.Auto.86A63F23A076B11E">外觀</x:String>
     <x:String x:Key="Ui.Settings.ReadingCompanion">閱讀夥伴</x:String>
     <x:String x:Key="Ui.Auto.0BB01FFFE68D6650">管理帳號、裝置與同步權益</x:String>
     <x:String x:Key="Ui.Auto.81ECAB649F5D2452">修改登入密碼</x:String>
@@ -4190,6 +4203,15 @@
     <x:String x:Key="Ui.Auto.B3FA945811552F15">官方雲端的單一快照最多可參照 {0} 個物件。書籍檔案、封面、回收桶中的檔案和同步資料區段均計入上限，請減少同步檔案後再試。</x:String>
     <x:String x:Key="Ui.Auto.3564036B68F937EF">遠端檔案長度超過回應宣告的大小，已拒絕安裝。</x:String>
     <x:String x:Key="Ui.Auto.C0A86D42A13E219C">回收桶中的封面尚未下載或驗證失敗，請同步後再試。</x:String>
+    <x:String x:Key="Ui.Auto.8771E3682DF14B36">還原</x:String>
+    <x:String x:Key="Ui.Auto.3F5C4D100DF67441">還原至 {0} 的快照</x:String>
+    <x:String x:Key="Ui.Auto.013AE9E02CEBF693">還原至 {0} 的快照？</x:String>
+    <x:String x:Key="Ui.Auto.1C647CFAA8782E56">本機與雲端書庫將還原至當時的狀態，系統會保留還原前的快照，還原完成後請點擊重新啟動應用程式。其他裝置在下次同步時會收到提示，需在歷史快照中套用雲端版本。</x:String>
+    <x:String x:Key="Ui.Auto.3D72A2BEA59E38C6">還原已完成</x:String>
+    <x:String x:Key="Ui.Auto.700B6C80D9543EBE">立即重新啟動</x:String>
+    <x:String x:Key="Ui.Auto.14461A361D93347F">本機書庫已更新，請點擊下方按鈕重新啟動應用程式以重新載入。</x:String>
+    <x:String x:Key="Ui.Auto.69482E227B728F14">雲端書庫已還原</x:String>
+    <x:String x:Key="Ui.Auto.70EF1081DB0ECFA9">其他裝置已將雲端書庫還原至歷史快照。為避免覆蓋已還原的資料，目前裝置的同步已暫停。請開啟歷史快照套用雲端版本。</x:String>
     <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">已取消開啟書籍。</x:String>
     <x:String x:Key="Ui.Auto.1D55811D72D025CF">《{0}》已在其他裝置上移除，已返回書庫。</x:String>
 </ResourceDictionary>

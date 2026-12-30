@@ -21,9 +21,9 @@ struct NativeReaderPresentationPolicy {
         return true
     }
 
-    /// Suppress only the title capsule, without changing the reader's chrome state.
+    /// A tool may own input without removing the title bar from the reader.
     /// AI authorization can precede presentation of either a sheet or a sidebar.
-    static func hidesTopBar(panel: ReaderPanel?, speechPlayerPresented: Bool,
+    static func blocksSearch(panel: ReaderPanel?, speechPlayerPresented: Bool,
                             openingAssistant: Bool, assistantOpen: Bool) -> Bool {
         if speechPlayerPresented || openingAssistant || assistantOpen { return true }
         switch panel {

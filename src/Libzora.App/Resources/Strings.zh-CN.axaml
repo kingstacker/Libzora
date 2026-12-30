@@ -4206,4 +4206,6 @@
     <x:String x:Key="Ui.Auto.14461A361D93347F">本机书库已更新，请点击下方按钮重启应用以重新加载。</x:String>
     <x:String x:Key="Ui.Auto.69482E227B728F14">云端书库已恢复</x:String>
     <x:String x:Key="Ui.Auto.70EF1081DB0ECFA9">其他设备已将云端书库回退到历史快照。为避免覆盖已恢复的数据，当前设备的同步已暂停。请打开历史快照应用云端版本。</x:String>
+    <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">已取消打开书籍。</x:String>
+    <x:String x:Key="Ui.Auto.1D55811D72D025CF">《{0}》已在其他设备上移除，已返回书库。</x:String>
 </ResourceDictionary>

@@ -4212,4 +4212,6 @@
     <x:String x:Key="Ui.Auto.14461A361D93347F">本機書庫已更新，請點擊下方按鈕重新啟動應用程式以重新載入。</x:String>
     <x:String x:Key="Ui.Auto.69482E227B728F14">雲端書庫已還原</x:String>
     <x:String x:Key="Ui.Auto.70EF1081DB0ECFA9">其他裝置已將雲端書庫還原至歷史快照。為避免覆蓋已還原的資料，目前裝置的同步已暫停。請開啟歷史快照套用雲端版本。</x:String>
+    <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">已取消開啟書籍。</x:String>
+    <x:String x:Key="Ui.Auto.1D55811D72D025CF">《{0}》已在其他裝置上移除，已返回書庫。</x:String>
 </ResourceDictionary>

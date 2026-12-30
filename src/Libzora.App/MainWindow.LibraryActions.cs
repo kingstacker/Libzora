@@ -158,7 +158,12 @@ public partial class MainWindow
             return null;
 
         if (showOpenProgress)
-            UpdateReaderOpenDownloadProgress(T("正在加载书籍…"), 0d, 0, file.Size);
+        {
+            if (_s3SyncBusy)
+                UpdateReaderOpenDownloadProgress(T("正在等待云端同步完成…"), progress: null);
+            else
+                UpdateReaderOpenDownloadProgress(T("正在加载书籍…"), 0d, 0, file.Size);
+        }
 
         var progress = new DesktopSyncProgress(
             message =>
@@ -314,6 +319,8 @@ public partial class MainWindow
         ReaderBookmark? Bookmark = null);
 
     private int _bookOpenInProgress;
+    private CancellationTokenSource? _bookOpenCancellation;
+    private bool _pendingOpenReaderRefreshAfterS3Sync;
 
     private Task OpenBookAsync(
         BookCardViewModel card,
@@ -338,15 +345,6 @@ public partial class MainWindow
             SetTaskStatus(T("数据目录迁移正在进行，请稍后再打开书籍。"));
             return;
         }
-        // A remote reset can be applied by a sync that started before this
-        // click. Wait before loading any checkpoint into the reader session.
-        while (_s3SyncBusy)
-        {
-            if (_s3SyncCompletion is null) return;
-            SetTaskStatus(T("正在等待云端同步完成…"));
-            try { await WaitForS3SyncAsync(_lifetimeCancellation.Token); }
-            catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { return; }
-        }
         card = ViewModel.Books.FirstOrDefault(candidate => candidate.Book.Id == card.Book.Id) ?? card;
         if (_backupImportInProgress || _readerCloseInProgress != 0 || _bookOpenInProgress > 0)
         {
@@ -359,11 +357,20 @@ public partial class MainWindow
             return;
         }
         _bookOpenInProgress++;
+        _pendingOpenReaderRefreshAfterS3Sync = false;
+        using var openCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+        _bookOpenCancellation = openCancellation;
         StartReaderOpenTransition(card, requestedFile);
         try
         {
             await StopDesktopReaderPruneAsync();
-            await OpenBookCoreAsync(card, requestedFile, restoreProgress, initialLocation);
+            await OpenBookCoreAsync(card, requestedFile, restoreProgress, initialLocation, openCancellation.Token);
+            if (_pendingOpenReaderRefreshAfterS3Sync && ReaderRoot.IsVisible
+                && !_lifetimeCancellation.IsCancellationRequested)
+            {
+                _pendingOpenReaderRefreshAfterS3Sync = false;
+                await RefreshOpenReaderAfterS3SyncCoreAsync(allowDuringOpenCompletion: true);
+            }
             if (_openReaderInZenMode && ReaderRoot.IsVisible && !_readerZenMode)
             {
                 _openReaderInZenMode = false;
@@ -372,13 +379,24 @@ public partial class MainWindow
         }
         finally
         {
+            if (ReferenceEquals(_bookOpenCancellation, openCancellation))
+                _bookOpenCancellation = null;
             await CompleteReaderOpenTransitionAsync();
             _bookOpenInProgress--;
-            if (_bookOpenInProgress == 0 && _pendingRemoteSyncAfterReader
-                && !_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady() && !_s3SyncBusy)
+            if (_bookOpenInProgress == 0)
             {
-                _pendingRemoteSyncAfterReader = false;
-                _ = RunRemotePushS3SyncAsync();
+                if (_pendingOpenReaderRefreshAfterS3Sync && ReaderRoot.IsVisible
+                    && !_lifetimeCancellation.IsCancellationRequested)
+                {
+                    _pendingOpenReaderRefreshAfterS3Sync = false;
+                    _ = RefreshOpenReaderAfterS3SyncAsync();
+                }
+                if (_pendingRemoteSyncAfterReader
+                    && !_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady() && !_s3SyncBusy)
+                {
+                    _pendingRemoteSyncAfterReader = false;
+                    _ = RunRemotePushS3SyncAsync();
+                }
             }
         }
     }
@@ -387,8 +405,10 @@ public partial class MainWindow
         BookCardViewModel card,
         BookFile? requestedFile = null,
         bool restoreProgress = true,
-        ReaderOpenLocation? initialLocation = null)
+        ReaderOpenLocation? initialLocation = null,
+        CancellationToken openCancellationToken = default)
     {
+        var token = openCancellationToken == default ? _lifetimeCancellation.Token : openCancellationToken;
         var file = requestedFile ?? ReaderBookSelectionPolicy.SelectPreferred(
             card.Book.Files,
             _appSettings.PreferredOpenFormat);
@@ -405,10 +425,13 @@ public partial class MainWindow
         {
             try
             {
-                path = await EnsureBookFileAvailableAsync(file, _lifetimeCancellation.Token, showOpenProgress: true) ?? path;
+                path = await EnsureBookFileAvailableAsync(file, token, showOpenProgress: true) ?? path;
             }
-            catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
+                ResetReaderOpenTransition();
+                if (!_lifetimeCancellation.IsCancellationRequested)
+                    SetTaskStatus(T("已取消打开书籍。"));
                 return;
             }
             catch (Exception exception)
@@ -417,6 +440,14 @@ public partial class MainWindow
                 var error = UiText.Localize(exception.Message);
                 SetTaskStatus(T("下载书籍失败：{0}", error));
                 await ShowMessageAsync(T("无法打开书籍"), error);
+                return;
+            }
+
+            var currentBook = await _library.GetBookAsync(card.Book.Id, token);
+            if (currentBook is null || !currentBook.Files.Any(candidate => candidate.Id == file.Id))
+            {
+                ResetReaderOpenTransition();
+                SetTaskStatus(T("《{0}》已在其他设备上移除，已返回书库。", card.Title));
                 return;
             }
 

@@ -89,14 +89,14 @@ public partial class MainWindow
         }
     }
 
-    private async Task SaveReaderProgressAfterScrollAsync(int sequence)
+    private async Task SaveReaderProgressAfterScrollAsync(int sequence, bool userInitiated = true)
     {
         var token = _readerSession.GetTokenOr(CancellationToken.None);
         try
         {
             await Task.Delay(700, token);
             if (sequence != _readerProgressSaveSequence || (_readerDocument is null && !_readerIsPdf)) return;
-            await SaveReaderProgressAsync(token);
+            await SaveReaderProgressAsync(token, isUserNavigation: userInitiated);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

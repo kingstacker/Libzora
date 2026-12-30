@@ -191,7 +191,11 @@ public partial class MainWindow
                     {
                         if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
                             return;
-                        if (ReaderRoot.IsVisible && _readerBookFile is { } openFile)
+                        if (_bookOpenInProgress > 0)
+                        {
+                            _pendingOpenReaderRefreshAfterS3Sync = true;
+                        }
+                        else if (ReaderRoot.IsVisible && _readerBookFile is { } openFile)
                         {
                             earlyRefreshedReaderBookFileId = openFile.Id;
                             _ = RefreshOpenReaderAfterS3SyncAsync();
@@ -391,8 +395,13 @@ public partial class MainWindow
         // the early remote merge has already updated it.
         var skipOpenReader = earlyRefreshedReaderBookFileId is { } refreshedFileId
             && _readerBookFile?.Id == refreshedFileId;
-        if (!skipOpenReader && ReaderRoot.IsVisible)
-            await RefreshOpenReaderAfterS3SyncAsync();
+        if (!skipOpenReader)
+        {
+            if (_bookOpenInProgress > 0)
+                _pendingOpenReaderRefreshAfterS3Sync = true;
+            else if (ReaderRoot.IsVisible)
+                await RefreshOpenReaderAfterS3SyncAsync();
+        }
 
         if (result.SettingsApplied > 0 || _s3RemoteSettingsChanged)
             await RefreshSettingsAfterS3SyncAsync(token);
@@ -420,8 +429,13 @@ public partial class MainWindow
         // S3 merges write the reader database directly, so ReaderDataService
         // does not emit its local change event. Keep every reader-facing view
         // and the open reader itself in sync even when already visible.
-        if (!skipOpenReader && ReaderRoot.IsVisible)
-            await RefreshOpenReaderAfterS3SyncAsync();
+        if (!skipOpenReader)
+        {
+            if (_bookOpenInProgress > 0)
+                _pendingOpenReaderRefreshAfterS3Sync = true;
+            else if (ReaderRoot.IsVisible)
+                await RefreshOpenReaderAfterS3SyncAsync();
+        }
         MarkReadingMaterialsDirty();
         if (ReadingDashboardPage.IsVisible)
             await RefreshReadingDashboardAsync();

@@ -391,9 +391,11 @@ public partial class MainWindow
         foreach (var card in candidates)
         {
             // Keep bitmaps for cards re-attached during the layout pass, the
-            // active detail selection, or an open series overlay.
+            // active detail selection, an open reader/transition, or an open series overlay.
             if (_bookCardControls.ContainsValue(card)
                 || ReferenceEquals(card, _selectedCard)
+                || ReferenceEquals(card, _readerBookCard)
+                || ReferenceEquals(card, _readerOpenTransition?.Card)
                 || IsSeriesOverlayHoldingCard(card))
             {
                 continue;

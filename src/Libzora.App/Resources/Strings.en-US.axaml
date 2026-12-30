@@ -4217,4 +4217,6 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.14461A361D93347F">Your local library has been updated. Click below to restart the app and reload it.</x:String>
     <x:String x:Key="Ui.Auto.69482E227B728F14">Cloud library restored</x:String>
     <x:String x:Key="Ui.Auto.70EF1081DB0ECFA9">Another device restored the cloud library to a snapshot. Sync is paused on this device to avoid overwriting the restored library. Open Version history to apply the cloud version.</x:String>
+    <x:String x:Key="Ui.Auto.FFACD09ADF196B3F">Book opening canceled.</x:String>
+    <x:String x:Key="Ui.Auto.1D55811D72D025CF">“{0}” was removed on another device. Returned to library.</x:String>
 </ResourceDictionary>

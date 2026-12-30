@@ -43,6 +43,7 @@ public partial class MainWindow
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
             if (!root.TryGetProperty("type", out var typeElement)) return;
+            var pdfPageChanged = false;
             switch (typeElement.GetString())
             {
                 case "ready":
@@ -56,7 +57,8 @@ public partial class MainWindow
                         _readerPdfPage = Math.Clamp(page, 1, Math.Max(1, _readerPdfPages.Count));
                         _readerChapterIndex = _readerPdfPage - 1;
                         RememberCurrentPdfPageText();
-                        if (_readerPdfPage != previousPdfPage)
+                        pdfPageChanged = _readerPdfPage != previousPdfPage;
+                        if (pdfPageChanged)
                         {
                             ClearActiveReaderSyncedMarker();
                             HideReaderSelectionPopup();
@@ -114,7 +116,9 @@ public partial class MainWindow
                         }
                     }
                     SyncReaderTocSelectionWithReadingPosition();
-                    _ = SaveReaderProgressAfterScrollAsync(++_readerProgressSaveSequence);
+                    _ = SaveReaderProgressAfterScrollAsync(
+                        ++_readerProgressSaveSequence,
+                        userInitiated: pdfPageChanged || ReadBool(root, "userInitiated"));
                     // The bridge already supplied the exact scroll position
                     // and fragment. Reusing that snapshot avoids issuing a
                     // second WebView script call for every animation frame.

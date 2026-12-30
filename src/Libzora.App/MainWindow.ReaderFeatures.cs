@@ -395,6 +395,9 @@ public partial class MainWindow
             _readerPdfIndexError = null;
             UpdateReaderBookmarkCornerSurface();
 
+            _readerSuppressProgressSaveAfterRemoteReset = false;
+            _readerBookExistedInLibrary = await _library.GetBookAsync(card.Book.Id, token) is not null;
+            _readerOpenedReadingDataReset = await _readerData.GetReadingDataResetAsync(token);
             var progress = await _readerData.GetProgressAsync(file.Id, token);
             token.ThrowIfCancellationRequested();
             var hasInitialTarget = TryResolveInitialPdfPage(initialLocation, pageCount, out var initialPdfPage);
@@ -488,8 +491,10 @@ public partial class MainWindow
             UpdateReaderToolbar();
             await UpdateReaderBookmarkIndicatorAsync();
             await RefreshReaderSeriesContextAsync(card, token);
-            if (_readerPendingSyncedPositionConflict is null)
-                await SaveReaderProgressAsync(token);
+            if (await _readerData.GetReadingDataResetAsync(token) != _readerOpenedReadingDataReset)
+                _pendingOpenReaderRefreshAfterS3Sync = true;
+            else if (_readerPendingSyncedPositionConflict is null)
+                await SaveReaderProgressAsync(token, isUserNavigation: false);
             else
                 _ = ResolvePendingDesktopSyncedPositionConflictAsync(token);
         }

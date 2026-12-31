@@ -82,7 +82,7 @@ python3 -I scripts/release-preflight.py --deployment production --version 1.1.9 
 
 填可选的 `ios_build` 后，Summary 提供绑定当前提交的 `scripts/package-ios.py` 命令。仅做 iOS 交接时选 `dry-run`。在签名 Mac 上使用对应干净分支和相同提交，按 [iOS 指南](ios-testflight.md)准备主应用和小组件分发描述文件、Apple Distribution 身份、Apple 登录、iCloud 和出口合规配置，先执行该命令核对参数。请单独在 App Store Connect 核实构建号未被使用。
 
-- 导出时追加 `--out` 和仓库外的新目录。Beta 还要在确认专用容器的 Production schema 后追加 `--beta-schema-confirmed`，只导出内部 TestFlight 包。正式包会要求在终端确认独立计划摘要。两个渠道保留原包标识与 App Group，不能并排安装。当前未启用 APNs，意外的推送权限会阻止导出。
+- 导出时追加 `--out` 和仓库外的新目录。Beta 还要在确认专用容器的 Production schema 后追加 `--beta-schema-confirmed`，交接命令只导出内部 TestFlight 包。受邀外测须使用 [独立手动入口](ios-testflight.md#首轮受邀公测)。正式包会要求在终端确认独立计划摘要。两个渠道保留原包标识与 App Group，不能并排安装。当前未启用 APNs，意外的推送权限会阻止导出。
 - 逐一核对 IPA、签名和 SHA-256 后，再单独选择上传、内测、提审或公开发布。Apple 决定审核结果。正式版单独构建，不晋级 Full Beta 包。即便同一正式构建先经 TestFlight，交易仍以 StoreKit 验证过的实际环境和服务端验单为准，生产端拒收沙盒交易。不得通过客户端开关替换收据环境。
 - 打包不改动已安装应用、账号、书库或同步配置。两个渠道保留已有的会话和缓存范围。macOS 继续共用原有钥匙串保护密钥，禁止删除或轮换。回滚时使用上一版已验签桌面包，iOS 通常需要新构建与审核，不迁移环境数据。
 
@@ -100,8 +100,8 @@ python3 -I scripts/client-release.py plan --out "${TMPDIR:-/tmp}"/libzora-sandbo
   TestFlight. Both use the same Beta account service, private Beta R2 bucket,
   Apple sandbox purchases, and the explicit Beta CloudKit container. Direct
   development uses its Development database; TestFlight uses its Production
-  database. They do not share CloudKit data. TestFlight export is internal
-  only; public invitation access is a separate, server-controlled policy.
+  database. They do not share CloudKit data. The handoff defaults to internal-only TestFlight. An explicit local
+  invited export is eligible for external review; access remains server-controlled.
 - Never replace a same-ID installation or migrate data as a side effect of
   packaging. Legacy QA binaries and isolated test fixtures are not release channels.
 - Desktop Debug and prerelease packages use Full Beta by default on macOS,

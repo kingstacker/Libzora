@@ -42,6 +42,9 @@ internal sealed partial class IOSNativeFrontend
         var accounts = _shell.Modules.Accounts.Service;
         var current = await accounts.GetStatusAsync(cancellationToken: token);
         if (!MatchesInternationalMembershipScope(current, expected)) return Unscoped();
+        var access = await accounts.GetBetaAccessAsync(expected, token);
+        current = await accounts.GetStatusAsync(cancellationToken: token);
+        if (!MatchesInternationalMembershipScope(current, expected) || access.BetaState != "internal") return Unscoped();
         return Data(("internalAccount", true),
             ("sessionExpiresAtMs", current.ExpiresAt?.ToUnixTimeMilliseconds()));
     }
@@ -140,6 +143,9 @@ internal sealed partial class IOSNativeFrontend
             ("pendingUpgradeExpiresAtMs", !forSync && available && AccountServerEndpoints.IsFullBetaBuild
                 && storage.Retention is (null or { CloudDataStatus: "active" })
                 ? storage.PendingUpgradeExpiresAt?.ToUnixTimeMilliseconds() : null),
+            ("betaState", beta?.BetaState), ("trialDays", beta?.TrialDays),
+            ("betaExpiresAtMs", beta?.BetaExpiresAt?.ToUnixTimeMilliseconds()),
+            ("betaExportUntilMs", beta?.BetaExportUntil?.ToUnixTimeMilliseconds()),
             ("trialOfferQuotaBytes", storage.TrialOfferQuotaBytes),
             ("paidPlanQuotas", storage.PaidPlanQuotas),
             ("plan", available ? storage.Plan : null), ("trialEnabled", storage.TrialEnabled),

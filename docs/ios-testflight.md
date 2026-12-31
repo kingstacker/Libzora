@@ -5,7 +5,7 @@
 | 用途 | 账号与 R2 | CloudKit 容器和库 | 签名 |
 | --- | --- | --- | --- |
 | 开发直装 Debug | Beta | 维护者配置的专用 Beta 容器的 Development | Apple Development |
-| TestFlight Release（含将来的受邀公测） | Beta | 同一个 Beta 容器的 Production | Apple Distribution |
+| TestFlight Release（内部及受邀外部测试） | Beta | 同一个 Beta 容器的 Production | Apple Distribution |
 | App Store 正式 Release | 生产 | `iCloud.com.kingstacker.libzora` 的 Production | Apple Distribution |
 
 **同容器不代表同一份 CloudKit 数据。** 开发直装和 TestFlight 默认使用两套 Apple 数据库，不能互相验收。两者使用相同的 Beta 业务服务、私有 R2 桶和 Apple 沙盒内购。正式包另行构建，不从 Beta 升格；同一个 Bundle ID 不支持并排安装。所有替换、上传和提审均需要另行确认。
@@ -48,8 +48,21 @@ python3 -I scripts/test-ios-beta-modes.py
 - **开发直装**：设置 `APPLE_IOS_DEVELOPMENT_SIGNING_IDENTITY`、`APPLE_IOS_DEVELOPMENT_PROVISIONING_PROFILE` 和 `APPLE_IOS_DEVELOPMENT_WIDGET_PROVISIONING_PROFILE`。主应用及组件必须授权同一设备。第一条命令追加 `--out /path/to/new-device-folder` 得到本地签名的 .app。不打 IPA。
 - **TestFlight 内测**：设置 `APPLE_IOS_SIGNING_IDENTITY`、`APPLE_IOS_PROVISIONING_PROFILE` 和 `APPLE_IOS_WIDGET_PROVISIONING_PROFILE`，使用分发证书及 App Store 描述文件。第二条命令追加 `--audit-archive-only --out /path/to/new-audit-folder` 只生成验签归档。核实 Beta 容器 Production schema 后，改用 `--archive-internal-only --beta-schema-confirmed --out /path/to/new-export-folder`，仅导出带 Xcode 内测标记的 IPA。先实测 Beta 服务与私有库读写，再决定是否上传。
 - 上面两组描述文件均须已安装，可提供文件路径或 UUID。输出目录须在仓库外且尚不存在。旧 QA 仅保留为独立诊断夹具，不是新的发布渠道。
-- **受邀公测**：当前没有对外分发入口。公测权益由 Beta 服务端邀请及期限决定，不能把仅限内测的 IPA 用于外部测试。
+- **受邀公测**：仅本机显式使用 `--archive-invited-beta --beta-schema-confirmed --out /path/to/new-invited-folder`，仍须指定 `--version` 和未占用的 `--build`。沿用同一 Full Beta 服务、分发证书、专用容器和验签流程，只改变 Xcode 导出受众；输出 `InvitedBeta`，不得用内测专用 IPA 或正式包替代。不自动上传、提审、发信或开放注册。
 - **正式包**：仅在确认正式发布计划后，按 [发布流程](client-release.md) 使用 `scripts/build-ios-testflight.sh --app-store`。该脚本仅用于 App Store 正式包。
+
+### 首轮受邀公测
+
+1. 仅国际区 Beta。先核实保留的内测账号，按独立服务端公测手册完成备份、迁移、受邀注册及并发限额验收。仅开启精确邮箱名单，不开放自由注册。每个受邀账号主动领取后为 5 GB（十进制密文字节），下载不设总流量上限，安全限流不变。新领配置为 30 天，试用结束后 7 天只读导出；已有期限不重置。
+2. 在隔离测试账号上验证：非受邀邮箱、未受邀历史账号和未获邀 Apple 隐藏邮箱不能建号或登录；受邀用户用登记邮箱验证，首次领取前不分配空间，领取后验证上传、下载、超额拒绝和加密导出。没有账号也能本地阅读。审核所需的专用账号应提前登记，不给内部购买权限。
+3. 核对 IPA 摘要和 Beta 服务后单独确认上传，创建 TestFlight 外部测试组、填写测试说明及审核资料，单独确认提交 Beta 审核。通过后按受邀邮箱定向邀请，不创建公开链接。Apple 的安装邀请不授予应用内资格，邮箱清单和审核凭据不入库。50 个名额按服务端累计登记账号数计算，需为普通受邀审核账号预留名额。
+
+### 外测资料草稿（不自动发送）
+
+- **测试说明**：Libzora 是一款可离线使用的电子书阅读器。可导入自己的 EPUB、PDF，使用系统语音听书、记录批注并管理书库。无需注册即可体验本地阅读；官方云仅面向受邀测试账号。
+- **测试重点**：请验证导入与排版、后台听书与控制中心、离线章节缓存，以及换设备后的同步。遇到异常请通过 TestFlight 反馈，附设备型号、系统版本和复现步骤，遮盖个人信息。请勿发送书籍正文、密码或同步密钥。
+- **审核说明**：Local reading works without signing in. Import a non-sensitive EPUB or PDF from Files. For account features, use the supplied review account; general sign-up is invitation-only. Cloud storage is part of the time-limited beta, not a purchase. Use sample data only and retain your own sync key. Please do not reset the shared review account.
+- **提交前另行填写**：审核联系人及电话、专用审核账号，仅在 App Store Connect 的对应私密字段填写。反馈邮箱和隐私链接核实后可沿用官网支持地址与隐私政策。不要在公开测试说明中放入账号信息。
 
 ## 3. 出口加密合规（Export Compliance）
 

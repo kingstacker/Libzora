@@ -24,10 +24,10 @@ VERIFY = runpy.run_path(str(HERE / "verify-ios-ipa.py"))
 CONTAINER = "iCloud.com.kingstacker.libzora.beta"
 
 
-def export_options(profile: dict) -> dict:
+def export_options(profile: dict, *, invited: bool = False) -> dict:
     return {
         "destination": "export", "method": "app-store-connect",
-        "manageAppVersionAndBuildNumber": False, "testFlightInternalTestingOnly": True,
+        "manageAppVersionAndBuildNumber": False, "testFlightInternalTestingOnly": not invited,
         "signingStyle": "manual", "signingCertificate": "Apple Distribution",
         "teamID": profile["team_id"], "uploadSymbols": False,
         "iCloudContainerEnvironment": "Production",
@@ -38,13 +38,15 @@ def export_options(profile: dict) -> dict:
     }
 
 
-def check_app(app: Path, version: str, build: str, *, exported: bool) -> None:
+def check_app(app: Path, version: str, build: str, *, exported: bool, invited: bool = False) -> None:
     errors = VERIFY["verify_app_bundle"](app, expect_version=version, expect_build=build, full_beta=True)
     if errors:
         raise ValueError("; ".join(errors))
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    if exported and info.get("TFInternalTestingOnly") is not True:
-        raise ValueError("Xcode did not set the internal-only TestFlight marker.")
+    # Xcode omits this key on a normal distribution export. Do not accept an
+    # internal-only IPA for the invited group, or an unmarked IPA for internal QA.
+    if exported and info.get("TFInternalTestingOnly", False) is not (not invited):
+        raise ValueError("Unexpected TestFlight audience marker in exported Beta IPA.")
 
 
 def run(*args) -> None:
@@ -115,6 +117,11 @@ def build_beta(args) -> None:
         raise ValueError("Remove upload, account, cloud and deployment overrides.")
     runpy.run_path(str(HERE / "check-beta-config.py"))["check"](ROOT)
     debug = args.debug_device
+    invited = args.archive_invited_beta
+    if invited and (debug or args.archive_internal_only or args.audit_archive_only):
+        raise ValueError("Invited TestFlight builds require a separate local export.")
+    if invited and (os.getenv("CI") or os.getenv("GITHUB_ACTIONS")):
+        raise ValueError("Invited TestFlight export requires the local signing Mac.")
     if debug and args.beta_schema_confirmed:
         raise ValueError("TestFlight schema confirmation is not a device-build option.")
     props = [
@@ -128,14 +135,14 @@ def build_beta(args) -> None:
         "-p:BuildIpa=false", "-nodeReuse:false",
         f"-p:ApplicationDisplayVersion={args.version}", f"-p:ApplicationVersion={args.build}",
     ]
-    if not args.archive_internal_only and not args.audit_archive_only and not (debug and args.out):
+    if not (args.archive_internal_only or invited or args.audit_archive_only or (debug and args.out)):
         if args.out:
             raise ValueError("Choose an explicit build mode with --out.")
         run("dotnet", "msbuild", PROJECT, *props, "-p:EnableCodeSigning=false", "-t:ValidateFullBeta")
         print("Unsigned policy check only. No signing, archive, export or upload.")
         return
 
-    if not args.out or (args.archive_internal_only and not args.beta_schema_confirmed):
+    if not args.out or ((args.archive_internal_only or invited) and not args.beta_schema_confirmed):
         raise ValueError("Require a new --out directory and explicit --beta-schema-confirmed before archiving.")
     if not debug:
         VERIFY["configured_export_code"]()
@@ -161,7 +168,7 @@ def build_beta(args) -> None:
 
     output.mkdir(mode=0o700, parents=True)
     archive = output / f"Libzora-Beta-{args.build}.xcarchive"
-    export = output / "InternalOnly"
+    export = output / ("InvitedBeta" if invited else "InternalOnly")
     options = output / "ExportOptions.plist"
     run("dotnet", "restore", PROJECT, *props)
     signing = ["-p:EnableCodeSigning=true", f"-p:CodesignKey={identity}",
@@ -184,14 +191,14 @@ def build_beta(args) -> None:
     if args.audit_archive_only:
         print("Local archive checks passed. No export, no upload, no claim of service or schema readiness.")
         return
-    options.write_bytes(plistlib.dumps(export_options(profile)))
+    options.write_bytes(plistlib.dumps(export_options(profile, invited=invited)))
     run("xcodebuild", "-exportArchive", "-archivePath", archive, "-exportPath", export, "-exportOptionsPlist", options)
     packages = list(export.glob("*.ipa"))
     if len(packages) != 1:
-        raise ValueError("Expected exactly one local internal-only export.")
+        raise ValueError("Expected exactly one local TestFlight export.")
     ipa = packages[0]
     with tempfile.TemporaryDirectory() as tmp:
-        check_app(VERIFY["_find_app_in_ipa"](ipa, Path(tmp)), args.version, args.build, exported=True)
+        check_app(VERIFY["_find_app_in_ipa"](ipa, Path(tmp)), args.version, args.build, exported=True, invited=invited)
     run("dotnet", "run", "--file", HERE / "verify-third-party.cs", "--", "--repository", ROOT,
         "--assets", APP / "obj/project.assets.json",
         "--resources", APP / "obj/Release/net10.0-ios/ios-arm64/third-party-resources.map",
@@ -200,7 +207,8 @@ def build_beta(args) -> None:
     with ipa.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024**2), b""):
             digest.update(chunk)
-    print(f"Verified local TestFlight internal-only Beta: {ipa.name} SHA-256 {digest.hexdigest()}. No upload.")
+    audience = "invited" if invited else "internal-only"
+    print(f"Verified local TestFlight {audience} Beta: {ipa.name} SHA-256 {digest.hexdigest()}. No upload.")
 
 
 if __name__ == "__main__":
@@ -211,6 +219,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--debug-device", action="store_true", help="Local development Beta. Without --out, only check policy.")
     mode.add_argument("--archive-internal-only", action="store_true")
+    mode.add_argument("--archive-invited-beta", action="store_true",
+                      help="Local Full Beta IPA eligible for external TestFlight review. No upload or invitation.")
     mode.add_argument("--audit-archive-only", action="store_true", help="Verify only a local signed archive, without exporting.")
     parser.add_argument("--beta-schema-confirmed", action="store_true")
     parser.add_argument("--out", type=Path)

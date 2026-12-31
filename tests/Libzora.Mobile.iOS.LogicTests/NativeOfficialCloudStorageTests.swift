@@ -39,7 +39,12 @@ import Foundation
         """
         let pending = try JSONDecoder().decode(NativeOfficialCloudStorage.self, from: Data(offerJSON.utf8))
         precondition(pending.betaDisplay(at: checked) == .unclaimed)
-        precondition(pending.trial(at: checked, checkedAt: checked, eligible: true, activeMembership: false) == .offer(bytes: 500_000_000))
+        precondition(pending.trial(at: checked, checkedAt: checked, eligible: true, activeMembership: false) == .unavailable)
+        let invitedJSON = offerJSON.replacingOccurrences(of: "\"trialDays\":12", with: "\"trialDays\":30,\"trialOfferQuotaBytes\":5000000000")
+        let invited = try JSONDecoder().decode(NativeOfficialCloudStorage.self, from: Data(invitedJSON.utf8))
+        precondition(invited.trial(at: checked, checkedAt: checked, eligible: true, activeMembership: false) == .offer(bytes: 5_000_000_000))
+        precondition(invited.syncDeadline(at: checked, checkedAt: checked) == nil)
+        precondition(invited.trial(at: time(101), checkedAt: checked, eligible: true, activeMembership: false) == .unavailable)
         let days = NativeOfficialCloudStorage.displayedTrialDays
         precondition(days(nil, false, nil, checked) == 7)
         precondition(days(5, false, nil, checked) == 5)

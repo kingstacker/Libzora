@@ -12,6 +12,7 @@ public sealed partial class AccountService
     // Called under the session lock; observers must not re-enter AccountService.
     public event Action<AccountChangeScope, OfficialCloudStorageStatus>? OfficialCloudChecked;
     private const long FullBetaCloudQuotaBytes = 500_000_000;
+    private const long InvitedBetaOfferBytes = 5_000_000_000;
     private static readonly OfficialCloudStorageStatus CloudNotApplicable = new(OfficialCloudStorageState.NotApplicable);
     private static readonly OfficialCloudStorageStatus CloudUnavailable = new(OfficialCloudStorageState.Unavailable);
     internal bool OfficialCloudProductConfigured => _officialCloudProduct;
@@ -308,8 +309,12 @@ public sealed partial class AccountService
         bool allowProduct, bool sandbox)
     {
         var trialEnabled = reply.TrialEnabled == true;
+        // This is a preview, never a storage grant. Only an unclaimed invitation can
+        // advertise the larger Beta offer. StoreKit sandbox caps are independent.
+        var invitedOffer = reply is { BetaState: "unclaimed", TrialOfferQuotaBytes: InvitedBetaOfferBytes,
+            QuotaBytes: 0, Plan: null, HasHistory: false };
         var trialOffer = allowProduct && trialEnabled && reply.TrialOfferQuotaBytes is > 0 &&
-            (!sandbox || reply.TrialOfferQuotaBytes <= FullBetaCloudQuotaBytes) ? reply.TrialOfferQuotaBytes : null;
+            (!sandbox || reply.TrialOfferQuotaBytes <= FullBetaCloudQuotaBytes || invitedOffer) ? reply.TrialOfferQuotaBytes : null;
         var configuredQuotas = allowProduct && reply.PaidPlanQuotas is { Count: 2 } limits &&
             limits.TryGetValue("cloud", out var basic) && limits.TryGetValue("cloud_plus", out var plus) &&
             basic > 0 && plus > 0 && (!sandbox || basic <= FullBetaCloudQuotaBytes && plus <= FullBetaCloudQuotaBytes)
@@ -390,7 +395,7 @@ internal sealed record OfficialCloudStorageReply(
     JsonElement? SubscriptionAutoRenew = null, JsonElement? SubscriptionInGracePeriod = null,
     JsonElement? SubscriptionInBillingRetry = null, JsonElement? Usage = null, bool? NeverExpires = null,
     long? SyncGeneration = null, OfficialCloudPrefetchedSnapshotReply[]? DeviceSnapshots = null, int? SafeReclamationVersion = null,
-    int? DeltaProtocol = null, long? DeltaCursor = null, long RestoreEpoch = 0);
+    int? DeltaProtocol = null, long? DeltaCursor = null, long RestoreEpoch = 0, string? BetaState = null);
 
 internal sealed record OfficialCloudPrefetchedSnapshotReply(
     string? Key, long? Bytes, DateTimeOffset? ModifiedAt, string? ETag, string? ReadUrl = null);

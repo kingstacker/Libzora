@@ -46,8 +46,12 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     private var cloudObservation: NativeOfficialCloudStorageObservation? {
         membershipReads.officialObservation(for: membershipReadKey)
     }
+    private var showPaidPlans: Bool {
+        !fullBeta || cloudObservation?.value.betaDisplay(at: .now) == .internalAccount
+    }
     private var officialCloudPlans: [NativeMembershipPlan] {
-        NativeCloudStoreKitProduct.catalog(region: store.account?.region)
+        guard showPaidPlans else { return [] }
+        return NativeCloudStoreKitProduct.catalog(region: store.account?.region)
             .compactMap { NativeMembershipPlan(rawValue: $0.plan) }
     }
 
@@ -148,9 +152,9 @@ struct NativeMembershipSections<MiddleSections: View>: View {
            case .capacity = obs.value.display(at: now, checkedAt: obs.receivedAt, accountPresentation: true) {
             switch obs.value.plan {
             case "cloud":
-                return (NativeMembershipPlan.cloud.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud"))
+                return (showPaidPlans ? NativeMembershipPlan.cloud.title(locale: NativeLocalization.locale) : L("官方云空间"), NativeTheme.planAccent("cloud"))
             case "cloud_plus":
-                return (NativeMembershipPlan.cloudPlus.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud_plus"))
+                return (showPaidPlans ? NativeMembershipPlan.cloudPlus.title(locale: NativeLocalization.locale) : L("官方云空间"), NativeTheme.planAccent("cloud_plus"))
             default: break
             }
         }
@@ -200,6 +204,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                 TimelineView(.explicit(cloudRedrawDates)) { context in
                     NativeMembershipCards(currentPlan: confirmedCurrentPlan(at: max(.now, context.date)), cloudPlans: officialCloudPlans,
                         activeCloudProduct: activeCloudProduct(at: max(.now, context.date)),
+                        showPaidPlans: showPaidPlans, trialDays: displayedDays ?? verifiedMember?.trialDays,
                         ownsLifetime: verifiedMember?.appleStoreKitLifetime == true
                             || verifiedMember?.manualLifetime == true || currentPlan == .lifetime,
                         trialPreviouslyUsed: verifiedMember?.claimedTrialEnd.map { $0 <= presentationTime } == true,
@@ -243,6 +248,9 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                         NativeAccountCloudQuotaRow(summary: activeQuota, trialExpiresAt: trialExpiry,
                             usage: observation.value.periodUsage(at: presentationTime, checkedAt: observation.receivedAt))
                     }
+                } else if fullBeta, case .readOnly(let end) = observation.value.betaDisplay(at: presentationTime),
+                          retention == nil {
+                    Section(L("官方云空间")) { exportBetaButton(until: end, scope: scope) }
                 } else if let retention {
                     Section(L("官方云空间")) {
                         retentionAccess(retention, scope: scope, usedBytes: observation.value.retainedUsedBytes(at: presentationTime))
@@ -454,10 +462,15 @@ struct NativeMembershipSections<MiddleSections: View>: View {
     }
 
     private func planDetail(_ plan: NativeMembershipPlan) -> some View {
-        let lifetimeScope = plan == .lifetime && store.syncPurchaseEnabled && !signingOut ? store.account?.scope : nil
-        return NativeMembershipPlanDetail(plan: plan) {
+        let lifetimeScope = plan == .lifetime && showPaidPlans && paidCatalogAvailable
+            && store.syncPurchaseEnabled && !signingOut ? store.account?.scope : nil
+        let trialBytes = cloudObservation.flatMap {
+            $0.value.trial(at: .now, checkedAt: $0.receivedAt, eligible: claimableTrialScope != nil,
+                           activeMembership: currentPlan == .trial, accountPresentation: true).capacity
+        }
+        return NativeMembershipPlanDetail(plan: plan, trialBytes: trialBytes) {
             if let product = plan.cloudProduct, officialCloudPlans.contains(plan), let scope = cloudScope {
-                let authorized = !signingOut && fullBeta
+                let authorized = !signingOut && fullBeta && paidCatalogAvailable
                 let showExistingRestore = !signingOut && fullBeta && store.cloudPurchase.restorePresentation(for: scope)
                 let pending = upgradeDeadline(at: max(.now, cloudPresentationClock)) != nil
                 let confirmedCloud = activeCloudProduct(at: .now)

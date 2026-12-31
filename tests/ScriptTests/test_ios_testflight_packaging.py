@@ -94,6 +94,41 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
         self.assertEqual(["iCloud.com.kingstacker.libzora"],
             list(plistlib.loads((root / "Info.ICloud.plist").read_bytes())["NSUbiquitousContainers"]))
 
+    def test_invited_export_changes_only_audience_and_checks_final_ipa(self):
+        profile = {"app_uuid": "app", "widget_uuid": "widget", "team_id": "team"}
+        internal = BETA.export_options(profile)
+        invited = BETA.export_options(profile, invited=True)
+        self.assertEqual(invited, dict(internal, testFlightInternalTestingOnly=False))
+        self.assertEqual(invited["destination"], "export")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(BETA.VERIFY, {"verify_app_bundle": lambda *a, **kw: []}):
+            app = Path(tmp)
+            for marker in (None, False, True, "false"):
+                info = {} if marker is None else {"TFInternalTestingOnly": marker}
+                (app / "Info.plist").write_bytes(plistlib.dumps(info))
+                for external in (False, True):
+                    with self.subTest(marker=marker, external=external):
+                        if (marker is True and not external) or (external and (marker is None or marker is False)):
+                            BETA.check_app(app, "1.1.9", "68", exported=True, invited=external)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "audience"):
+                                BETA.check_app(app, "1.1.9", "68", exported=True, invited=external)
+
+    def test_invited_export_cannot_mix_modes_or_skip_schema_confirmation(self):
+        args = argparse.Namespace(version="1.1.9", build="68", out=Path("unused"), debug_device=False,
+            archive_internal_only=False, archive_invited_beta=True, audit_archive_only=False, beta_schema_confirmed=False)
+        with patch.dict(BETA.os.environ, {}, clear=True), patch.object(BETA, "run") as run:
+            with self.assertRaisesRegex(ValueError, "beta-schema-confirmed"):
+                BETA.build_beta(args)
+            args.beta_schema_confirmed = True
+            args.archive_internal_only = True
+            with self.assertRaisesRegex(ValueError, "separate"):
+                BETA.build_beta(args)
+            args.archive_internal_only = False
+            BETA.os.environ["CI"] = "1"
+            with self.assertRaisesRegex(ValueError, "local signing Mac"):
+                BETA.build_beta(args)
+            run.assert_not_called()
+
     def test_development_profiles_require_matching_devices_and_explicit_beta(self):
         with self.assertRaisesRegex(ValueError, "registered device"):
             BETA.development_profiles(self.app_profile, self.widget_profile)
@@ -121,7 +156,7 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
     def test_device_and_testflight_use_the_same_full_beta_route_not_the_same_apple_environment(self):
         for debug, configuration, environment in [(True, "Debug", "Development"), (False, "Release", "Production")]:
             args = argparse.Namespace(version="1.0.1", build="42", out=None, debug_device=debug,
-                archive_internal_only=False, audit_archive_only=False, beta_schema_confirmed=False)
+                archive_internal_only=False, archive_invited_beta=False, audit_archive_only=False, beta_schema_confirmed=False)
             with patch.dict(BETA.os.environ, {}, clear=True), patch.object(BETA, "run") as run:
                 BETA.build_beta(args)
                 run.assert_called_once()

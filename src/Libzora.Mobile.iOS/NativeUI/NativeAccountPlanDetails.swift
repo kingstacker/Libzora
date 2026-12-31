@@ -43,10 +43,12 @@ enum NativeMembershipPlan: String, CaseIterable, Identifiable {
         }
     }
 
-    func cardTitle(locale: Locale) -> String {
+    func cardTitle(locale: Locale, trialDays: Int?) -> String {
         switch self {
         case .free: return L("免费")
-        case .trial: return L("{0} 天试用", 7)
+        case .trial:
+            guard let trialDays, (1...30).contains(trialDays) else { return L("免费试用") }
+            return L("{0} 天试用", trialDays)
         case .lifetime, .cloud, .cloudPlus: return title(locale: locale)
         }
     }
@@ -90,10 +92,12 @@ extension NativeCloudStoreKitProduct {
 struct NativeMembershipPlanDetail<Actions: View>: View {
     @Environment(\.locale) private var uiLocale
     let plan: NativeMembershipPlan
+    let trialBytes: Int64?
     let actions: Actions
 
-    init(plan: NativeMembershipPlan, @ViewBuilder actions: () -> Actions) {
+    init(plan: NativeMembershipPlan, trialBytes: Int64?, @ViewBuilder actions: () -> Actions) {
         self.plan = plan
+        self.trialBytes = trialBytes
         self.actions = actions()
     }
 
@@ -150,8 +154,10 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
                 }
             } else if plan == .trial {
                 Section(L("方案权益")) {
-                    benefit(L("{0} 官方云空间", NativeOfficialCloudStorage.formatBytes(NativeOfficialCloudStorage.trialOfferBytes, locale: uiLocale)), id: "officialCloudStorage")
-                    benefit(L("使用 Libzora 官方云进行多端同步"), id: "officialCloudSync")
+                    if let trialBytes {
+                        benefit(L("{0} 官方云空间", NativeOfficialCloudStorage.formatBytes(trialBytes, locale: uiLocale)), id: "officialCloudStorage")
+                        benefit(L("使用 Libzora 官方云进行多端同步"), id: "officialCloudSync")
+                    }
                     benefit(L("试用期内包含 Pro 功能"), id: "trialIncludesPro")
                 }
             } else {
@@ -199,7 +205,7 @@ struct NativeMembershipPlanDetail<Actions: View>: View {
 
 extension NativeMembershipPlanDetail where Actions == EmptyView {
     init(plan: NativeMembershipPlan) {
-        self.init(plan: plan) { EmptyView() }
+        self.init(plan: plan, trialBytes: nil) { EmptyView() }
     }
 }
 

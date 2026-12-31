@@ -47,6 +47,34 @@ public sealed class OfficialCloudStorageTests : IDisposable
         else Assert.Null(result.Usage);
     }
 
+    [Theory]
+    [InlineData("unclaimed", 5_000_000_000L, true)]
+    [InlineData("unclaimed", 5_000_000_001L, false)]
+    [InlineData("internal", 5_000_000_000L, false)]
+    [InlineData(null, 5_000_000_000L, false)]
+    [InlineData("internal", 500_000_000L, true)]
+    public async Task BetaOfferIsDisplayOnlyAndNeverRaisesStoreKitCaps(string? betaState, long bytes, bool show)
+    {
+        using var handler = new AccountHttpHandler { OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { version = 1, quotaBytes = 0, usedBytes = 0, pendingBytes = 0,
+                hasHistory = false, trialEnabled = true, betaState, trialOfferQuotaBytes = bytes,
+                paidPlanQuotas = new { cloud = 5_000_000_000L, cloud_plus = 5_000_000_000L } })
+        }) };
+        using var client = new HttpClient(handler);
+        var origin = OfficialCloudEndpoints.Control(true);
+        using var accounts = new AccountService(new(_path), new Protector(), client,
+            dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,
+            officialCloudProduct: true, officialCloudProductSandbox: true);
+        await accounts.SignInAsync(origin, "offline_fixture_reader", AccountHttpHandler.TestPassword);
+        var result = await accounts.GetOfficialCloudStorageAsync();
+        Assert.Equal(show ? bytes : (long?)null, result.TrialOfferQuotaBytes);
+        Assert.Equal(OfficialCloudStorageState.NotEnrolled, result.State);
+        Assert.Equal(0L, result.QuotaBytes);
+        Assert.False(result.SyncAvailable);
+        Assert.Null(result.PaidPlanQuotas);
+    }
+
     [Fact]
     public async Task NonExpiringCloudPlanRequiresExplicitFlagAndSupportsPeriodUsage()
     {

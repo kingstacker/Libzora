@@ -9,12 +9,16 @@ struct NativeMembershipCards: View {
     let currentPlan: NativeMembershipPlan?
     let cloudPlans: [NativeMembershipPlan]
     let activeCloudProduct: NativeCloudStoreKitProduct?
+    var showPaidPlans = true
+    var trialDays: Int?
     var ownsLifetime = false
     var trialPreviouslyUsed = false
     var cloudUpgradePending = false
     let select: (NativeMembershipPlan) -> Void
 
-    private var plans: [NativeMembershipPlan] { NativeMembershipPlan.basePlans + cloudPlans }
+    private var plans: [NativeMembershipPlan] {
+        showPaidPlans ? NativeMembershipPlan.basePlans + cloudPlans : (ownsLifetime ? NativeMembershipPlan.basePlans : [.free, .trial])
+    }
     private var companionPlans: [NativeMembershipPlan] { plans.filter { $0.presentation == .compact } }
 
     var body: some View {
@@ -62,7 +66,7 @@ struct NativeMembershipCards: View {
     }
 
     private func card(_ plan: NativeMembershipPlan) -> some View {
-        let title = plan.cardTitle(locale: uiLocale)
+        let title = plan.cardTitle(locale: uiLocale, trialDays: trialDays)
         let current = activeCloudProduct.map { plan.cloudProduct == $0 } ?? (currentPlan == plan)
         let badge = current ? L("当前方案") :
             plan == .lifetime && ownsLifetime ? L("已购") :
@@ -200,7 +204,7 @@ private struct NativeMembershipPlanCard: View {
         return VStack(alignment: .leading, spacing: 5) {
             VStack(alignment: .leading, spacing: 4) {
                 ZStack(alignment: .topLeading) {
-                    ForEach(candidates) { compactTitle($0.cardTitle(locale: uiLocale)) }
+                    ForEach(candidates) { compactTitle($0.cardTitle(locale: uiLocale, trialDays: 30)) }
                 }
                 ZStack(alignment: .topLeading) {
                     ForEach(statuses.indices, id: \.self) { currentBadge(statuses[$0]) }

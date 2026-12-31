@@ -7,20 +7,24 @@ namespace Libzora.Mobile.Tests;
 public sealed class NativeOfficialCloudStorageBridgeTests
 {
     [Theory]
-    [InlineData(500_000_000L, 500_000_000L, 14)]
-    [InlineData(5_000_000_000L, 20_000_000_000L, 7)]
-    public void SerializesServerQuotaDictionaryInNativeBridgeWithoutReflection(long basic, long plus, int days)
+    [InlineData(500_000_000L, 500_000_000L, 14, 500_000_000L, "internal")]
+    [InlineData(500_000_000L, 500_000_000L, 30, 5_000_000_000L, "unclaimed")]
+    [InlineData(5_000_000_000L, 20_000_000_000L, 7, 500_000_000L, null)]
+    public void SerializesServerQuotaDictionaryInNativeBridgeWithoutReflection(long basic, long plus, int days,
+        long trialOffer, string? betaState)
     {
         // The official cloud status handler returns a dictionary of boxed
         // values. Exercise the shipping, source-generated serializer, not a
         // desktop JsonSerializerOptions fallback.
         var payload = Data(("state", "notEnrolled"), ("quotaBytes", 0L),
-            ("trialDays", days), ("trialOfferQuotaBytes", 500_000_000L),
+            ("trialDays", days), ("trialOfferQuotaBytes", trialOffer), ("betaState", betaState),
             ("paidPlanQuotas", new Dictionary<string, long> { ["cloud"] = basic, ["cloud_plus"] = plus }));
         using var doc = JsonDocument.Parse(Serialize(payload));
         var actual = doc.RootElement;
         Assert.Equal(days, actual.GetProperty("trialDays").GetInt32());
-        Assert.Equal(500_000_000L, actual.GetProperty("trialOfferQuotaBytes").GetInt64());
+        Assert.Equal(trialOffer, actual.GetProperty("trialOfferQuotaBytes").GetInt64());
+        if (betaState is not null) Assert.Equal(betaState, actual.GetProperty("betaState").GetString());
+        Assert.Equal(0L, actual.GetProperty("quotaBytes").GetInt64());
         Assert.Equal(basic, actual.GetProperty("paidPlanQuotas").GetProperty("cloud").GetInt64());
         Assert.Equal(plus, actual.GetProperty("paidPlanQuotas").GetProperty("cloud_plus").GetInt64());
     }

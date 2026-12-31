@@ -24,8 +24,7 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
         }
     }
 
-    /// Version 1's additive trial capability identifies the fixed half-GB
-    /// offer. Active quota and usage are always read from the account reply.
+    /// Legacy standard offers only. Invited Beta quota must come from the server.
     static let trialOfferBytes: Int64 = 500_000_000
     static let internationalRegion = 1
 
@@ -364,7 +363,9 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
             // A locally timed-out active snapshot cannot become a fresh offer.
             guard state != .available, eligible, trialEnabled == true, let sessionEnd = Self.date(sessionExpiresAtMs),
                   sessionEnd > now else { return fallback }
-            let bytes = trialOfferQuotaBytes.flatMap { $0 > 0 ? $0 : nil } ?? Self.trialOfferBytes
+            let advertised = trialOfferQuotaBytes.flatMap { $0 > 0 ? $0 : nil }
+            if betaState == "unclaimed" && advertised == nil { return .unavailable }
+            let bytes = advertised ?? Self.trialOfferBytes
             return .offer(bytes: bytes)
         case .disabled, .unavailable, .stale, .notApplicable:
             return fallback

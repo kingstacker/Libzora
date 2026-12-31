@@ -565,17 +565,20 @@ internal sealed partial class CellFactory
     public bool TrySplitWordForClosingMark(LayoutCell cell, float width, bool allowHyphenation,
         bool preferLatinFont, out LayoutCell head, out LayoutCell tail)
     {
-        if (allowHyphenation && TrySplitForHyphenation(cell, width, out head, out tail, preferLatinFont))
-            return true;
-
         head = tail = cell;
         if (cell.Style.NoWrap || cell.RubyAnnotation is not null || cell.ContinuesRubyBase
             || cell.SyntheticHyphen || cell.TextStart < 0 || cell.Text.Length != cell.TextLength)
             return false;
 
+        // A dotted host should wrap after a separator without adding a hyphen.
+        var dotted = cell.IsLatinWord && cell.Text.IndexOf('.') != cell.Text.LastIndexOf('.');
+        if (!dotted && allowHyphenation && TrySplitForHyphenation(cell, width, out head, out tail, preferLatinFont))
+            return true;
+
         // Keep at least one source grapheme with the closing mark, even when
         // there is no legal syllable break short enough to leave it room.
         var boundaries = StringInfo.ParseCombiningCharacters(cell.Text);
+        if (dotted) boundaries = boundaries.OrderBy(i => i > 0 && cell.Text[i - 1] == '.').ToArray();
         for (var i = boundaries.Length - 1; i > 0; i--)
         {
             var split = boundaries[i];

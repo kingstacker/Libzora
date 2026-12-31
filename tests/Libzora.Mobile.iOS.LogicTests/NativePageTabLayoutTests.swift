@@ -15,12 +15,22 @@ struct NativePageTabLayoutTests {
                                 mode: mode, collapsed: collapsed, margin: margin, top: 44, bottom: 76)
         }
         func countdown(mode: Int = 0, chrome: Bool = false, touching: Bool = false, scrolling: Bool = false,
-                       assisted: Bool = false, revision: Int = 0) -> NativePageTabAutoCollapse? {
+                       assisted: Bool = false, revision: Int = 0, margin: CGFloat = 24) -> NativePageTabAutoCollapse? {
             NativePageTabAutoCollapse(mode: mode, chrome: chrome, touching: touching, scrolling: scrolling,
-                                      assisted: assisted, revision: revision)
+                                      assisted: assisted, revision: revision, margin: margin)
         }
-        check(NativePageTabAutoCollapse.delayNanoseconds == 4_000_000_000 && countdown() != nil,
-              "An idle automatic rail retracts after four seconds")
+        check(countdown(margin: 30)?.delayNanoseconds == 4_000_000_000
+              && countdown()?.delayNanoseconds == 1_500_000_000,
+              "Retract sooner only if a title cannot fit inside the margin")
+        for margin: CGFloat in [16, 20, 24, 36] {
+            for mode in [0, 2] {
+                let strip = layout(2, mode: mode, collapsed: true, margin: margin)!
+                check(strip.paperWidth > 0 && strip.tipWidth(current: true) > 0
+                      && strip.paperWidth + strip.tipWidth(current: true) <= margin - 4
+                      && strip.frame == layout(2, margin: margin)?.frame,
+                      "The strip and marker fit without moving the touch target")
+            }
+        }
         check(countdown(chrome: true) == nil && countdown(assisted: true) == nil,
               "Chrome, VoiceOver and Switch Control keep automatic titles expanded")
         check(countdown(touching: true) == nil && countdown(scrolling: true) == nil,

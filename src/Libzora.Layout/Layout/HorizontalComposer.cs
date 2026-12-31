@@ -312,7 +312,9 @@ internal sealed partial class HorizontalComposer
         {
             lines = BreakLines(cells, availWidth, effectiveIndentEm * BaseFontSize,
                 allowPageAnchor: true, continuationIndent: hangingIndent, preferLatinFont: naturalLatin,
-                dropCapWidth: dropCapWidth, dropCapLines: dropCapLines, allowHyphenation: effectiveHyphenation);
+                dropCapWidth: dropCapWidth, dropCapLines: dropCapLines, allowHyphenation: effectiveHyphenation,
+                balanceMixed: block.Justify && !_context.Options.AlignLeft && !block.Center && !block.AlignRight
+                    && !isHeading && !compactNavigationEntry);
         }
         if (compactQuote)
         {

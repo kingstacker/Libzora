@@ -18,17 +18,20 @@ struct NativePageTab: Identifiable, Decodable, Equatable {
 /// Only activity on the rail restarts the delay. Turning pages and consuming
 /// the scroll target must leave a running countdown alone.
 struct NativePageTabAutoCollapse: Equatable {
-    static let delayNanoseconds: UInt64 = 4_000_000_000
+    let delayNanoseconds: UInt64
     let revision: Int
 
-    init?(mode: Int, chrome: Bool, touching: Bool, scrolling: Bool, assisted: Bool, revision: Int) {
+    init?(mode: Int, chrome: Bool, touching: Bool, scrolling: Bool, assisted: Bool, revision: Int, margin: CGFloat) {
         guard mode == 0, !chrome, !touching, !scrolling, !assisted else { return nil }
+        // Retract sooner when even the narrowest caption intrudes into the text.
+        delayNanoseconds = margin < NativePageTabLayout.minimumTitleWidth + 2 ? 1_500_000_000 : 4_000_000_000
         self.revision = revision
     }
 }
 
 struct NativePageTabLayout {
     static let spacing: CGFloat = 6
+    static let minimumTitleWidth: CGFloat = 28
     static let speechBarFallbackHeight: CGFloat = 56
     static let speechPlayerFallbackHeight: CGFloat = 300
     static let speechBarClearance: CGFloat = 16
@@ -37,9 +40,10 @@ struct NativePageTabLayout {
     let rowHeight: CGFloat
     let paperWidth: CGFloat
     let showsTitle: Bool
+    private let markerWidth: CGFloat
     var hitWidth: CGFloat { frame.width }
     func tipWidth(current: Bool) -> CGFloat {
-        current ? min(showsTitle ? 12 : 8, hitWidth - paperWidth) : 0
+        current ? min(markerWidth, hitWidth - paperWidth) : 0
     }
 
     /// Reserves bottom space on the trailing edge so overflowing page tabs stay
@@ -80,9 +84,12 @@ struct NativePageTabLayout {
 
         // Automatic mode retracts only the paper. Keep the scroll view and
         // touch targets stationary when a finger lands on a narrow strip.
-        let titleWidth = min(34, max(28, margin - 2))
+        let titleWidth = min(34, max(Self.minimumTitleWidth, margin - 2))
         showsTitle = mode != 2 && !(mode == 0 && collapsed)
-        paperWidth = min(size.width, showsTitle ? titleWidth : 12)
+        // Fit the strip and its current-page marker inside the gutter together.
+        let stripWidth = min(20, max(0, margin - 4))
+        paperWidth = min(size.width, showsTitle ? titleWidth : stripWidth * 0.6)
+        markerWidth = showsTitle ? 12 : stripWidth * 0.4
         let width = min(size.width, max(44, titleWidth + 14))
         rowHeight = min(72, available)
         let contentHeight = CGFloat(count) * rowHeight + CGFloat(count - 1) * Self.spacing

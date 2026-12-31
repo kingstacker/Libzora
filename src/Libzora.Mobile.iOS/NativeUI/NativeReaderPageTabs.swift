@@ -48,7 +48,7 @@ struct NativeReaderPageTabs: View {
 
     var body: some View {
         let countdown = NativePageTabAutoCollapse(mode: mode, chrome: chrome, touching: touching,
-            scrolling: scrolling, assisted: voiceOver || switchControl, revision: stream.activityRevision)
+            scrolling: scrolling, assisted: voiceOver || switchControl, revision: stream.activityRevision, margin: margin)
         GeometryReader { geometry in
             if let layout = NativePageTabLayout(count: stream.tabs.count, in: geometry.size,
                     mode: mode, collapsed: countdown != nil && collapsedAt == countdown,
@@ -64,7 +64,7 @@ struct NativeReaderPageTabs: View {
                     .task(id: countdown) {
                         collapsedAt = nil
                         guard let countdown else { return }
-                        do { try await Task.sleep(nanoseconds: NativePageTabAutoCollapse.delayNanoseconds) }
+                        do { try await Task.sleep(nanoseconds: countdown.delayNanoseconds) }
                         catch { return }
                         guard !Task.isCancelled else { return }
                         collapsedAt = countdown

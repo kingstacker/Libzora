@@ -15,7 +15,7 @@ internal sealed partial class HorizontalComposer
     /// </summary>
     private List<LineBox> BreakLines(List<LayoutCell> cells, float availWidth, float firstLineIndent,
         bool allowPageAnchor = false, float continuationIndent = 0f, bool preferLatinFont = false,
-        float dropCapWidth = 0f, int dropCapLines = 0, bool allowHyphenation = true)
+        float dropCapWidth = 0f, int dropCapLines = 0, bool allowHyphenation = true, bool balanceMixed = false)
     {
         var lines = new List<LineBox>();
         var line = new LineBox { FloatLeftInset = dropCapLines > 0 ? dropCapWidth : 0f };
@@ -96,6 +96,15 @@ internal sealed partial class HorizontalComposer
                         if (line.Cells[^1].IsSpace && !line.Cells[^1].Style.PreserveWhitespace) line.RemoveLast();
                         if (line.Cells.Count > 0)
                         {
+                            if (balanceMixed && keepLatinWords)
+                            {
+                                line.BeforeMixedToken = true;
+                                if (lines.Count > 0)
+                                {
+                                    var previous = lines[^1];
+                                    line.BalanceWith(previous, EffectiveAvailWidth(previous), lineAvail, BaseFontSize);
+                                }
+                            }
                             lines.Add(line);
                             line = MakeNextLine();
                             lineAvail = EffectiveAvailWidth(line);
@@ -262,15 +271,25 @@ internal sealed partial class HorizontalComposer
 
                 // Recheck the moved word together with its following marks.
                 // The first split may have used the old line's remaining room.
-                if (pulled.Count > 0 && (pulled[0].IsLatinWord || IsNumber(pulled[0]))
-                    && !KeepCellsTogether(pulled[0], pulled.Count > 1 ? pulled[1] : cell))
+                // Opening brackets can have moved with the word. Count their
+                // width on the first fragment only; the tail keeps the closers.
+                var word = 0;
+                var prefixWidth = 0f;
+                while (word < pulled.Count && IsOpeningMark(pulled[word]))
+                    prefixWidth += pulled[word++].Advance;
+                if (word < pulled.Count && (pulled[word].IsLatinWord || IsNumber(pulled[word]))
+                    && !KeepCellsTogether(pulled[word], pulled.Count > word + 1 ? pulled[word + 1] : cell))
                 {
-                    var suffixWidth = pulled.Skip(1).Sum(candidate => candidate.Advance)
+                    var suffixWidth = pulled.Skip(word + 1).Sum(candidate => candidate.Advance)
                         + cell.Advance - cell.TrailingLetterSpacing;
-                    while (line.Indent + pulled[0].Advance + suffixWidth > EffectiveAvailWidth(line) + 0.01f
-                        && _cells.TrySplitWordForClosingMark(pulled[0], EffectiveAvailWidth(line) - line.Indent,
+                    while (line.Indent + prefixWidth + pulled[word].Advance + suffixWidth > EffectiveAvailWidth(line) + 0.01f
+                        && _cells.TrySplitWordForClosingMark(pulled[word], EffectiveAvailWidth(line) - line.Indent - prefixWidth,
                             allowHyphenation, preferLatinFont, out var movedHead, out var movedTail))
                     {
+                        for (var i = 0; i < word; i++) line.Add(pulled[i]);
+                        pulled.RemoveRange(0, word);
+                        word = 0;
+                        prefixWidth = 0f;
                         line.Add(movedHead);
                         line.OpticalTrailingProtrusion = ComputeOpticalTrailingProtrusion(movedHead);
                         lines.Add(line);

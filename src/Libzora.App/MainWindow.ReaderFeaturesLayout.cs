@@ -227,7 +227,6 @@ public partial class MainWindow
             ReaderProseAutoScrollPanel.Opacity = baseLayout.VerticalWriting ? 0.5 : 1;
             ReaderTypographySmartOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Smart;
             ReaderTypographyOriginalOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Original;
-            ReaderTypographyCleanOption.IsChecked = baseLayout.TypographyMode == ReaderTypographyMode.Clean;
             UpdateReaderTypographyControls(baseLayout.TypographyMode);
             SelectReaderParagraphSpacing(baseLayout.ParagraphSpacing);
             SelectReaderTextAlignment(baseLayout.AlignLeft);
@@ -283,7 +282,6 @@ public partial class MainWindow
     private bool AreReaderLayoutControlsReady() =>
         ReaderTypographySmartOption is not null
         && ReaderTypographyOriginalOption is not null
-        && ReaderTypographyCleanOption is not null
         && ReaderParagraphSpacingPanel is not null
         && ReaderTextAlignmentPanel is not null
         && ReaderFontScaleSlider is not null
@@ -341,8 +339,7 @@ public partial class MainWindow
     {
         if (_suppressReaderLayoutChange || !AreReaderLayoutControlsReady()
             || sender is not RadioButton { IsChecked: true }) return;
-        var mode = sender == ReaderTypographyOriginalOption ? ReaderTypographyMode.Original :
-            sender == ReaderTypographyCleanOption ? ReaderTypographyMode.Clean : ReaderTypographyMode.Smart;
+        var mode = sender == ReaderTypographyOriginalOption ? ReaderTypographyMode.Original : ReaderTypographyMode.Smart;
         UpdateReaderTypographyControls(mode);
         ScheduleReaderLayoutApply(_readerBaseLayout with { TypographyMode = mode });
     }

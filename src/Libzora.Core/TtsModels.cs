@@ -99,6 +99,7 @@ public sealed class TtsSettings
     public int Volume { get; set; } = 100;
     public int Pitch { get; set; }
     public bool AutoAdvance { get; set; } = true;
+    public bool SystemMediaControls { get; set; } = true;
     /// <summary>
     /// When false, the local voice picker shows a short recommended list.
     /// This is deliberately not applied to online providers.
@@ -162,6 +163,7 @@ public sealed class TtsSettings
             Volume = Math.Clamp(settings.Volume, 0, 200),
             Pitch = Math.Clamp(settings.Pitch, -100, 100),
             AutoAdvance = settings.AutoAdvance,
+            SystemMediaControls = settings.SystemMediaControls,
             ShowAllVoices = settings.ShowAllVoices,
             MaxCharactersPerRequest = Math.Clamp(
                 settings.MaxCharactersPerRequest,

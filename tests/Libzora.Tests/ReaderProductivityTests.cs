@@ -157,7 +157,7 @@ public sealed class ReaderProductivityTests
             Assert.True(restored.AlignLeft);
 
             var profile = new ReaderBookLayoutProfile(bookId, fileId, true,
-                settings with { TypographyMode = ReaderTypographyMode.Clean }, new());
+                settings with { TypographyMode = (ReaderTypographyMode)2 }, new());
             await service.SaveBookLayoutProfileAsync(profile);
             var reopened = await new ReaderDataService(paths).GetBookLayoutProfileAsync(bookId, fileId);
             Assert.Equal(ReaderBookLayoutProfile.Normalize(profile), reopened);

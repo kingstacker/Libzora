@@ -432,6 +432,7 @@ internal sealed partial class IOSNativeFrontend
                 InvalidateSpeechCacheConfiguration();
                 CancelSpeechPreview();
                 var speech = await modules.Reader.TtsSettings.LoadAsync(token);
+                speech.SystemMediaControls = Flag(args, "systemMediaControls", speech.SystemMediaControls);
                 var selectFish = Text(args, "provider", IOSFishAudioSettings.EffectiveSelected ? FishAudioTtsEngine.ProviderId : TtsSettings.DefaultProvider)
                     == FishAudioTtsEngine.ProviderId;
                 var apiKey = Text(args, "apiKey", "");

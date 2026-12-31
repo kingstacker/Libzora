@@ -497,6 +497,7 @@ public partial class MainWindow
         _readerTtsResumeAfterUserNavigationTimer?.Stop();
         _readerTts.EnvironmentChanged -= ReaderTts_EnvironmentChanged;
         _readerTts.StateChanged -= ReaderTts_StateChanged;
+        _readerMediaControls?.Dispose();
         _readerTts.Dispose();
         _ttsNetworkMonitor.Dispose();
         _readerNavigationCancellation?.Dispose();

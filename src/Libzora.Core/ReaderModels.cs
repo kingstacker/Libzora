@@ -217,7 +217,7 @@ public enum ReaderTypographyMode
 {
     Smart = 0,
     Original = 1,
-    Clean = 2,
+    // Value 2 was Clean. Leave it unassigned so older books fall back to Smart.
 }
 
 public sealed record ReaderLayoutSettings(
@@ -438,6 +438,9 @@ public static class ReaderLayoutDefaults
         bool useBookOverride) =>
         Normalize(useBookOverride ? bookLayout : globalLayout);
 
+    public static ReaderTypographyMode NormalizeTypographyMode(ReaderTypographyMode mode) =>
+        mode == ReaderTypographyMode.Original ? ReaderTypographyMode.Original : ReaderTypographyMode.Smart;
+
     public static ReaderLayoutSettings Normalize(ReaderLayoutSettings settings)
     {
         var fontScale = double.IsFinite(settings.FontScale)
@@ -469,7 +472,7 @@ public static class ReaderLayoutDefaults
             settings = settings with { AutoScrollSpeed = Math.Clamp(settings.AutoScrollSpeed, 10, 200) };
         return settings with
         {
-            TypographyMode = Enum.IsDefined(settings.TypographyMode) ? settings.TypographyMode : ReaderTypographyMode.Smart,
+            TypographyMode = NormalizeTypographyMode(settings.TypographyMode),
             FontScale = fontScale,
             LineHeight = lineHeight,
             MaxWidth = maxWidth,

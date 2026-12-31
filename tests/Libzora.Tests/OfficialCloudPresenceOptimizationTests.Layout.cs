@@ -12,7 +12,7 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
         var book = Assert.Single(await device.Library.SearchAsync());
         var file = Assert.Single(book.Files);
         var profile = new ReaderBookLayoutProfile(book.Id, file.Id, true,
-            new ReaderLayoutSettings { TypographyMode = ReaderTypographyMode.Clean, ParagraphSpacing = 1.5, AlignLeft = true },
+            new ReaderLayoutSettings { TypographyMode = ReaderTypographyMode.Original, ParagraphSpacing = 1.5, AlignLeft = true },
             new ReaderAppearanceSettings { Theme = ReaderTheme.Ink });
         var captures = device.Engine.JournalCaptureCount;
         await device.Reader.SaveBookLayoutProfileAsync(profile);

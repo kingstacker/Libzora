@@ -7,7 +7,7 @@ import SwiftUI
 struct NativeReaderSpeechCache: View {
     let store: NativeStore
     let onVoice: (() -> Void)?
-    let onStarted: (String, Bool) -> Void
+    let onStarted: (String) -> Void
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -23,14 +23,14 @@ struct NativeReaderSpeechCache: View {
     @State private var localError: String?
     @State private var revision = 0
 
-    init(store: NativeStore, onVoice: (() -> Void)? = nil, onStarted: @escaping (String, Bool) -> Void) {
+    init(store: NativeStore, onVoice: (() -> Void)? = nil, onStarted: @escaping (String) -> Void) {
         self.store = store
         self.onVoice = onVoice
         self.onStarted = onStarted
     }
 
     private enum Action: Equatable {
-        case start([Int], online: Bool, configuration: String, stopPlayback: Bool, rowRetry: Bool)
+        case start([Int], online: Bool, configuration: String, stopPlayback: Bool)
         case deleteChapter(Int, title: String, configuration: String)
         case clearBook(configuration: String)
         case cancel, refresh
@@ -69,6 +69,8 @@ struct NativeReaderSpeechCache: View {
                         .accessibilityIdentifier("reader.speech.cache.loading")
                 }
             }
+            // A new list must not inherit a deep scroll offset from chapter selection.
+            .id(showCacheList)
             .onChange(of: quickSelectionTarget) { target in
                 guard let target else { return }
                 withAnimation { proxy.scrollTo(target, anchor: .center) }
@@ -77,8 +79,15 @@ struct NativeReaderSpeechCache: View {
         }
         .frame(maxWidth: .infinity)
         .background {
-            if store.isColorfulModeActive { NativeAmbientBackground() }
-            else { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }
+            if store.isColorfulModeActive {
+                GeometryReader { geometry in
+                    NativeBookDetailBackground(
+                        cover: store.readerBook.flatMap { NativeVisibleCover($0) },
+                        wide: NativeAdaptiveLayout.isWideBookDetail(viewportSize: geometry.size))
+                }
+            } else {
+                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsSelectionBar, let snapshot {
@@ -163,7 +172,11 @@ struct NativeReaderSpeechCache: View {
                 if showCacheList && !running && status.onlineEngine != true && status.chapters.contains(where: \.retryable) {
                     disclosure(status)
                 }
-                chapterList(status, chapters: showCacheList ? cacheEntries(status) : status.chapters)
+                if showCacheList, case .start = action, !status.running {
+                    ProgressView(L("正在准备章节缓存…")).frame(maxWidth: .infinity)
+                } else {
+                    chapterList(status, chapters: showCacheList ? cacheEntries(status) : status.chapters)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -514,7 +527,7 @@ struct NativeReaderSpeechCache: View {
         guard canStart(status), let id = status.configurationId, !chapters.isEmpty, chapters.count <= status.limit else { return }
         let online = status.onlineEngine == true
         let request = Action.start(chapters, online: online, configuration: id,
-                                   stopPlayback: status.requiresStop == true, rowRetry: retry)
+                                   stopPlayback: status.requiresStop == true)
         // A row's Retry button is not itself consent to send text to a provider.
         if status.requiresStop == true || (retry && online) { confirmation = request }
         else { action = request }
@@ -563,7 +576,7 @@ struct NativeReaderSpeechCache: View {
 
     private var confirmationTitle: String {
         switch confirmation {
-        case .start(_, _, _, let stop, _): return stop ? L("停止听书并缓存？") : L("重新发送并缓存？")
+        case .start(_, _, _, let stop): return stop ? L("停止听书并缓存？") : L("重新发送并缓存？")
         case .deleteChapter: return L("删除本章缓存？")
         case .clearBook: return L("清空本书所有音色缓存？")
         default: return ""
@@ -572,7 +585,7 @@ struct NativeReaderSpeechCache: View {
 
     @ViewBuilder private func confirmationMessage(_ request: Action) -> some View {
         switch request {
-        case .start(let ids, let online, _, let stop, _):
+        case .start(let ids, let online, _, let stop):
             let title = ids.count == 1 ? snapshot?.chapters.first(where: { $0.id == ids.first })?.title : nil
             Text([title, stop ? L("开始缓存所选章节将停止当前播放。") : nil, online ? onlineDisclosure : nil]
                 .compactMap { $0 }.joined(separator: "\n\n"))
@@ -591,7 +604,7 @@ struct NativeReaderSpeechCache: View {
 
     @ViewBuilder private func confirmationButtons(_ request: Action) -> some View {
         switch request {
-        case .start(_, let online, let configuration, let stop, _):
+        case .start(_, let online, let configuration, let stop):
             Button(stop ? L("停止并缓存") : L("发送并缓存")) {
                 guard let snapshot, canStart(snapshot), snapshot.configurationId == configuration,
                       (snapshot.requiresStop == true) == stop, (snapshot.onlineEngine == true) == online else { return }
@@ -673,7 +686,7 @@ struct NativeReaderSpeechCache: View {
             case .refresh:
                 await refresh()
                 return
-            case .start(let chapters, let online, let configuration, let stopPlayback, let rowRetry):
+            case .start(let chapters, let online, let configuration, let stopPlayback):
                 // This flag records the explicit send action, not privacy permission.
                 // The reader authorizes, validates and (only if confirmed) stops playback.
                 var args: [String: Any] = ["chapterIndexes": chapters, "confirmedOnline": online,
@@ -682,8 +695,10 @@ struct NativeReaderSpeechCache: View {
                 let result: NativeSpeechCacheStart = try await store.request("reader.speechCacheStart", args)
                 guard !Task.isCancelled, let id = result.startedJobId, !id.isEmpty else { return }
                 selected.removeAll()
-                onStarted(id, rowRetry)
-                if rowRetry { await refresh() }
+                batchIDs = Set(chapters)
+                showCacheList = true
+                onStarted(id)
+                await refresh()
                 return
             case .cancel:
                 value = try await store.request("reader.speechCacheCancel", timeoutNanoseconds: 10_000_000_000)

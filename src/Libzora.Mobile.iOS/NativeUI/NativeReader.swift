@@ -1342,14 +1342,10 @@ struct NativeReaderPage: View {
         case .typography: EmptyView() // Presented separately as a sheet or popover.
         case .speech: NativeSpeechSettings(store: store, close: { self.panel = nil })
         case .speechCache:
-            NativeReaderSpeechCache(store: store, onVoice: { self.panel = .speech }) { id, rowRetry in
+            NativeReaderSpeechCache(store: store, onVoice: { self.panel = .speech }) { id in
                 guard self.panel == .speechCache, !closing, session.appearanceSessionId == appearanceSessionId else { return }
                 pendingCacheJobID = id
                 speechCacheJob = nil
-                guard !rowRetry else { return }
-                if reader.chromeVisible { run("hideChrome", ["sessionId": appearanceSessionId]) }
-                speechPlayerPresented = false
-                self.panel = nil
             }
         case .assistant: NativeAssistant(
             store: store,
@@ -1558,7 +1554,7 @@ struct NativeReaderPage: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: speechPlayerPresented)
         .modifier(NativeSpeechCacheObserver(store: store, sessionID: appearanceSessionId,
-            suspended: panel != nil || closing || scenePhase != .active,
+            suspended: panel != nil || closing,
             pendingID: $pendingCacheJobID, job: $speechCacheJob))
     }
 

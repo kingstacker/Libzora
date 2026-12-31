@@ -84,6 +84,23 @@ public sealed class ReaderSpeechEntryTests(MobileUiSession session)
                     Assert.Equal(TtsPlaybackState.Playing, reader.GetNativeState().SpeechState);
                     var speech = Get<Libzora.ApplicationServices.Tts.TtsService>(reader, "_tts");
                     Assert.Equal("saved-mobile-voice", speech.Settings.Voice);
+                    var media = Assert.IsType<TtsMediaInfo>(reader.NativeSpeechMediaInfo("测试章"));
+                    Assert.Equal(book.Title, media.Title);
+                    Assert.Equal(1.3, media.Speed);
+                    reader.NativeHandleMediaCommand(media.Generation, TtsMediaCommand.Pause);
+                    Assert.True(reader.NativeSpeechMediaInfo("测试章")!.Paused);
+                    reader.NativeHandleMediaCommand(media.Generation, TtsMediaCommand.Play);
+                    Assert.False(player.IsPaused);
+                    if (!cacheWhilePlaying)
+                    {
+                        var settings = speech.Settings;
+                        settings.SystemMediaControls = false;
+                        await modules.Reader.TtsSettings.SaveAsync(settings);
+                        await reader.NativeReloadSpeechSettingsAsync();
+                        Assert.Null(reader.NativeSpeechMediaInfo("测试章"));
+                        reader.NativeHandleMediaCommand(media.Generation, TtsMediaCommand.Pause);
+                        Assert.Equal(TtsPlaybackState.Playing, speech.State);
+                    }
                     if (cacheWhilePlaying)
                     {
                         await VerifyExclusiveDownloadAsync(reader, speech);

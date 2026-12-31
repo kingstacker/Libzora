@@ -447,12 +447,7 @@ public sealed partial class ReaderDataService
         reader.GetInt32(7) != 0)
     {
         ParagraphIndent = reader.GetInt32(8) != 0,
-        TypographyMode = reader.GetInt32(9) switch
-        {
-            (int)ReaderTypographyMode.Original => ReaderTypographyMode.Original,
-            (int)ReaderTypographyMode.Clean => ReaderTypographyMode.Clean,
-            _ => ReaderTypographyMode.Smart
-        },
+        TypographyMode = ReaderLayoutDefaults.NormalizeTypographyMode((ReaderTypographyMode)reader.GetInt32(9)),
         ParagraphSpacing = reader.GetDouble(10),
         AlignLeft = reader.GetInt32(11) != 0
     };

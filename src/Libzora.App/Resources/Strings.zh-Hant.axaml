@@ -2087,7 +2087,6 @@
     <x:String x:Key="Ui.Reader.TypographyMode">排版模式</x:String>
     <x:String x:Key="Ui.Reader.TypographySmart">智慧排版</x:String>
     <x:String x:Key="Ui.Reader.TypographyOriginal">原書排版</x:String>
-    <x:String x:Key="Ui.Reader.TypographyClean">純淨排版</x:String>
     <x:String x:Key="Ui.Reader.AdvancedTypography">高級排版設定</x:String>
     <x:String x:Key="Ui.Reader.ReadingAids">閱讀輔助</x:String>
     <x:String x:Key="Ui.Auto.E39749D197606F9F">縮小頁面</x:String>
@@ -4281,4 +4280,5 @@
     <x:String x:Key="Ui.Auto.EFE66A3710DE632E">杏橙色</x:String>
     <x:String x:Key="Ui.Auto.B3EE72B23F2799ED">櫻花粉</x:String>
     <x:String x:Key="Ui.Auto.5E0CC73D7D71523A">暖灰色</x:String>
+    <x:String x:Key="Ui.Auto.BDA7495941B439A0">系統媒體控制</x:String>
 </ResourceDictionary>

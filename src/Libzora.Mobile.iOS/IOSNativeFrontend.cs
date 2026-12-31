@@ -803,7 +803,6 @@ internal sealed partial class IOSNativeFrontend
     private async Task CloseReaderAsync()
     {
         CancelSpeechPreview();
-        _nowPlaying.Clear();
         if (_reader is not { } reader) return;
         reader.NativeCancelSearch();
         await reader.PauseAsync();
@@ -811,6 +810,8 @@ internal sealed partial class IOSNativeFrontend
         _readerSurface.Content = null;
         _speechCacheProgressConfiguration = null;
         _reader = null;
+        // Clear after detach: TTS can advance while PauseAsync saves progress.
+        _nowPlaying.Clear();
         _shell.SetActiveReaderPage(null);
         _readerSessionId = null;
         _readerCancellation?.Dispose();

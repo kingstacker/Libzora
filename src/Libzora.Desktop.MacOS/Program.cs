@@ -262,6 +262,7 @@ internal static class Program
             UpdateInstaller: new MacOSAppUpdateInstaller(paths.Root),
             TtsEngine: ttsEngine,
             TtsAudioPlayer: ttsPlayer,
+            CreateTtsMediaControls: () => new MacOSTtsMediaControls(),
             Paths: paths,
             RootConfigurationDirectory: configurationDirectory,
             SyncProviders: AccountServerEndpoints.IsDesktopFixture ? SyncProviderRegistry.CreateDefault()

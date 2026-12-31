@@ -518,7 +518,9 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
         var enqueueNext = false;
         lock (_gate)
         {
-            if (!IsPaused) return;
+            if (!IsPaused || _interrupted) return;
+            // A manual resume after an interruption without ShouldResume also needs the session.
+            if (!Volatile.Read(ref _audioSessionActive)) PrepareAudioSession();
             if (_pendingUtterance is not null)
             {
                 _pauseLiveOnStart = false;
@@ -675,7 +677,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
             lock (_gate)
             {
                 _interrupted = false;
-                resume = _resumeAfterInterruption && e.Option == AVAudioSessionInterruptionOptions.ShouldResume;
+                resume = _resumeAfterInterruption && (e.Option & AVAudioSessionInterruptionOptions.ShouldResume) != 0;
                 _resumeAfterInterruption = false;
             }
             if (resume)
@@ -699,6 +701,8 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPlayer, ITtsPlaybackC
         bool wasActive;
         lock (_gate)
         {
+            // A disconnected headset must not resume on the speaker when a call ends.
+            _resumeAfterInterruption = false;
             wasActive = !IsPaused && (_player is not null || _activeLive is not null || _queuedLive is not null || _pendingUtterance is not null);
         }
         if (!wasActive) return;

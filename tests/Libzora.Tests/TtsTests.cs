@@ -4,7 +4,7 @@ using Libzora.Infrastructure;
 
 namespace Libzora.Tests;
 
-public sealed class TtsTests
+public sealed partial class TtsTests
 {
     [Fact]
     public async Task LocalEngineIgnoresLegacyOnlineProviderAndUsesSeparateWaveCache()

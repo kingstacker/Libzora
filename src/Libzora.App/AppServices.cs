@@ -35,4 +35,5 @@ public sealed record AppServices(
     string? OfficialCloudQaCacheRoot = null,
     string? OfficialCloudCacheRoot = null,
     bool UseOfficialCloudSandbox = false,
-    ILocalFileChangeStampSource? LocalFileChangeStamps = null);
+    ILocalFileChangeStampSource? LocalFileChangeStamps = null,
+    Func<ITtsMediaControls>? CreateTtsMediaControls = null);

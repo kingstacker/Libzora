@@ -256,6 +256,7 @@ public sealed partial class TtsService : IDisposable
             }
             isSelection = _isSelectionPlayback;
             _state = state;
+            if (state == TtsPlaybackState.Playing) _mediaPlaybackGeneration = _generation;
             _message = message;
             _segmentIndex = segmentIndex;
             _segmentCount = segmentCount;

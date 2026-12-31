@@ -164,7 +164,6 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         var store = new AppSettingsStore(scope.Paths);
         var smart = scope.Get<RadioButton>("ReaderTypographySmartOption");
         var original = scope.Get<RadioButton>("ReaderTypographyOriginalOption");
-        var clean = scope.Get<RadioButton>("ReaderTypographyCleanOption");
         Assert.True(smart.IsChecked);
         scope.Get<Expander>("ReaderAdvancedTypographyExpander").IsExpanded = true;
         await Task.Delay(260);
@@ -204,12 +203,12 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         Assert.True(spacing.IsChecked);
         Assert.True(left.IsChecked);
         Assert.False(indent.IsChecked);
-        clean.IsChecked = true;
+        smart.IsChecked = true;
         Assert.True(spacing.IsEffectivelyEnabled);
         Assert.True(indent.IsEnabled);
-        await Until(async () => (await store.LoadAsync()).DefaultReaderLayout.TypographyMode == ReaderTypographyMode.Clean);
+        await Until(async () => (await store.LoadAsync()).DefaultReaderLayout.TypographyMode == ReaderTypographyMode.Smart);
         effective = scope.Field<ReaderLayoutSettings>("_readerLayout");
-        Assert.Equal(ReaderTypographyMode.Clean, effective.TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Smart, effective.TypographyMode);
         Assert.False(effective.ParagraphIndent);
         Assert.Equal(1, effective.ParagraphSpacing);
         Assert.True(effective.AlignLeft);
@@ -232,7 +231,7 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         Open(scope);
         scope.Get<RadioButton>("ReaderTypographyOriginalOption").IsChecked = true;
         var pending = scope.Field<CancellationTokenSource>("_readerLayoutApplyCancellation").Token;
-        scope.Get<RadioButton>("ReaderTypographyCleanOption").IsChecked = true;
+        scope.Get<RadioButton>("ReaderTypographySmartOption").IsChecked = true;
         Assert.True(pending.IsCancellationRequested);
         var last = scope.Field<CancellationTokenSource>("_readerLayoutApplyCancellation").Token;
         readerSession.Begin(CancellationToken.None);
@@ -284,8 +283,8 @@ public sealed class ReaderSettingsPanelTests(SettingsUiSession session)
         scope.Get<RadioButton>("ReaderTypographyOriginalOption").IsChecked = true;
         await scope.Call<Task>("SetReaderBookOverrideAsync", true);
         var reader = scope.Field<ReaderDataService>("_readerData");
-        scope.Get<RadioButton>("ReaderTypographyCleanOption").IsChecked = true;
-        await Until(async () => (await reader.GetBookLayoutProfileAsync(book.Id, file.Id))?.Layout.TypographyMode == ReaderTypographyMode.Clean);
+        scope.Get<RadioButton>("ReaderTypographySmartOption").IsChecked = true;
+        await Until(async () => (await reader.GetBookLayoutProfileAsync(book.Id, file.Id))?.Layout.TypographyMode == ReaderTypographyMode.Smart);
         var global = (await new AppSettingsStore(scope.Paths).LoadAsync()).DefaultReaderLayout;
         Assert.Equal(ReaderTypographyMode.Original, global.TypographyMode);
         Assert.Equal(0.5, global.ParagraphSpacing);

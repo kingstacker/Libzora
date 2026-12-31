@@ -56,6 +56,7 @@ public sealed class TtsSettingsStore
                 Volume = persisted.Volume,
                 Pitch = persisted.Pitch,
                 AutoAdvance = persisted.AutoAdvance,
+                SystemMediaControls = persisted.SystemMediaControls,
                 ShowAllVoices = persisted.ShowAllVoices,
                 MaxCharactersPerRequest = persisted.MaxCharactersPerRequest,
                 PrefetchCount = persisted.PrefetchCount,
@@ -90,6 +91,7 @@ public sealed class TtsSettingsStore
             Volume = normalized.Volume,
             Pitch = normalized.Pitch,
             AutoAdvance = normalized.AutoAdvance,
+            SystemMediaControls = normalized.SystemMediaControls,
             ShowAllVoices = normalized.ShowAllVoices,
             MaxCharactersPerRequest = normalized.MaxCharactersPerRequest,
             PrefetchCount = normalized.PrefetchCount,
@@ -149,6 +151,7 @@ public sealed class TtsSettingsStore
         public int Volume { get; set; } = 100;
         public int Pitch { get; set; }
         public bool AutoAdvance { get; set; } = true;
+        public bool SystemMediaControls { get; set; } = true;
         public bool ShowAllVoices { get; set; }
         public int MaxCharactersPerRequest { get; set; } = TtsTextSegmenter.DefaultMaximumCharacters;
         public int PrefetchCount { get; set; } = 2;

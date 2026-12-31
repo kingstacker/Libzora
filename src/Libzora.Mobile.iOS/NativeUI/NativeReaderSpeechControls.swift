@@ -13,9 +13,12 @@ struct NativeSpeechCacheObserver: ViewModifier {
     let suspended: Bool
     @Binding var pendingID: String?
     @Binding var job: NativeSpeechCacheJob?
+    // Like the speech dock, use UIKit activity: the hosted reader's SwiftUI
+    // scenePhase can remain inactive even after a sheet has been dismissed.
+    @State private var appActive = UIApplication.shared.applicationState == .active
 
     func body(content: Content) -> some View {
-        let activeID = suspended ? nil : pendingID
+        let activeID = suspended || !appActive ? nil : pendingID
         return content.task(id: activeID) {
             guard let id = activeID else { return }
             // Allow the dismissal animation to reveal the reader's toast layer.
@@ -43,6 +46,13 @@ struct NativeSpeechCacheObserver: ViewModifier {
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
+        }
+        .onAppear { appActive = UIApplication.shared.applicationState == .active }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            appActive = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            appActive = false
         }
     }
 }

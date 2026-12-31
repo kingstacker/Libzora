@@ -83,7 +83,7 @@ struct NativeReaderAdvancedTypography: View {
         Section(header: Text(L("段落与间距"))) {
             row(L("排版模式")) {
                 Picker(L("排版模式"), selection: preference(\.readerTypographyMode)) {
-                    Text(L("智能")).tag(0); Text(L("原书")).tag(1); Text(L("纯净")).tag(2)
+                    Text(L("智能")).tag(0); Text(L("原书")).tag(1)
                 }.accessibilityIdentifier("typography.mode")
             }
             row(L("行距")) {

@@ -266,7 +266,7 @@ public sealed record MobilePreferences
         Enum.IsDefined(mode) ? mode : ReaderCacheMode.Smart;
 
     public static ReaderTypographyMode NormalizeTypographyMode(ReaderTypographyMode mode) =>
-        Enum.IsDefined(mode) ? mode : ReaderTypographyMode.Smart;
+        ReaderLayoutDefaults.NormalizeTypographyMode(mode);
 
     public static int NormalizeFlowMode(int value) => value == 0 ? 0 : 1;
 

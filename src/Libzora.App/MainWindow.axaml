@@ -6855,6 +6855,12 @@
                                       IsChecked="True"
                                       FontSize="12"
                                       Click="ReaderTtsAutoAdvanceCheck_Click" />
+                            <CheckBox x:Name="ReaderTtsMediaControlsCheck"
+                                      Classes="readerTtsCheck"
+                                      Content="系统媒体控制"
+                                      AutomationProperties.Name="系统媒体控制"
+                                      IsVisible="False" IsChecked="True" FontSize="12"
+                                      Click="ReaderTtsMediaControlsCheck_Click" />
                             <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
                                     BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,2,0,0">
                                 <StackPanel Spacing="8">
@@ -6962,7 +6968,7 @@
                                         <StackPanel x:Name="ReaderCommonTypographyPanel" Spacing="14">
                                             <StackPanel Spacing="6">
                                                 <TextBlock Text="{DynamicResource Ui.Reader.TypographyMode}" FontSize="12" />
-                                                <UniformGrid Columns="3" Rows="1" Margin="-3,0">
+                                                <UniformGrid Columns="2" Rows="1" Margin="-3,0">
                                                     <RadioButton x:Name="ReaderTypographySmartOption" Classes="readerThemeOption" GroupName="ReaderTypography"
                                                                  AutomationProperties.Name="{DynamicResource Ui.Reader.TypographySmart}"
                                                                  IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
@@ -6972,11 +6978,6 @@
                                                                  AutomationProperties.Name="{DynamicResource Ui.Reader.TypographyOriginal}"
                                                                  IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
                                                         <TextBlock Text="{DynamicResource Ui.Reader.TypographyOriginal}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-                                                    </RadioButton>
-                                                    <RadioButton x:Name="ReaderTypographyCleanOption" Classes="readerThemeOption" GroupName="ReaderTypography"
-                                                                 AutomationProperties.Name="{DynamicResource Ui.Reader.TypographyClean}"
-                                                                 IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
-                                                        <TextBlock Text="{DynamicResource Ui.Reader.TypographyClean}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
                                                     </RadioButton>
                                                 </UniformGrid>
                                             </StackPanel>

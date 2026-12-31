@@ -29,6 +29,7 @@ struct NativeSpeechSettings: View {
     @State private var detectedLanguage = "zh"
     @State private var speed = 1.0
     @State private var autoAdvance = true
+    @State private var systemMediaControls = true
     @State private var ready = false
     @State private var busy = false
     @State private var saving = false
@@ -160,6 +161,9 @@ struct NativeSpeechSettings: View {
             }
             Section {
                 Toggle(L("自动翻到下一章或下一页"), isOn: $autoAdvance).tint(NativeTheme.systemSwitchTint)
+                Toggle(L("系统媒体控制"), isOn: $systemMediaControls)
+                    .tint(NativeTheme.systemSwitchTint)
+                    .accessibilityIdentifier("speech.systemMediaControls")
             } footer: {
                 Text(L("切换引擎后请重新开始朗读；语音和语速修改立即生效，支持锁屏和后台听书。"))
                     .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
@@ -186,6 +190,7 @@ struct NativeSpeechSettings: View {
                 fishVoice = (fishVoices + customVoices).contains(where: { $0.id == value.fishVoice }) ? value.fishVoice : (fishVoices.first?.id ?? "")
                 speed = value.settings.speed
                 autoAdvance = value.settings.autoAdvance
+                systemMediaControls = value.settings.systemMediaControls ?? true
                 ready = true
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
@@ -317,7 +322,8 @@ struct NativeSpeechSettings: View {
         saving = true
         let settings: [String: Any] = [
             "provider": isFish ? "fish-audio" : "edge-tts", "voice": isFish ? fishVoice : systemVoice,
-            "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance
+            "apiKey": apiKey, "model": fishModel, "speed": speed, "autoAdvance": autoAdvance,
+            "systemMediaControls": systemMediaControls
         ]
         store.perform {
             do {

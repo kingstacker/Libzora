@@ -1,6 +1,5 @@
 #if LIBZORA_SWIFT_UI
 using Avalonia.Threading;
-using CoreGraphics;
 using Foundation;
 using Libzora.Core;
 using Libzora.Infrastructure;
@@ -13,13 +12,14 @@ namespace Libzora.iOSHead;
 /// <summary>
 /// Keeps iOS Lock Screen / Control Center Now Playing metadata and remote
 /// transport commands synchronized with active TTS playback, and holds a
-/// short background task bridge across sentence and chapter transitions so
-/// screen-off listening never suspends between segments.
+/// short background task bridge across sentence and chapter transitions.
 /// </summary>
 internal sealed class IOSNowPlayingController : IDisposable
 {
     private readonly Func<ReaderPage?> _readerAccessor;
-    private readonly List<NSObject> _commandTargets = [];
+    private readonly List<(MPRemoteCommand Command, NSObject Token, TtsMediaCommand Kind)> _targets = [];
+    private sealed record Publication(ReaderPage Reader, TtsMediaInfo Info);
+    private volatile Publication? _published;
     private nint _backgroundTaskId = UIApplication.BackgroundTaskInvalid;
     private string? _cachedCoverPath;
     private MPMediaItemArtwork? _cachedArtwork;
@@ -29,7 +29,6 @@ internal sealed class IOSNowPlayingController : IDisposable
     public IOSNowPlayingController(Func<ReaderPage?> readerAccessor)
     {
         _readerAccessor = readerAccessor;
-        RegisterRemoteCommands();
     }
 
     public void Update(ReaderPage reader, NativeReaderState state, AppPaths paths)
@@ -46,38 +45,57 @@ internal sealed class IOSNowPlayingController : IDisposable
         }
 
         _active = true;
-        SetCommandsEnabled(true);
         // Only hold an assertion during silent synthesis/chapter-turn gaps;
-        // release it as soon as audio plays so the 30s OS budget stays fresh
-        // for future chapter transitions during long lock-screen sessions.
+        // release it as soon as playback resumes. The OS decides the time budget.
         if (state.SpeechState is TtsPlaybackState.Generating or TtsPlaybackState.AdvancingChapter)
             EnsureBackgroundTask();
         else
             EndBackgroundTask();
 
-        var chapter = string.IsNullOrWhiteSpace(state.Chapter) ? reader.BookTitle : state.Chapter;
-        var albumTitle = state.SpeechSegmentCount > 0
-            ? $"{chapter} · {state.SpeechSegmentIndex}/{state.SpeechSegmentCount}"
-            : chapter;
-        var info = new MPNowPlayingInfo
+        // Hiding lock screen metadata must not deactivate the audio session or
+        // interrupt the background task spanning a chapter transition.
+        if (reader.NativeSpeechMediaInfo(state.Chapter) is not { } media)
         {
-            Title = string.IsNullOrWhiteSpace(reader.BookTitle) ? "Libzora" : reader.BookTitle,
-            Artist = string.IsNullOrWhiteSpace(reader.BookAuthors) ? "Libzora" : reader.BookAuthors,
-            AlbumTitle = albumTitle,
-            PlaybackRate = state.SpeechState == TtsPlaybackState.Playing ? state.SpeechSpeed : 0.0,
-            DefaultPlaybackRate = state.SpeechSpeed,
+            Unpublish();
+            return;
+        }
+        if (_published is { } previous && previous.Reader == reader && previous.Info == media) return;
+        _published = new(reader, media);
+        if (_targets.Count == 0) RegisterRemoteCommands();
+        foreach (var (command, _, kind) in _targets) command.Enabled = media.Allows(kind);
+        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = new MPNowPlayingInfo
+        {
+            Title = media.Title,
+            Artist = media.Author,
+            AlbumTitle = media.Album,
+            PlaybackRate = media.Paused ? 0.0 : media.Speed,
+            DefaultPlaybackRate = media.Speed,
             MediaType = MPNowPlayingInfoMediaType.Audio,
-            Artwork = ResolveArtwork(reader.BookCoverPath, paths)
+            Artwork = ResolveArtwork(media.CoverPath, paths)
         };
-        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = info;
+    }
+
+    private void Unpublish()
+    {
+        if (_published is null) return;
+        _published = null;
+        foreach (var (command, token, _) in _targets)
+        {
+            command.Enabled = false;
+            command.RemoveTarget(token);
+            token.Dispose();
+        }
+        _targets.Clear();
+        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = null!;
+        _cachedCoverPath = null;
+        _cachedArtwork = null;
     }
 
     public void Clear()
     {
         if (!_active && _backgroundTaskId == UIApplication.BackgroundTaskInvalid) return;
         _active = false;
-        SetCommandsEnabled(false);
-        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = null!;
+        Unpublish();
         EndBackgroundTask();
         IOSTtsAudioPlayer.DeactivateSessionIfIdle();
     }
@@ -107,33 +125,29 @@ internal sealed class IOSNowPlayingController : IDisposable
     private void RegisterRemoteCommands()
     {
         var center = MPRemoteCommandCenter.Shared;
-        _commandTargets.Add(center.PlayCommand.AddTarget(_ => RunOnReader(reader => reader.NativeResumeIfPaused())));
-        _commandTargets.Add(center.PauseCommand.AddTarget(_ => RunOnReader(reader => reader.NativePauseIfPlaying())));
-        _commandTargets.Add(center.TogglePlayPauseCommand.AddTarget(_ => RunOnReader(reader => reader.NativePauseOrResumeSpeech())));
-        _commandTargets.Add(center.NextTrackCommand.AddTarget(_ => RunOnReader(reader => reader.NativeSkipSpeechSegment(1))));
-        _commandTargets.Add(center.PreviousTrackCommand.AddTarget(_ => RunOnReader(reader => reader.NativeSkipSpeechSegment(-1))));
-        SetCommandsEnabled(false);
+        Register(center.PlayCommand, TtsMediaCommand.Play);
+        Register(center.PauseCommand, TtsMediaCommand.Pause);
+        Register(center.TogglePlayPauseCommand, TtsMediaCommand.Toggle);
+        Register(center.NextTrackCommand, TtsMediaCommand.Next);
+        Register(center.PreviousTrackCommand, TtsMediaCommand.Previous);
     }
 
-    private void SetCommandsEnabled(bool enabled)
+    private void Register(MPRemoteCommand command, TtsMediaCommand kind)
     {
-        var center = MPRemoteCommandCenter.Shared;
-        center.PlayCommand.Enabled = enabled;
-        center.PauseCommand.Enabled = enabled;
-        center.TogglePlayPauseCommand.Enabled = enabled;
-        center.NextTrackCommand.Enabled = enabled;
-        center.PreviousTrackCommand.Enabled = enabled;
-    }
-
-    private MPRemoteCommandHandlerStatus RunOnReader(Action<ReaderPage> action)
-    {
-        if (_disposed) return MPRemoteCommandHandlerStatus.CommandFailed;
-        Dispatcher.UIThread.Post(() =>
+        var token = command.AddTarget(_ =>
         {
-            if (_disposed || _readerAccessor() is not { } reader) return;
-            action(reader);
+            var publication = _published;
+            if (publication is null || !publication.Info.Allows(kind))
+                return MPRemoteCommandHandlerStatus.CommandFailed;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed || _readerAccessor() != publication.Reader || _published is not { } current
+                    || current.Reader != publication.Reader || current.Info.Generation != publication.Info.Generation) return;
+                publication.Reader.NativeHandleMediaCommand(publication.Info.Generation, kind);
+            });
+            return MPRemoteCommandHandlerStatus.Success;
         });
-        return MPRemoteCommandHandlerStatus.Success;
+        _targets.Add((command, token, kind));
     }
 
     private void EnsureBackgroundTask()
@@ -156,16 +170,6 @@ internal sealed class IOSNowPlayingController : IDisposable
         if (_disposed) return;
         _disposed = true;
         Clear();
-        var center = MPRemoteCommandCenter.Shared;
-        foreach (var target in _commandTargets)
-        {
-            center.PlayCommand.RemoveTarget(target);
-            center.PauseCommand.RemoveTarget(target);
-            center.TogglePlayPauseCommand.RemoveTarget(target);
-            center.NextTrackCommand.RemoveTarget(target);
-            center.PreviousTrackCommand.RemoveTarget(target);
-        }
-        _commandTargets.Clear();
     }
 }
 #endif

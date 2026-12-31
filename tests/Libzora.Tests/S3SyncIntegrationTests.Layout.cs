@@ -11,7 +11,7 @@ public sealed partial class S3SyncIntegrationTests
         FontScale: 1.25, LineHeight: 2.1, MaxWidth: 940, BodyPadding: 34,
         FontFamily: "Serif", FlowMode: 1, TwoPageMode: true)
     {
-        ParagraphIndent = true, TypographyMode = ReaderTypographyMode.Clean,
+        ParagraphIndent = true, TypographyMode = ReaderTypographyMode.Original,
         ParagraphSpacing = 0.75, AlignLeft = true
     };
 
@@ -87,7 +87,7 @@ public sealed partial class S3SyncIntegrationTests
         await writer.Reader.SaveBookLayoutProfileAsync(original);
         await writer.SyncAsync();
         var before = Assert.Single(bucket.Snapshot(writer.SnapshotKey).Layouts);
-        Assert.Equal(ReaderTypographyMode.Clean, before.TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Original, before.TypographyMode);
         Assert.Equal(0.75, before.ParagraphSpacing);
         Assert.True(before.AlignLeft);
         await reader.SyncAsync();
@@ -147,7 +147,7 @@ public sealed partial class S3SyncIntegrationTests
         Assert.True(updated.UseBookOverride);
         Assert.Equal(BookAppearance, updated.Appearance);
         Assert.Equal(1.6, updated.Layout.FontScale);
-        Assert.Equal(ReaderTypographyMode.Clean, updated.Layout.TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Original, updated.Layout.TypographyMode);
         Assert.Equal(0.75, updated.Layout.ParagraphSpacing);
         Assert.True(updated.Layout.AlignLeft);
         var published = Assert.Single(bucket.Snapshot(local.SnapshotKey).Layouts);
@@ -204,7 +204,7 @@ public sealed partial class S3SyncIntegrationTests
         old.AlignLeft = null;
         var upgraded = await Capture(baseline);
         var refreshed = Assert.Single(upgraded.Layouts);
-        Assert.Equal(ReaderTypographyMode.Clean, refreshed.TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Original, refreshed.TypographyMode);
         Assert.Equal(0.75, refreshed.ParagraphSpacing);
         Assert.True(refreshed.AlignLeft);
         Assert.Equal(old.LayoutPartVersion, refreshed.LayoutPartVersion);

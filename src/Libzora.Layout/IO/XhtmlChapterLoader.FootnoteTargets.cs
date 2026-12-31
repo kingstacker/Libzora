@@ -255,12 +255,21 @@ public sealed partial class XhtmlChapterLoader
         if (_resolvedHints.TryGetValue(element, out var cached)) return cached;
         var classes = ((string?)element.Attribute("class") ?? string.Empty)
             .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var ancestorClasses = element.Ancestors()
-            .SelectMany(ancestor => ((string?)ancestor.Attribute("class") ?? string.Empty)
-                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            .ToArray();
+        var tag = element.Name.LocalName.ToLowerInvariant();
+        var ancestorClasses = new List<string>();
+        foreach (var ancestor in element.Ancestors())
+        {
+            if (ancestor.Attribute("class") is not { } attribute) continue;
+            foreach (var name in attribute.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                // Dots separate CSS classes; a literal dot cannot match this selector subset.
+                if (name.Contains('.')) continue;
+                ancestorClasses.Add(name);
+                if (tag == "img") ancestorClasses.Add($"{ancestor.Name.LocalName.ToLowerInvariant()}.{name}");
+            }
+        }
         var hints = _css?.Resolve(
-            element.Name.LocalName.ToLowerInvariant(),
+            tag,
             classes,
             Id(element),
             ancestorClasses) ?? CssHints.None;

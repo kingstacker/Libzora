@@ -42,6 +42,45 @@ public sealed class ReaderTtsEntryTests(SettingsUiSession session)
             Assert.False(scope.Field<bool>("_readerTtsFloatingRequested"));
         });
 
+    [Fact]
+    public Task MediaControlsTrackBookAndOptOutWithoutStoppingAudio()
+        => Run(async scope =>
+        {
+            var controls = new TestMediaControls();
+            scope.Set("_readerMediaControls", controls);
+            using var card = new BookCardViewModel(new Book { Id = Guid.NewGuid(), Title = "听书测试" }, scope.Paths.Data);
+            scope.Set("_readerBookCard", card);
+            using var service = CreateService(scope, new TestEngine(), new TestPlayer());
+            Click(scope);
+            await WaitFor(() => controls.Info is not null);
+            Assert.Equal(card.Title, controls.Info!.Title);
+            Assert.Contains("纸上的时光", controls.Info.Album);
+            controls.Dispatch!(TtsMediaCommand.Pause);
+            await WaitFor(() => controls.Info?.Paused == true);
+            controls.Dispatch!(TtsMediaCommand.Play);
+            await WaitFor(() => controls.Info?.Paused == false);
+            var check = scope.Get<CheckBox>("ReaderTtsMediaControlsCheck");
+            Assert.True(check.IsVisible);
+            check.IsChecked = false;
+            check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Null(controls.Info);
+            Assert.Equal(TtsPlaybackState.Playing, service.State);
+            check.IsChecked = true;
+            check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.NotNull(controls.Info);
+            Click(scope);
+            await WaitFor(() => controls.Info is null);
+        });
+
+    private sealed class TestMediaControls : ITtsMediaControls
+    {
+        public TtsMediaInfo? Info { get; private set; }
+        public Action<TtsMediaCommand>? Dispatch { get; private set; }
+        public void Update(TtsMediaInfo info, Action<TtsMediaCommand> dispatch) => (Info, Dispatch) = (info, dispatch);
+        public void Clear() => (Info, Dispatch) = (null, null);
+        public void Dispose() => Clear();
+    }
+
     [Theory]
     [InlineData(TtsPlaybackState.Generating)]
     [InlineData(TtsPlaybackState.Paused)]

@@ -724,6 +724,7 @@ public partial class MainWindow
             if (!_readerTtsResumePendingAfterUserNavigation && !_readerTtsResumeAfterNavigation)
                 StopReaderTtsSleepTimer(resetSelection: true);
         }
+        UpdateReaderMediaControls();
         OnReaderTtsPlaybackStateChanged(e.State);
         if (e.State is TtsPlaybackState.Playing or TtsPlaybackState.Paused or TtsPlaybackState.Stopped
             && ReaderRoot.IsVisible && (_readerDocument is not null || _readerIsPdf))

@@ -2087,7 +2087,6 @@
     <x:String x:Key="Ui.Reader.TypographyMode">排版模式</x:String>
     <x:String x:Key="Ui.Reader.TypographySmart">智慧排版</x:String>
     <x:String x:Key="Ui.Reader.TypographyOriginal">原書排版</x:String>
-    <x:String x:Key="Ui.Reader.TypographyClean">純淨排版</x:String>
     <x:String x:Key="Ui.Reader.AdvancedTypography">高級排版設定</x:String>
     <x:String x:Key="Ui.Reader.ReadingAids">閱讀輔助</x:String>
     <x:String x:Key="Ui.Auto.E39749D197606F9F">縮小頁面</x:String>
@@ -4264,4 +4263,5 @@
     <x:String x:Key="Ui.Auto.F86829B9C87550E7">寫回 PDF 進度需要 Kindle 目標頁的原生書籤。暫不同步可保留電腦進度。</x:String>
     <x:String x:Key="Ui.Auto.901D39BB68F59C75">電腦 → Kindle · 第 {0} 頁</x:String>
     <x:String x:Key="Ui.Auto.7EDD374C9928B122">PDF 書籤和註記僅從 Kindle 匯入，文字筆記按頁儲存，不匯入手寫筆跡。</x:String>
+    <x:String x:Key="Ui.Auto.BDA7495941B439A0">系統媒體控制</x:String>
 </ResourceDictionary>

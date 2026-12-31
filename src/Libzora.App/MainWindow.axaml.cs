@@ -275,6 +275,7 @@ public partial class MainWindow : Window
                 : services?.TtsEnvironmentSetup,
             GetNextReaderTtsDocumentAsync,
             networkMonitor: _ttsNetworkMonitor);
+        _readerMediaControls = services?.CreateTtsMediaControls?.Invoke();
         _readerTts.StateChanged += ReaderTts_StateChanged;
         _readerTts.EnvironmentChanged += ReaderTts_EnvironmentChanged;
         _epubReader = modules.Reader.Preparation;

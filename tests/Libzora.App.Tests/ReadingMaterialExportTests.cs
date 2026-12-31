@@ -626,7 +626,7 @@ public sealed partial class SettingsTests
         Assert.Single(epubNavigations);
         Assert.EndsWith("ch2.xhtml", epubNavigations[0].LocalPath, StringComparison.OrdinalIgnoreCase);
 
-        await scope.Call<Task>("CloseReaderCoreAsync", false);
+        await scope.Call<Task>("CloseReaderCoreAsync", false, true);
         scope.Set("_readerIsPdf", true);
         await scope.Call<Task>("EnsureReaderHostsAsync");
         var pdfNavigations = new List<Uri>();

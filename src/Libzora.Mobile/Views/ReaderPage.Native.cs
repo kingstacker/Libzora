@@ -597,16 +597,14 @@ public partial class ReaderPage
         }
         _tts?.PauseOrResume();
     }
-    public void NativePauseIfPlaying()
+    public TtsMediaInfo? NativeSpeechMediaInfo(string chapter) => _disposed || _speechSelectionOnly
+        ? null : _tts?.GetMediaInfo(BookTitle, BookAuthors, chapter, BookCoverPath);
+
+    public void NativeHandleMediaCommand(int generation, TtsMediaCommand command)
     {
-        if (_tts is { State: TtsPlaybackState.Playing })
-            _tts.PauseOrResume();
+        if (!_disposed && !_speechSelectionOnly) _tts?.TryHandleMediaCommand(generation, command);
     }
-    public void NativeResumeIfPaused()
-    {
-        if (_tts is { State: TtsPlaybackState.Paused })
-            _tts.PauseOrResume();
-    }
+
     public void NativeSkipSpeechSegment(int direction) => _ = _tts?.SkipSegmentAsync(direction);
     public async Task NativeStopSpeechAsync()
     {

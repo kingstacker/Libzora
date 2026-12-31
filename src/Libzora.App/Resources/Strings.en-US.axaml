@@ -2088,7 +2088,6 @@ Book excerpts:
     <x:String x:Key="Ui.Reader.TypographyMode">Layout Style</x:String>
     <x:String x:Key="Ui.Reader.TypographySmart">Smart</x:String>
     <x:String x:Key="Ui.Reader.TypographyOriginal">Original</x:String>
-    <x:String x:Key="Ui.Reader.TypographyClean">Clean</x:String>
     <x:String x:Key="Ui.Reader.AdvancedTypography">Advanced typography settings</x:String>
     <x:String x:Key="Ui.Reader.ReadingAids">Reading aids</x:String>
     <x:String x:Key="Ui.Auto.E39749D197606F9F">Zoom out</x:String>
@@ -4269,4 +4268,5 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.F86829B9C87550E7">To send this position to Kindle, bookmark the destination page on Kindle first. Skip to keep your computer position.</x:String>
     <x:String x:Key="Ui.Auto.901D39BB68F59C75">Computer → Kindle · Page {0}</x:String>
     <x:String x:Key="Ui.Auto.7EDD374C9928B122">PDF bookmarks and annotations are imported from Kindle only. Text notes are saved by page. Handwriting is not imported.</x:String>
+    <x:String x:Key="Ui.Auto.BDA7495941B439A0">System media controls</x:String>
 </ResourceDictionary>

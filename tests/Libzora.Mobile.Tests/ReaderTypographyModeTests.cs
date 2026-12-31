@@ -16,7 +16,6 @@ public sealed class ReaderTypographyModeTests : IDisposable
     [Theory]
     [InlineData(ReaderTypographyMode.Smart)]
     [InlineData(ReaderTypographyMode.Original)]
-    [InlineData(ReaderTypographyMode.Clean)]
     public void ModeSurvivesRestartAndMapsToReaderLayout(ReaderTypographyMode mode)
     {
         var paths = new AppPaths(_root.FullName);
@@ -62,6 +61,7 @@ public sealed class ReaderTypographyModeTests : IDisposable
     {
         var legacy = JsonSerializer.Deserialize<MobilePreferences>("{}")!;
         Assert.Equal(ReaderTypographyMode.Smart, BuildLayout(legacy).TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Smart, BuildLayout(legacy with { ReaderTypographyMode = (ReaderTypographyMode)2 }).TypographyMode);
         Assert.Equal(ReaderTypographyMode.Smart, MobilePreferences.NormalizeTypographyMode((ReaderTypographyMode)99));
         Assert.True(BuildLayout(legacy).ParagraphSpacingMatchesLineHeight);
     }

@@ -429,7 +429,7 @@ struct SpeechVoice: Decodable, Identifiable {
         return label
     }
 }
-struct SpeechForm: Decodable { var voice: String; var speed: Double; var autoAdvance: Bool }
+struct SpeechForm: Decodable { var voice: String; var speed: Double; var autoAdvance: Bool; var systemMediaControls: Bool? }
 struct SpeechSnapshot: Decodable {
     let settings: SpeechForm; let voices: [SpeechVoice]; let detectedLanguage: String?
     let provider: String; let fishVoices: [SpeechVoice]; let fishVoice: String; let systemVoice: String

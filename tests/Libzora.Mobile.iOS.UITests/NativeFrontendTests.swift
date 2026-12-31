@@ -386,26 +386,16 @@ final class NativeFrontendTests: XCTestCase {
         assertOfflineCacheLoaded()
     }
 
-    private func assertCacheReturnedToReader() {
-        let voice = app.descendants(matching: .any)["reader.speech.cache.voice"].firstMatch
-        XCTAssertTrue(voice.waitForNonExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["reader.听书"].waitForNonExistence(timeout: 3))
-        XCTAssertFalse(app.otherElements["reader.topToolbar"].exists)
-        XCTAssertFalse(app.buttons["reader.speech.play"].exists)
-        XCTAssertFalse(app.buttons["reader.speech.dock"].exists)
+    private func assertCacheListOpened() {
+        let list = app.segmentedControls["reader.speech.cache.filter"].buttons["缓存列表"]
+        XCTAssertTrue(waitUntil(timeout: 8) { list.exists && list.isSelected })
+        XCTAssertFalse(app.buttons["reader.speech.cache.start"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["reader.speech.cache.voice"].firstMatch.exists)
     }
 
     private func assertCacheToast(_ message: String, timeout: TimeInterval = 12) {
         let toast = app.staticTexts["feedback.toast.message"]
         XCTAssertTrue(waitUntil(timeout: timeout) { toast.exists && toast.label.contains(message) })
-    }
-
-    private func reopenOfflineCache(fixture: Bool = true) {
-        XCTAssertTrue(toggleReaderChrome(until: app.buttons["reader.听书"]))
-        app.openIdleSpeechPanel()
-        app.buttons["reader.speech.cache"].tap()
-        if fixture { assertOfflineCacheLoaded() }
-        else { XCTAssertTrue(app.segmentedControls["reader.speech.cache.filter"].waitForExistence(timeout: 8)) }
     }
 
     /// Opt-in, isolated preview with a short uncached first chapter, an installed
@@ -426,10 +416,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertFalse(start.label.contains("发送"))
         start.tap()
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1), "Do not accept consent in this test")
-        assertCacheReturnedToReader()
-        assertCacheToast("听书缓存完成，共 1 章", timeout: 30)
-        reopenOfflineCache(fixture: false)
-        app.segmentedControls["reader.speech.cache.filter"].buttons["缓存列表"].tap()
+        assertCacheListOpened()
         let state = app.staticTexts["reader.speech.cache.state.0"]
         XCTAssertTrue(waitUntil(timeout: 30) { state.exists && state.label == "已完成" })
         XCTAssertTrue(app.staticTexts["reader.speech.cache.paragraphs.0"].label.contains("100%"))
@@ -466,7 +453,8 @@ final class NativeFrontendTests: XCTestCase {
         let confirm = confirmation.buttons.matching(identifier: "reader.speech.cache.stopPlayback").firstMatch
         XCTAssertTrue(confirm.isHittable)
         confirm.tap()
-        assertCacheReturnedToReader()
+        assertCacheListOpened()
+        app.navigationBars.buttons["关闭"].tap()
         assertCacheToast("听书缓存完成，共 1 章")
     }
 
@@ -474,8 +462,7 @@ final class NativeFrontendTests: XCTestCase {
         try openOfflineCacheFromSpeechPanel()
         app.buttons["reader.speech.cache.quick.5"].tap()
         app.buttons["reader.speech.cache.start"].tap()
-        assertCacheReturnedToReader()
-        reopenOfflineCache()
+        assertCacheListOpened()
         let cancel = app.buttons["reader.speech.cache.cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 8))
         XCTAssertTrue(app.segmentedControls["reader.speech.cache.filter"].buttons["缓存列表"].isSelected)
@@ -499,10 +486,7 @@ final class NativeFrontendTests: XCTestCase {
         reveal(chapter)
         chapter.tap()
         app.buttons["reader.speech.cache.start"].tap()
-        assertCacheReturnedToReader()
-        assertCacheToast("听书缓存未完成，请查看缓存列表。")
-        reopenOfflineCache()
-        app.segmentedControls["reader.speech.cache.filter"].buttons["缓存列表"].tap()
+        assertCacheListOpened()
         let retry = app.buttons["reader.speech.cache.retry.3"]
         XCTAssertTrue(retry.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["reader.speech.cache.paragraphs.3"].label.contains("75%"))
@@ -568,8 +552,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(start.label.contains("发送并缓存"))
         XCTAssertTrue(start.label.contains("2"))
         start.tap()
-        assertCacheReturnedToReader()
-        reopenOfflineCache()
+        assertCacheListOpened()
         let cancel = app.buttons["reader.speech.cache.cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 8))
         attachScreenshot("离线听书-章节缓存进度")
@@ -581,9 +564,9 @@ final class NativeFrontendTests: XCTestCase {
         first.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 3))
         start.tap()
-        assertCacheReturnedToReader()
-        assertCacheToast("听书缓存完成，共 1 章")
-        reopenOfflineCache()
+        assertCacheListOpened()
+        XCTAssertTrue(app.buttons["reader.speech.cache.delete.1"].waitForExistence(timeout: 12))
+        app.segmentedControls["reader.speech.cache.filter"].buttons["全部"].tap()
         XCTAssertTrue(waitUntil(timeout: 15) { (first.value as? String ?? "").contains("已可离线播放") })
         XCTAssertFalse(first.isEnabled)
         XCTAssertFalse((second.value as? String ?? "").contains("已可离线播放"))
@@ -2099,6 +2082,18 @@ final class NativeFrontendTests: XCTestCase {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.45)).tap()
         XCTAssertTrue(waitUntil { position.label.components(separatedBy: "·")[0] == original })
         attachScreenshot("连续分页-后一页")
+    }
+
+    func testAdvancedTypographyOffersOnlySmartAndOriginal() throws {
+        try openBook(containing: "Native UI EPUB")
+        app.buttons["reader.排版"].tap()
+        let advanced = app.buttons["typography.advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+        advanced.tap()
+        let modes = app.segmentedControls["typography.mode"]
+        XCTAssertTrue(modes.waitForExistence(timeout: 10))
+        XCTAssertEqual(modes.buttons.allElementsBoundByIndex.map(\.label), ["智能", "原书"])
+        attachScreenshot("高级排版-两种排版模式")
     }
 
     func testAdvancedSpacingOverridesSurvivePresetChanges() throws {

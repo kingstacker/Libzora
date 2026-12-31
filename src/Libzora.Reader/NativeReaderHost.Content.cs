@@ -31,6 +31,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     }
 
     public string? BodyText => _content?.BodyText;
+    internal double HorizontalPageInset => _options?.InsetHorizontal ?? _settings.BodyPadding;
 
     public IReadOnlyList<(int Start, int Length)> RubyAnnotationRanges =>
         _content?.RubyAnnotationRanges ?? [];

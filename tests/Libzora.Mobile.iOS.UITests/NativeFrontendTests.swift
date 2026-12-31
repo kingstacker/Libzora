@@ -1884,16 +1884,14 @@ final class NativeFrontendTests: XCTestCase {
         attachScreenshot("正文字体-内置与系统字体")
 
         systemOption.tap()
-        XCTAssertTrue(waitUntil { !done.exists })
-        XCTAssertTrue(waitUntil { fontRow.label.contains("苹方") }, "System font must be applied: \(fontRow.label)")
+        XCTAssertTrue(waitUntil { done.exists && systemOption.isSelected && systemOption.isHittable })
         attachScreenshot("正文字体-已选苹方")
-
-        fontRow.tap()
-        XCTAssertTrue(done.waitForExistence(timeout: 10))
         if !install {
             let builtin = app.buttons["fontPicker.option.京华老宋体"]
             XCTAssertTrue(builtin.waitForExistence(timeout: 10) && builtin.isEnabled)
             builtin.tap()
+            XCTAssertTrue(waitUntil { done.exists && builtin.isSelected })
+            done.tap()
             XCTAssertTrue(waitUntil { !done.exists && fontRow.label.contains("京华老宋体") })
             app.buttons["typography.done"].tap()
             app.buttons["reader.close"].tap()
@@ -1910,8 +1908,12 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["可下载字体"].exists)
         XCTAssertTrue(waitUntil(timeout: 20) { catalogOption.isEnabled }, "An available download allowance is required.")
         attachScreenshot("正文字体-可下载字体")
+        let downloadRight = catalogOption.frame.maxX
         catalogOption.tap()
-        XCTAssertTrue(waitUntil(timeout: 120) { !done.exists }, "Download must close the picker.")
+        let remove = app.buttons["fontPicker.remove.catalog:zhuque-fangsong"]
+        XCTAssertTrue(waitUntil(timeout: 120) { done.exists && catalogOption.isSelected && remove.isHittable })
+        XCTAssertEqual(remove.frame.midX, downloadRight - 22, accuracy: 1)
+        done.tap()
         XCTAssertTrue(waitUntil { fontRow.label.contains("朱雀仿宋") }, "Downloaded font must be applied: \(fontRow.label)")
 
         app.buttons["typography.done"].tap()
@@ -1936,6 +1938,8 @@ final class NativeFrontendTests: XCTestCase {
         }
         XCTAssertTrue(builtin.exists && builtin.isHittable)
         builtin.tap()
+        XCTAssertTrue(waitUntil { done.exists && builtin.isSelected })
+        done.tap()
         XCTAssertTrue(waitUntil { !done.exists })
         XCTAssertTrue(waitUntil { fontRow.label.contains("京华老宋体") })
         app.buttons["typography.done"].tap()

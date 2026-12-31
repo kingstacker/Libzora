@@ -52,6 +52,7 @@ public partial class MainWindow
 
     private void UpdateReaderToolbar()
     {
+        RefreshReaderPageTabs();
         UpdateReaderPdfNavigationUi();
         if (ReaderFlowButton is not null)
         {

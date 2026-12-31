@@ -321,6 +321,10 @@ public sealed class NativeFrontendContractTests
         Assert.Equal(tab.Quote, item.GetProperty("quote").GetString());
         Assert.Equal(4, item.EnumerateObject().Count());
         Assert.Equal("reading", document.RootElement.GetProperty("sessionId").GetString());
+        using var current = JsonDocument.Parse(Serialize(Data(("type", "readerCurrentPageTabs"),
+            ("sessionId", "reading"), ("currentPageTabIds", new[] { tab.Id }))));
+        Assert.Equal(item.GetProperty("id").GetString(), current.RootElement.GetProperty("currentPageTabIds")[0].GetString());
+        Assert.False(current.RootElement.TryGetProperty("pageTabs", out _));
         using var legacy = JsonDocument.Parse("{}");
         Assert.Equal(0, Read(legacy.RootElement, new MobilePreferences(), IOSNativeJsonContext.Default.MobilePreferences).ReaderPageTabMode);
         using var preferences = JsonDocument.Parse(Serialize(new MobilePreferences { ReaderPageTabMode = 3 }));

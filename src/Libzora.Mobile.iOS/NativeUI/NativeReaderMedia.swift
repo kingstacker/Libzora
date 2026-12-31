@@ -15,6 +15,12 @@ struct NativeReaderMediaViewer: View {
 
     private var label: String { media.kind == "table" ? L("表格") : L("图片") }
 
+    private func dismissViewer() {
+        // Restore the reader's rotation policy before either dismissal path.
+        orientation.deactivate()
+        close()
+    }
+
     var body: some View {
         let _ = uiLocale
 
@@ -30,7 +36,8 @@ struct NativeReaderMediaViewer: View {
                 ZoomableReaderImage(
                     path: media.path,
                     maxPixelSize: media.kind == "table" ? nil : 4096,
-                    onFailure: { failed = true })
+                    onFailure: { failed = true },
+                    onSwipeUp: media.kind == "table" ? nil : dismissViewer)
                     .ignoresSafeArea()
             }
             HStack(spacing: 12) {
@@ -38,12 +45,7 @@ struct NativeReaderMediaViewer: View {
                     .font(.system(size: 13, weight: .medium)).lineLimit(1)
                     .foregroundStyle(.white.opacity(0.88))
                 Spacer(minLength: 12)
-                Button {
-                    // Restore the presenting reader's policy before dismissal,
-                    // including on iOS 15 where UIKit owns the rotation request.
-                    orientation.deactivate()
-                    close()
-                } label: {
+                Button(action: dismissViewer) {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .semibold))
                         .frame(width: 44, height: 44)
@@ -59,7 +61,7 @@ struct NativeReaderMediaViewer: View {
             if hintVisible && !failed {
                 VStack {
                     Spacer()
-                    Text(L("双指缩放 · 双击放大"))
+                    Text(media.kind == "table" ? L("双指缩放 · 双击放大") : L("双指缩放 · 双击放大 · 上滑关闭"))
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.5))
                         .padding(.bottom, 24)
@@ -176,17 +178,20 @@ private struct ZoomableReaderImage: UIViewRepresentable {
     let path: String
     let maxPixelSize: CGFloat?
     let onFailure: () -> Void
+    let onSwipeUp: (() -> Void)?
 
     func makeUIView(context: Context) -> ReaderZoomScrollView {
         let view = ReaderZoomScrollView()
         view.accessibilityIdentifier = "reader.media.viewport"
         view.onFailure = onFailure
+        view.onSwipeUp = onSwipeUp
         view.load(path, maxPixelSize: maxPixelSize)
         return view
     }
 
     func updateUIView(_ view: ReaderZoomScrollView, context: Context) {
         view.onFailure = onFailure
+        view.onSwipeUp = onSwipeUp
         view.load(path, maxPixelSize: maxPixelSize)
     }
 }
@@ -196,6 +201,10 @@ private final class ReaderZoomScrollView: UIScrollView, UIScrollViewDelegate {
     private var loadedPath: String?
     private var lastBoundsSize: CGSize = .zero
     var onFailure: (() -> Void)?
+    var onSwipeUp: (() -> Void)? {
+        didSet { alwaysBounceVertical = onSwipeUp != nil }
+    }
+    private var swipe = ReaderImageDismissGesture()
 
     init() {
         super.init(frame: .zero)
@@ -214,6 +223,8 @@ private final class ReaderZoomScrollView: UIScrollView, UIScrollViewDelegate {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         addGestureRecognizer(doubleTap)
+        // Use the scroll view's own rubber band; no competing pinch or pan recognizer.
+        panGestureRecognizer.addTarget(self, action: #selector(handlePan(_:)))
     }
 
     required init?(coder: NSCoder) {
@@ -284,6 +295,7 @@ private final class ReaderZoomScrollView: UIScrollView, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.size != lastBoundsSize || imageView.frame.isEmpty else { return }
+        swipe.cancel()
         lastBoundsSize = bounds.size
         zoomScale = minimumZoomScale
         imageView.frame = bounds
@@ -291,6 +303,24 @@ private final class ReaderZoomScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        swipe.cancel()
+    }
+
+    @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+        guard let onSwipeUp, imageView.image != nil else { return }
+        let fitted = abs(zoomScale - minimumZoomScale) < 0.001 && !isZooming && !isZoomBouncing
+        switch pan.state {
+        case .began, .changed:
+            swipe.track(first: pan.state == .began, fitted: fitted, touches: pan.numberOfTouches)
+        case .ended:
+            if swipe.finish(pan.translation(in: superview), height: bounds.height, fitted: fitted) {
+                onSwipeUp()
+            }
+        default: swipe.cancel()
+        }
+    }
 
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
         if zoomScale > minimumZoomScale + 0.01 {

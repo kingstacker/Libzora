@@ -151,6 +151,8 @@ public partial class MainWindow
                 option.IsChecked = Enum.TryParse<ReaderTheme>(option.Tag?.ToString(), out var theme) && theme == appearance.Theme;
             ReaderFollowSystemThemeCheck.IsChecked = appearance.FollowSystemAppearance;
             SelectReaderProgressDisplay(_appSettings.ReaderProgressDisplay);
+            foreach (var option in ReaderPageTabModes.Children.OfType<RadioButton>())
+                option.IsChecked = option.Tag?.ToString() == _appSettings.ReaderPageTabs.ToString();
             ReaderPaperEnabledCheck.IsChecked = appearance.PaperEnabled;
             ReaderPaperStrengthSlider.Value = appearance.PaperStrength * 100;
             ReaderTocFontSizeSlider.Value = _appSettings.ReaderTocFontSize;

@@ -51,15 +51,19 @@ public sealed partial class ReaderPageTransitionTests
         await ReloadPageTabs(reader);
         var snapshot = reader.NativeVisiblePageTabs();
         Assert.Equal(edited, Assert.Single(snapshot));
+        Assert.Equal(tab.Id, Assert.Single(reader.NativeCurrentPageTabIds()));
         var beforeScroll = changes;
         f.Host.ScrollByPixel(1200);
         var original = new ReaderContentPosition { TextOffset = offset };
         Assert.False(f.Host.IsContentPositionVisible(original));
         Assert.Same(snapshot, reader.NativeVisiblePageTabs());
         Assert.Equal(beforeScroll, changes);
+        Assert.Empty(reader.NativeCurrentPageTabIds());
         await reader.NativeJumpToPageTabAsync(tab.Id);
         Assert.True(f.Host.IsContentPositionVisible(original));
+        Assert.Equal(tab.Id, Assert.Single(reader.NativeCurrentPageTabIds()));
         await f.Navigate(1);
+        Assert.Empty(reader.NativeCurrentPageTabIds());
         Assert.Same(snapshot, reader.NativeVisiblePageTabs());
         await reader.NativeJumpToPageTabAsync(tab.Id);
         Assert.Equal(f.Chapters[0], f.Host.LoadedChapterPath);
@@ -97,7 +101,9 @@ public sealed partial class ReaderPageTransitionTests
         Assert.NotEqual(first.Id, tabs[0].Id);
         await reader.NativeJumpToPageTabAsync(tabs[1].Id);
         Assert.Equal(0, f.Host.CurrentPage);
+        Assert.Equal(2, reader.NativeCurrentPageTabIds().Length);
         Assert.True(f.Host.TurnPage(1));
+        Assert.Empty(reader.NativeCurrentPageTabIds());
         Assert.Same(tabs, reader.NativeVisiblePageTabs());
         await reader.NativeJumpToPageTabAsync(tabs[0].Id);
         Assert.Equal(0, f.Host.CurrentPage);
@@ -151,6 +157,7 @@ public sealed partial class ReaderPageTransitionTests
         Assert.Equal(f.Chapters[1], f.Host.LoadedChapterPath);
         var moved = f.Host.BodyText!.LastIndexOf(quote, StringComparison.Ordinal);
         Assert.True(moved > start);
+        Assert.Equal(tabs[1].Id, Assert.Single(reader.NativeCurrentPageTabIds()));
         Assert.True(f.Host.IsContentPositionVisible(new ReaderContentPosition { TextOffset = moved }));
         Assert.False(f.Host.IsContentPositionVisible(new ReaderContentPosition { TextOffset = start }));
         await reader.NativeJumpToPageTabAsync(tabs[0].Id);

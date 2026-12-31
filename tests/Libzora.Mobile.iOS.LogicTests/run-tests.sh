@@ -168,3 +168,9 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/NativePageTabLayoutTests.swift" \
   -o "$output/native-page-tab-layout-tests"
 "$output/native-page-tab-layout-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/ReaderImageDismissGesture.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/ReaderImageDismissGestureTests.swift" \
+  -o "$output/reader-image-dismiss-gesture-tests"
+"$output/reader-image-dismiss-gesture-tests"

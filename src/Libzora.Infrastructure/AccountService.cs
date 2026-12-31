@@ -67,6 +67,7 @@ public sealed partial class AccountService : IDisposable
         var sidecars = FullBeta || _productionAccounts || _appleStoreKitSandbox
             ? new AppPaths(Path.Combine(paths.Root, "account-local", FullBeta ? "full-beta" : _productionAccounts ? "production" : "apple-sandbox"))
             : paths;
+        _personalSync = new(sidecars, protector);
         _deletionReceipts = new(sidecars, protector);
         _identity = new(paths, protector);
         _registrationStore = new(sidecars, protector);
@@ -217,7 +218,10 @@ public sealed partial class AccountService : IDisposable
             => MemberEntitlements.AccountCloudRequirement,
         "invalid_membership" => "账号服务返回了无效的响应。",
         "rate_limited" => "请求过于频繁，请稍后再试。",
-        "registration_disabled" => "注册暂未上线，当前版本无需注册即可免费使用全部功能。",
+        "registration_disabled" => UiText.Get("注册暂未上线，仍可使用本地阅读和备份。"),
+        "apple_credential_refresh_required" => UiText.Get("请先用已绑定的 Apple 账户重新登录，再申请注销。"),
+        "erasure_apple_operation_pending" => UiText.Get("正在处理 Apple 解绑，请稍后再申请注销。"),
+        "cloud_purge_pending" => UiText.Get("正在清理云数据，请稍后再申请注销。"),
         "registration_not_allowed" => "当前仅开放受邀邮箱注册，请联系管理员。",
         "registration_limit_reached" => "此网络的注册次数已达上限，请稍后再试或联系管理员。",
         "registration_blocked" => "此网络或账号信息暂不支持注册，请联系管理员。",
@@ -715,9 +719,12 @@ public sealed partial class AccountService : IDisposable
     private async Task<HttpResponseMessage> SendControlWithoutCaptchaAsync(HttpRequestMessage request, CancellationToken token)
     {
         try { return await SendControlAsync(request, token); }
+        catch (HttpRequestException e) when (e.StatusCode is null && e.HttpRequestError is
+            HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded or HttpRequestError.Unknown)
+        { throw new InvalidOperationException("无法连接账号服务，请检查服务地址和网络。", new TemporaryAccountOutage()); }
         catch (HttpRequestException) { throw new InvalidOperationException("无法连接账号服务，请检查服务地址和网络。"); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }
+        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。", new TemporaryAccountOutage()); }
     }
 
     private void EnsureSuccess(HttpResponseMessage response, AccountErrorContext context)
@@ -758,13 +765,16 @@ public sealed partial class AccountService : IDisposable
                 ?? throw new InvalidOperationException("账号服务返回了无效的响应。");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }
+        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。", new TemporaryAccountOutage()); }
+        catch (HttpRequestException e) when (e.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded)
+        { throw new InvalidOperationException("账号服务返回了无效的响应。", new TemporaryAccountOutage()); }
         catch (Exception exception) when (exception is JsonException or HttpRequestException or NotSupportedException)
         { throw new InvalidOperationException("账号服务返回了无效的响应。"); }
     }
 
     private void AdvanceAccountSession()
     {
+        if (_loaded && _session is not null) _personalSync.Clear();
         _sessionGeneration++;
     }
 

@@ -98,7 +98,9 @@ public sealed partial class AccountService
                 var code = TryGetHeaderErrorCode(response);
                 if (((int)response.StatusCode is >= 400 and < 500
                      && response.StatusCode is not (HttpStatusCode.Conflict or HttpStatusCode.RequestTimeout))
-                    || code == "apple_exchange_unavailable")
+                    || code == "apple_exchange_unavailable"
+                    || (response.StatusCode == HttpStatusCode.Conflict && code is
+                        "apple_credential_refresh_required" or "erasure_apple_operation_pending" or "cloud_purge_pending"))
                 {
                     rejected = true;
                     _deletionReceipts.Forget(_region, _serverUrl, user.Id, requestId);
@@ -148,8 +150,11 @@ public sealed partial class AccountService
     private async Task FinishDeletionAsync(Guid account, Guid request, string status)
     {
         var endpoint = _serverUrl;
-        if (_session?.User.Id == account) await SetAsync(endpoint, null, CancellationToken.None);
-        if (status == "deleted") _deletionReceipts.Forget(_region, endpoint, account, request);
+        // An earlier request may have been rejected before the user signed back in.
+        // Its receipt is terminal but must not revoke the new session.
+        if (status != "rejected" && _session?.User.Id == account)
+            await SetAsync(endpoint, null, CancellationToken.None);
+        if (status is "deleted" or "rejected") _deletionReceipts.Forget(_region, endpoint, account, request);
     }
 
     private async Task<string> QueryReceiptAsync(Guid requestId, CancellationToken token)
@@ -159,16 +164,18 @@ public sealed partial class AccountService
             AccountJsonContext.Default.AccountDeletionStatusRequest);
         using var response = await SendAsync(request, token);
         if (response.StatusCode == HttpStatusCode.NotFound) return "unknown";
-        return await ReadDeletionResultAsync(response, token);
+        return await ReadDeletionResultAsync(response, token, checkingReceipt: true);
     }
 
-    private async Task<string> ReadDeletionResultAsync(HttpResponseMessage response, CancellationToken token)
+    private async Task<string> ReadDeletionResultAsync(HttpResponseMessage response, CancellationToken token, bool checkingReceipt = false)
     {
         EnsureSuccess(response, AccountErrorContext.General);
         var reply = await ReadAsync(response, AccountJsonContext.Default.AccountDeletionResult, token);
         return (response.StatusCode, reply.Status) switch
         {
             (HttpStatusCode.OK, "deleted") => "deleted",
+            (HttpStatusCode.OK, "rejected") when checkingReceipt => "rejected",
+            (HttpStatusCode.Accepted, "pending" or "review") when reply.NeedsAttention => "attention",
             (HttpStatusCode.Accepted, "pending" or "review") => reply.Status,
             _ => throw new InvalidOperationException("账号服务返回了无效的响应。")
         };

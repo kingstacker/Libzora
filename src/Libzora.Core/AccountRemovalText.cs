@@ -27,6 +27,9 @@ public sealed record AccountRemovalText(string DisableTitle, string DisableToken
 
     public string Describe(string status) => status switch
     {
-        "deleted" => Deleted, "review" => Review, "pending" => Pending, _ => Unknown
+        "deleted" => Deleted, "review" => Review, "pending" => Pending,
+        "rejected" => UiText.Get("注销申请未获批准，账号未删除。请重新登录查看账号状态。"),
+        "attention" => UiText.Get("注销尚未完成，需要进一步核查。请在本机查询后续结果，无需重复提交。"),
+        _ => Unknown
     };
 }

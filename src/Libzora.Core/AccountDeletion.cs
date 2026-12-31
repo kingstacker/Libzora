@@ -1,7 +1,7 @@
 namespace Libzora.Core;
 
 public sealed record AccountDeletionCapability(bool Enabled, int ReviewDays);
-public sealed record AccountDeletionResult(string Status);
+public sealed record AccountDeletionResult(string Status, bool NeedsAttention = false);
 
 // Never log request data or serialize it into an account status, UI event or deep link.
 public sealed class AccountDeletionRequest

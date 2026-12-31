@@ -554,6 +554,74 @@ public sealed class AccountSecurityRegressionTests : IDisposable
         Assert.Equal(1, mutations);
     }
 
+    [Theory]
+    [InlineData("apple_credential_refresh_required", "重新登录")]
+    [InlineData("erasure_apple_operation_pending", "解绑")]
+    [InlineData("cloud_purge_pending", "清理云数据")]
+    public async Task RejectedDeletionPreconditionsNeverCreateAPhantomReceipt(string code, string message)
+    {
+        var user = new AccountUser(Guid.NewGuid(), "reader", HasPassword: true);
+        using var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/login")) return Session(user);
+            Assert.EndsWith("/deletion-request", request.RequestUri.AbsolutePath);
+            if (request.Method == HttpMethod.Get) return Policy(true, 7);
+            var failure = new HttpResponseMessage(HttpStatusCode.Conflict);
+            failure.Headers.Add("X-Libzora-Error", code);
+            return failure;
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var state = await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var scope = new AccountChangeScope(user.Id, state.Region, state.ServerUrl, state.SessionGeneration);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RequestDeletionAsync(scope, 7, "申请删除账号", "fixture-password"));
+        Assert.Contains(message, error.Message);
+        Assert.True((await service.GetStatusAsync()).IsLoggedIn);
+        Assert.False(service.HasDeletionReceipt(state));
+    }
+
+    [Fact]
+    public async Task HeldDeletionCanBeCheckedAfterSignOutAndRejectionDoesNotRevokeANewerLogin()
+    {
+        var user = new AccountUser(Guid.NewGuid(), "reader", HasPassword: true);
+        var submissions = 0;
+        var checks = 0;
+        using var handler = new Handler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/login")) return Session(user);
+            if (request.Method == HttpMethod.Get) return Policy(true, 14);
+            if (path.EndsWith("/deletion-status"))
+            {
+                Assert.Null(request.Headers.Authorization);
+                return ++checks == 1 ? new(HttpStatusCode.Accepted)
+                {
+                    Content = JsonContent.Create(new AccountDeletionResult("review", true), AccountJsonContext.Default.AccountDeletionResult)
+                } : Result("rejected");
+            }
+            submissions++;
+            return Result("review");
+        });
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(new AppPaths(_root), new Protector(), http);
+        var state = await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var scope = new AccountChangeScope(user.Id, state.Region, state.ServerUrl, state.SessionGeneration);
+        Assert.Equal("review", await service.RequestDeletionAsync(scope, 14, "申请删除账号", "fixture-password"));
+        var signedOut = await service.GetStatusAsync();
+        Assert.True(service.HasDeletionReceipt(signedOut));
+        Assert.Equal("attention", Assert.Single(await service.CheckDeletionStatusAsync(signedOut.Region,
+            signedOut.ServerUrl, signedOut.SessionGeneration)));
+        var later = await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        Assert.Equal("rejected", Assert.Single(await service.CheckDeletionStatusAsync(later.Region,
+            later.ServerUrl, later.SessionGeneration)));
+        Assert.Equal(later.SessionGeneration, (await service.GetStatusAsync()).SessionGeneration);
+        Assert.True((await service.GetStatusAsync()).IsLoggedIn);
+        Assert.False(service.HasDeletionReceipt(later));
+        Assert.Equal(1, submissions);
+        Assert.Equal(2, checks);
+    }
+
     private static HttpResponseMessage Policy(bool enabled, int days) => new(HttpStatusCode.OK)
     {
         Content = JsonContent.Create(new AccountDeletionCapability(enabled, days),
@@ -561,7 +629,7 @@ public sealed class AccountSecurityRegressionTests : IDisposable
     };
 
     private static HttpResponseMessage Result(string status) =>
-        new(status == "deleted" ? HttpStatusCode.OK : HttpStatusCode.Accepted)
+        new(status is "deleted" or "rejected" ? HttpStatusCode.OK : HttpStatusCode.Accepted)
         {
             Content = JsonContent.Create(new AccountDeletionResult(status), AccountJsonContext.Default.AccountDeletionResult)
         };

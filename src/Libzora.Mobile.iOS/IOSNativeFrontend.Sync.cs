@@ -362,8 +362,16 @@ internal sealed partial class IOSNativeFrontend
         var bound = profile.AccountUserId != Guid.Empty || profile.AccountServerUrl.Length != 0;
         var owner = !bound || (profile.AccountUserId == account.User?.Id && profile.AccountServerUrl == account.ServerUrl
             && profile.AccountRegion == account.Region);
-        var verified = SameMemberScope(_perkScope, account)
-            ? BoundedPerkDeadline(account, _perkStatus, _verifiedAt, now) : null;
+        // A cold start during maintenance may have no live perks DTO. Only the
+        // separate, session-bound personal-sync proof may restore this editor.
+        async Task<DateTimeOffset?> PersonalDeadline(AccountStatus current, DateTimeOffset at)
+        {
+            if (!owner || !current.IsLoggedIn || !IOSMemberPerks.CanVerify(current, at)) return null;
+            var live = SameMemberScope(_perkScope, current)
+                ? BoundedPerkDeadline(current, _perkStatus, _verifiedAt, at) : null;
+            return live ?? await _shell.Modules.Accounts.Service.PersonalSyncDisplayDeadlineAsync(PerkScope(current), token);
+        }
+        var verified = await PersonalDeadline(account, now);
         var summary = !AccountAvailability.IsAccountAvailable(account.Region) ? SyncAccessMessage(SyncBuyoutSession.Unavailable)
             : !account.IsLoggedIn ? SyncAccessMessage(SyncBuyoutSession.SignIn)
             : verified is null ? UiText.Get("需要试用会员或永久会员。")
@@ -374,11 +382,10 @@ internal sealed partial class IOSNativeFrontend
         var latest = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
         if (!SameMemberScope(account, latest) || latest.RequiresDataRestart)
             return Preview(latest, SyncAccessMessage(SyncBuyoutSession.SignIn));
-        var access = owner && AccountAvailability.IsAccountAvailable(latest.Region) && SameMemberScope(_perkScope, latest)
-            && latest.ServerUrl == (AccountServerEndpoints.IsFullBetaBuild
-                ? AccountServerEndpoints.AppleStoreKitSandboxServerUrl
-                : AccountServerEndpoints.Resolve(latest.Region, environmentOverride: null))
-            ? BoundedPerkDeadline(latest, _perkStatus, _verifiedAt, DateTimeOffset.UtcNow) : null;
+        var access = await PersonalDeadline(latest, DateTimeOffset.UtcNow);
+        var finalScope = await _shell.Modules.Accounts.Service.GetStatusAsync(cancellationToken: token);
+        if (!SameMemberScope(latest, finalScope) || finalScope.RequiresDataRestart)
+            return Preview(finalScope, SyncAccessMessage(SyncBuyoutSession.SignIn));
         if (verified is not null && owner && access is null)
             summary = UiText.Get("需要试用会员或永久会员。");
         var officialCandidate = owner && HasOfficialCloudProvider(service)

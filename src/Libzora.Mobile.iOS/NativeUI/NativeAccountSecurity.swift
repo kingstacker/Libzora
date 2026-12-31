@@ -350,7 +350,11 @@ struct NativeAccountErasureSheet: View {
                 Section {
                     Text([store.account?.regionName, user?.username].compactMap { $0 }.joined(separator: " · "))
                         .font(NativeTheme.font().weight(.semibold))
-                    Text(L("提交后将停止此账号及所有设备访问。账号和 Libzora 官方云资料须核查后清理。确认完成前不会显示已注销。依法需保留的交易记录、本机书库、iCloud 和自备存储不受影响。"))
+                    Text(L("受理后所有设备会退出登录。预计 {0} 天内完成审核。通过后将删除账号、关联个人资料和官方云数据；核查云数据或撤销 Apple 授权可能需要更多时间。请在本机账号页查看注销进度和最终结果。", options.reviewDays))
+                        .font(NativeTheme.font(13))
+                        .foregroundStyle(NativeTheme.secondary)
+                        .accessibilityIdentifier("account.deletion.timeline")
+                    Text(L("请先导出需要的资料。依法须保留的记录、本机书库、iCloud 和自备存储不受影响。注销不会取消 Apple 订阅，请在系统设置中管理订阅。"))
                         .font(NativeTheme.font(13))
                         .foregroundStyle(NativeTheme.secondary)
                 }
@@ -486,7 +490,7 @@ struct NativeAccountErasureSheet: View {
                 guard !Task.isCancelled, appIsActive, store.account?.scope == expectedScope else { return }
                 args["reviewDays"] = options.reviewDays
                 let result: NativeRemovalResult = try await store.request("settings.account.deletion.submit", args)
-                if result.status != "unknown" { NativeAppleCredentialStore.forget(expectedScope) }
+                if result.status != "unknown" && result.status != "rejected" { NativeAppleCredentialStore.forget(expectedScope) }
                 guard !Task.isCancelled else { return }
                 // Managed completion publishes canonical signed-out status even if this sheet disappears.
                 closePassword = ""; closeConfirmation = ""; closeError = ""

@@ -119,12 +119,15 @@ struct NativeAccountSecurityLogicTests {
         precondition(Progress.canRefresh(hasLocalResult: true, status: "pending"))
         precondition(Progress.canRefresh(hasLocalResult: true, status: "review"))
         precondition(!Progress.canRefresh(hasLocalResult: true, status: "deleted"))
+        precondition(!Progress.canRefresh(hasLocalResult: true, status: "rejected"))
+        precondition(!Progress.canRefresh(hasLocalResult: true, status: "finished"))
+        precondition(Progress.canRefresh(hasLocalResult: true, status: "attention"))
         precondition(Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: false, requested: account, current: nil))
         precondition(Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: true, requested: account, current: account))
         precondition(!Progress.acceptsCallback(sameEndpoint: false, currentIsLoggedIn: false, requested: account, current: nil))
         precondition(!Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: true, requested: account, current: otherAccount))
         precondition(!Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: true, requested: account, current: otherSession))
         precondition(!Progress.acceptsCallback(sameEndpoint: true, currentIsLoggedIn: true, requested: nil, current: nil))
-        print("Account deletion progress 11/11: terminal receipt and endpoint/account isolation")
+        print("Account deletion progress 14/14: terminal receipt and endpoint/account isolation")
     }
 }

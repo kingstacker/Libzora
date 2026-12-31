@@ -84,6 +84,8 @@ public partial class ReaderPage
         UpdatePdfLabels();
         LoadingPanel.IsVisible = false;
         _ready = true;
+        if (_usesNativeFrontend && host.DisplayMode != DesiredPdfDisplayMode)
+            await ApplyPdfZoomAsync(host);
         StartWordSession();
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();

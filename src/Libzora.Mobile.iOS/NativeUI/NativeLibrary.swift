@@ -113,7 +113,6 @@ struct NativeBookDetailPage: View {
                                     bookHeader(book, coverWidth: coverWidth)
                                     bookInformation(book, wide: false)
                                 }
-                                .frame(maxWidth: 640)
                                 .frame(maxWidth: .infinity)
                             }
                         }
@@ -476,8 +475,12 @@ struct NativeCollectionPage: View {
             HStack(spacing: 0) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .accessibilityLabel(L("返回收藏夹")).accessibilityIdentifier("collection.back")
-                Text(folder?.name ?? L("收藏夹")).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    Spacer(minLength: 0)
+                } else {
+                    Text(folder?.name ?? L("收藏夹")).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                }
                 if folder?.automatic == false {
                     Button { addBooks = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
                         .accessibilityLabel(L("添加书籍")).accessibilityIdentifier("collection.add")
@@ -493,6 +496,9 @@ struct NativeCollectionPage: View {
                 let pageWidth = NativeAdaptiveLayout.pageWidth(viewportWidth: geometry.size.width)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        if UIDevice.current.userInterfaceIdiom == .pad {
+                            NativePageTitle(title: folder?.name ?? L("收藏夹"), identifier: "collection.title")
+                        }
                         HStack(spacing: 0) {
                             Text(L("{0} 本", books.count)).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
                             Spacer()
@@ -524,7 +530,7 @@ struct NativeCollectionPage: View {
                                 return items
                             }
                         }
-                    }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 28)
+                    }.padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 8).padding(.bottom, 28)
                         .frame(width: pageWidth)
                         .frame(maxWidth: .infinity)
                 }.refreshable {

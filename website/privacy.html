@@ -45,9 +45,9 @@
       <div class="wrap">
         <article data-legal="zh-CN" lang="zh-CN">
           <h1>隐私政策</h1>
-          <p class="legal-meta">生效日期：2026 年 12 月 8 日</p>
+          <p class="legal-meta">生效日期：2026 年 12 月 31 日</p>
           <div class="legal-summary">
-            Libzora 是一款本地优先的电子书阅读与书库管理工具。你的书籍文件、封面、阅读进度、书签及批注默认仅存储在你自己的设备上；应用不内置广告或第三方统计分析组件，也不会自动上传日志或崩溃报告。仅在你主动使用同步、AI、插件、版本检查或账号等联网功能时，才会产生下文所述的必要数据传输。
+            Libzora 默认在本机保存书库，阅读无需账号。启用同步、在线朗读或 AI 等功能时，相关内容才会按下文说明传输。应用不含广告，不跨应用追踪，也不会自动上传应用内诊断日志。
           </div>
 
           <h2>一、适用范围</h2>
@@ -55,7 +55,7 @@
           <p>你自行配置并使用的第三方服务（例如自备对象存储、WebDAV 服务、iCloud、AI 服务商、第三方在线朗读服务商如 Fish Audio 及插件访问的外部站点）由各自的服务提供方依据其隐私政策处理数据，不在本政策的适用范围内。</p>
 
           <h2>二、保存在你设备上的数据</h2>
-          <p>以下数据均由应用在你的设备本地创建并保存，我们既不会收集也无法访问：</p>
+          <p>以下资料默认保存在本机。选择同步、导出或使用下述联网功能时，相关资料可能会离开设备：</p>
           <ul>
             <li>你导入的书籍文件、封面图片与书籍元数据；</li>
             <li>阅读进度、阅读时长统计、书签、划线、批注以及读后感；</li>
@@ -68,24 +68,25 @@
           <h2>三、何时会联网，以及传输什么</h2>
           <p><strong>检查更新与资源下载。</strong>当应用检查新版本，或下载你选择的朗读语音模型、Calibre 安装指引等资源时，会向 GitHub 和 Libzora 官网发起请求。与访问常规网站相同，目标服务器会收到你的 IP 地址及基础请求信息（如应用版本和系统类型）。此类请求不包含你的书库内容或任何阅读数据。</p>
           <p><strong>可选阅读字体。</strong>在国际区点击下载字体时，应用会向账号服务发送专用于字体下载的随机安装标识。为限制下载次数和流量、防止滥用，游客按安装标识和来源 IP 或网段计量，已登录用户按账号和有效权益计量。下载时，账号服务会短期处理字体编号和请求编号；由 Cloudflare 提供的分发服务会收到来源 IP、字体编号和临时下载凭证，不会收到你的登录令牌。下载不发送书名、正文或阅读进度。浏览字体列表、预览和使用已安装字体无需联网。</p>
-          <p><strong>跨设备同步。</strong>开启同步功能后，应用会将书籍、封面、阅读进度、书签和批注直接传输至你自行选择的存储：自备的 S3 兼容存储、WebDAV 服务，或你个人 Apple 账户下的 iCloud。上述数据不经过也不保存在我们的服务器上。设置同步密钥后，数据会先在你的设备上完成加密再上传；同步密钥仅保存在你的设备上，我们不持有且无法找回。需要说明的是，即便启用端到端加密，存储服务提供方仍可能看到文件数量、大致体积和同步时间。</p>
-          <p><strong>AI 功能。</strong>当你使用 AI 阅读助手、翻译等功能时，应用仅会将完成该请求所必需的内容（例如你选中的文字、相关书籍片段和你的提问）直接发送至你自行配置的 AI 服务商，我们不会中转或留存这些内容。</p>
-          <p><strong>在线朗读服务。</strong>当你选择使用自行配置的第三方在线朗读服务（例如 Fish Audio）时，应用仅会将当前朗读所需的一段文字以及你的语音与模型参数直接发送至你配置的服务商接口，用于生成朗读音频，我们不会中转或留存这些内容。</p>
+          <p><strong>自备存储和 iCloud。</strong>选择 S3、WebDAV 或个人 iCloud 时，设备直接与相应服务通信，书库内容不经 Libzora 中转。存储商可能看到文件数量、大小和同步时间。</p>
+          <p><strong>Libzora 官方云。</strong>登录不会自动开启同步。启用后，书籍、封面、进度、书签和批注在设备端加密，通过 Cloudflare Workers 上传到私有 R2 存储。下载使用限时授权。账号服务处理账号和设备标识、加密对象标识、版本、大小、同步时间和用量，用于授权、同步、冲突处理和防滥用。Cloudflare 处理传输所需的 IP 地址、请求信息和密文。我们不持有同步密钥，不能解密书库或找回密钥。</p>
+          <p><strong>AI 助手、翻译与查词。</strong>使用在线服务时，设备将问题、必要的对话上下文、所选文字或相关书籍片段直接发送给你配置的 AI 服务商。Libzora 不代为转发或保留这些请求。</p>
+          <p><strong>在线朗读。</strong>使用 Fish Audio 等在线语音时，朗读文字（包括预读片段或所选缓存章节）、音色和模型参数会直接发送给语音服务商。iOS 系统语音在本机合成。iOS 首次使用相关功能时会请求授权；你可在“我的 → 隐私授权”撤销 AI 或听书授权。撤销不影响已由第三方处理的请求。</p>
           <p><strong>插件。</strong>插件仅在你安装并授予网络权限后才能访问网络。例如，书籍信息匹配类插件会将书名、作者或 ISBN 等检索词发送至其所查询的站点。</p>
           <p><strong>iOS / iPadOS 查词。</strong>本地词典不会将选中文字发到网上。只有你在“维基百科”标签页确认发送后，应用才会将所选词语或短语发送至 Wikimedia 的维基百科服务查询；未命中时可能改查另一种语言版本。</p>
           <p><strong>Kindle 相关功能。</strong>通过 USB 管理 Kindle 时，数据仅在电脑与设备间传输。使用 Amazon 网页发送时，你直接使用 Amazon 的服务。通过邮件发送时，应用会经你配置的 SMTP 邮件服务商，将书名和整本电子书附件发送至指定的 Kindle 邮箱。发件地址、收件地址和邮件内容由邮件服务商及 Amazon 按各自的隐私政策处理。</p>
-          <p><strong>问题反馈。</strong>应用内的反馈入口只是跳转至 GitHub Issues 和用户交流群的链接，应用不会自动收集或附带任何信息。你在这些公开渠道发布的内容可能被他人看到，分享日志或截图前请检查并遮蔽其中的个人敏感信息。</p>
+          <p><strong>反馈和测试。</strong>你可以主动通过邮件或 GitHub Issues 提交反馈。公开问题可被他人查看，请先遮盖个人信息。使用 TestFlight 时，Apple 可向开发者提供测试邮箱、设备和系统版本、使用与崩溃信息及你提交的反馈和截图。请勿提交书籍正文或密钥。</p>
 
           <h2>四、账号服务处理的信息</h2>
           <p>注册并登录 Libzora 账号完全可选；不登录账号即可使用全部核心本地功能。如果你选择使用账号，账号服务仅会处理以下必要信息：</p>
           <ul>
-            <li><strong>账号资料：</strong>用户名、邮箱地址以及经过安全处理的登录密码；</li>
+            <li><strong>账号资料：</strong>用户名、邮箱、密码验证摘要，以及你选择保存的头像编号和阅读伙伴昵称。通过 Apple 登录时，我们处理 Apple 提供的用户标识、授权凭据和已验证的邮箱（可能为中继邮箱），用于登录、绑定和撤销授权；</li>
             <li><strong>设备与登录会话：</strong>应用为每台设备随机生成的设备标识（不采集硬件序列号）、设备名称与系统类型、登录时间及最近访问时间，用于展示和管理你的已登录设备；</li>
             <li><strong>权益状态：</strong>账号关联的试用状态、权益开通情况及其有效期；</li>
             <li><strong>App Store 内购：</strong>购买时向 Apple 提供当前区域的 Libzora 账号标识。购买、恢复或交易变更时，账号服务接收交易标识，向 Apple 核验商品、账号关联及退款状态，保存核验和权益记录。付款由 Apple 处理，我们不接收银行卡信息；</li>
             <li><strong>安全信息：</strong>注册与登录请求时的来源 IP 地址，用于限制批量注册、防范滥用并保障账号安全。</li>
           </ul>
-          <p>除下述可选用途外，上述信息仅用于身份认证、邮箱验证与密码找回、设备管理、权益校验和账号安全。账号服务<strong>绝不接收</strong>你的书籍文件、封面、阅读数据、批注、同步内容、同步密钥、存储连接凭据或 AI API Key。</p>
+          <p>受邀测试会核对已验证的邮箱并记录邀请资格，防止重复领取。账号服务不接收书籍、封面、进度或批注的明文，也不接收你的同步密钥、自备存储凭据或 AI 密钥。</p>
           <p>如账号服务提供多个独立的服务器区域，各区域的账号数据均分别隔离存储，互不复制、合并或跨区域互通。</p>
           <p><strong>官方云运行统计。</strong>为保障服务容量和防范滥用，服务器按账号标识汇总官方云接口的请求日期、类型、结果、次数和最后访问时间（精确到分钟）。</p>
           <p><strong>可选的 Apple 退款审核信息。</strong> 如果此功能已开放，仅在你于 iOS「隐私授权」明确同意、Apple 请求退款审核信息，且相关交易及服务交付情况可核实的情况下，Libzora 才可能向 Apple 提供交易标识、服务交付情况、购买前是否提供试用或样本，以及退款建议。不提供书籍、阅读内容或同步密钥。若启用自动建议，符合条件的每次提交都会附上不退款建议；最终由 Apple 决定。拒绝或撤回授权不影响正常使用或申请退款；撤回后不会发起新的提交，已发送的信息无法收回。</p>
@@ -96,7 +97,7 @@
           <h2>六、我们如何共享信息</h2>
           <p>我们不会出售或出租你的个人信息，也不会将其用于广告投放或用户画像。除以下情形外，我们不会向第三方提供账号信息：</p>
           <ul>
-            <li>为提供服务所必需，例如通过邮件发送服务向你的注册邮箱投递验证码或安全通知；</li>
+            <li>为提供服务所必需，例如由 Resend 等邮件服务商处理收件邮箱和验证码或安全通知，或由 Cloudflare 提供人机验证、网络防护及加密存储；</li>
             <li>依据可适用的法律法规或有权机关的强制性要求；</li>
             <li>事先获得你的明确同意。</li>
           </ul>
@@ -105,12 +106,14 @@
           <ul>
             <li>本地数据由你自行保管，删除书籍、清理应用数据目录或卸载应用即可从设备清除；</li>
             <li>保存在你自备存储或 iCloud 中的同步数据由你自行管理与删除，停用账号或卸载 Libzora 不会自动清除这些数据；</li>
-            <li>账号信息在账号存续期间保存。停用账号后，我们会立即撤销全部登录会话；为保障安全、防止滥用并履行法定义务，必要的账号与权益记录仍会保留；</li>
+            <li>官方云试用自然到期后通常有 7 天只读导出期，付费订阅到期后通常为 30 天，以账号页面显示的截止时间为准。期满后停止访问，密文和版本记录须经核验后清理，并非立即删除。请在截止前导出备份；</li>
+            <li>账号资料在账号存续期间保存。停用只会撤销访问，不等于删除。注销完成后，必要的交易、许可、安全审计及防止重复领取的邀请记录可因法律义务或安全需要继续保留；</li>
             <li>用于限制批量注册的来源地址记录最长保留 30 天，到期后自动清除。</li>
           </ul>
 
           <h2>八、你的权利</h2>
-          <p>你可以在应用的账户中心查看和修改用户名、修改密码、查看并移除已登录设备，或停用账号。你也可以通过下方的联系方式，请求查阅、更正或删除我们持有的账号信息，或撤回此前的同意；我们将在合理期限内依据可适用法律处理。对于只保存在你设备或自备存储中的数据，你可以随时直接导出或删除。</p>
+          <p>你可在账号页修改用户名或密码、管理登录设备。在 iOS / iPadOS 的“我的 → 用户账号 → 注销账号”验证身份并确认后，所有设备将退出登录。审核期限在提交前显示；审核通过后，账号、关联个人资料和官方云数据将进入清理流程。历史授权、云数据核验或 Apple 授权撤销可能延长处理时间或阻止完成。请在原设备的账号页打开“注销进度”查询，只有显示“账号已删除”才表示完成。最终结果可在处理结束后 30 天内查询，请在此之前保留本机回执。</p>
+          <p>你也可以通过下方邮箱请求查阅、更正、删除个人信息或撤回同意。不需要通过邮件才能发起应用内注销。你可以自行导出或删除本机及自备存储中的资料。</p>
 
           <h2>九、信息安全</h2>
           <p>客户端与账号服务之间的通信均采用 HTTPS 加密传输；登录密码不以明文保存；API Key、存储凭据与同步密钥等敏感配置均使用操作系统提供的安全存储进行本机保护；完整数据备份与跨设备同步支持端到端加密。请妥善保管你的同步密钥：遗失后，已加密的同步数据和备份将无法解密，重置账号密码也无法找回它。</p>
@@ -128,9 +131,9 @@
 
         <article data-legal="en-US" lang="en">
           <h1>Privacy Policy</h1>
-          <p class="legal-meta">Effective date: December 8, 2026</p>
+          <p class="legal-meta">Effective date: December 31, 2026</p>
           <div class="legal-summary">
-            Libzora is a local-first ebook reader and library manager. Your book files, covers, reading progress, bookmarks and annotations stay on your own devices by default. The app contains no advertising or third-party analytics components and never uploads logs or crash reports automatically. Data leaves your device only when you choose to use a networked feature such as sync, AI, plugins, update checks or an account, as described below.
+            Libzora keeps your library on your device by default. Reading requires no account. Features such as sync, online narration and AI transfer content only when you choose to use them, as described below. The app has no ads or cross-app tracking and does not automatically upload its diagnostic logs.
           </div>
 
           <h2>1. Scope</h2>
@@ -138,7 +141,7 @@
           <p>Third-party services that you configure and use yourself — such as your own object storage, WebDAV servers, iCloud, AI providers, third-party online text-to-speech providers such as Fish Audio and websites accessed by plugins — handle data under their own privacy policies and are outside the scope of this policy.</p>
 
           <h2>2. Data stored on your device</h2>
-          <p>The following data is created and kept locally by the app. We neither collect nor have access to it:</p>
+          <p>The following data stays on your device by default. Relevant data can leave it if you choose to sync, export or use the online features below:</p>
           <ul>
             <li>The book files you import, their covers and metadata;</li>
             <li>Reading progress, reading-time statistics, bookmarks, highlights, notes and reflections;</li>
@@ -151,24 +154,25 @@
           <h2>3. When the app goes online and what it sends</h2>
           <p><strong>Update checks and resource downloads.</strong> When the app checks for a new version, or downloads resources you choose such as voice models or Calibre setup information, it contacts GitHub and the Libzora website. As with any web request, those servers receive your IP address and basic request details such as the app version and operating system. These requests contain nothing from your library or reading data.</p>
           <p><strong>Optional reading fonts.</strong> In the International region, requesting a font download sends a random, font-specific installation ID to the account service to check your daily allowance. To limit downloads and data transfer and prevent abuse, the service meters guests by installation and source IP address or network, and signed-in users by account and current entitlements. It briefly processes the font and request IDs for downloads. Our delivery provider, Cloudflare, receives your IP address, the font ID and a temporary download ticket, not your sign-in token. Downloads do not include book titles, text or reading progress. Browsing, previewing and using installed fonts work offline.</p>
-          <p><strong>Sync across devices.</strong> When you turn on sync, the app transfers books, covers, reading progress, bookmarks and annotations directly to storage you choose: your own S3-compatible storage, WebDAV, or iCloud under your Apple Account. The data does not pass through and is not stored on our servers. If you set a sync key, data is encrypted on your device before upload; the key stays on your devices, and we neither hold it nor can recover it. Even with end-to-end encryption, your storage provider may still see the number of files, their approximate sizes and when syncs happen.</p>
-          <p><strong>AI features.</strong> When you use the AI reading assistant, translation or similar features, the app sends only the content needed for that request — such as the text you selected, relevant passages from the book and your question — directly to the AI provider you configured. We do not relay or store this content.</p>
-          <p><strong>Online text-to-speech.</strong> When you choose to use a third-party online text-to-speech provider that you configured (such as Fish Audio), the app sends only the passage being read aloud together with your selected voice and model settings directly to that provider to synthesize audio. We do not relay or store this content.</p>
+          <p><strong>Your own storage and iCloud.</strong> With S3, WebDAV or personal iCloud, your device communicates directly with that service. Libzora does not relay your library. The provider may see file counts, sizes and sync times.</p>
+          <p><strong>Libzora Cloud.</strong> Signing in does not turn on sync. If you enable it, books, covers, progress, bookmarks and annotations are encrypted on your device and uploaded through Cloudflare Workers to private R2 storage. Downloads use short-lived authorization. The account service processes account and device IDs, opaque object IDs, versions, sizes, sync times and usage for access control, synchronization, conflict resolution and abuse prevention. Cloudflare processes IP addresses, request metadata and ciphertext for transfers. We do not hold your sync key and cannot decrypt your library or recover the key.</p>
+          <p><strong>AI assistant, translation and lookup.</strong> Online requests send your question, necessary conversation context, selected text or relevant book passages directly to the AI provider you configure. Libzora does not relay or retain these requests.</p>
+          <p><strong>Online narration.</strong> Online voices such as Fish Audio receive text, including prefetched passages or chapters selected for caching, and voice and model settings directly. System narration on iOS runs locally. On iOS the app asks permission before first use. You can withdraw AI or narration permission in the privacy settings under your profile. Withdrawal cannot recall requests already processed by a provider.</p>
           <p><strong>Plugins.</strong> Plugins can access the network only after you install them and grant permission. A metadata-matching plugin, for example, sends search terms such as title, author or ISBN to the site it queries.</p>
           <p><strong>Dictionary lookup on iOS and iPadOS.</strong> Local lookup does not send selected text online. Only after you confirm sending on the Wikipedia tab does the app send the selected word or phrase to Wikimedia’s Wikipedia service. If there is no match, it may query another language edition.</p>
           <p><strong>Kindle features.</strong> USB transfers stay on your computer and Kindle. Sending via the Amazon website uses Amazon’s service directly. When you send by email, the app uses your configured SMTP provider to send the book title and the entire book as an attachment to the specified Kindle address. Your email provider and Amazon process the sender and recipient addresses and message contents under their respective privacy policies.</p>
-          <p><strong>Feedback.</strong> The in-app feedback entry only links to GitHub Issues and the user group; the app never collects or attaches anything automatically. Content you post in these public channels may be seen by others, so please review logs and screenshots and redact any personal information before sharing.</p>
+          <p><strong>Feedback and testing.</strong> You may send feedback by email or GitHub Issues. Public reports are visible to others; redact personal information first. When you use TestFlight, Apple may share the testing email, device and system version, usage and crash information and any feedback or screenshots you submit with the developer. Do not submit book text or keys.</p>
 
           <h2>4. Information handled by the account service</h2>
           <p>Creating and signing in to a Libzora account is entirely optional; all core local features work without an account. If you choose to use an account, the account service handles only the information necessary:</p>
           <ul>
-            <li><strong>Account details:</strong> your username, email address and a securely processed sign-in password;</li>
+            <li><strong>Account details:</strong> username, email address, password verifier, and any avatar ID and reading companion names you save. Sign in with Apple uses the user identifier, authorization credentials and verified email address (possibly a relay address) supplied by Apple for sign-in, linking and revocation;</li>
             <li><strong>Devices and sessions:</strong> a random device identifier generated by the app for each device (no hardware serial numbers are collected), device name and platform type, sign-in time and last access time, used to display and manage your signed-in devices;</li>
             <li><strong>Entitlement status:</strong> your account’s trial and entitlement status and validity period;</li>
             <li><strong>App Store purchases:</strong> we send Apple your regional Libzora account identifier when you buy. For purchases, restores or transaction updates, the account service receives a transaction identifier, checks the product, account link and refund status with Apple, and maintains verification and entitlement records. Apple handles payment; we do not receive your card details;</li>
             <li><strong>Security information:</strong> the source IP address used when registering and signing in, used solely to limit bulk registration, prevent abuse and keep accounts secure.</li>
           </ul>
-          <p>Except for the optional use below, this information is used exclusively for authentication, email verification and password recovery, device management, entitlement checks and account security. The account service <strong>never receives</strong> your books, covers, reading data, annotations, synced content, sync key, storage credentials or AI API keys.</p>
+          <p>Invitation-only tests check verified email addresses and retain admission records to prevent duplicate claims. The account service does not receive plaintext books, covers, progress or annotations, your sync key, personal storage credentials or AI keys.</p>
           <p>Where separate server regions are available, account data for each region is stored separately in isolation and is never copied, merged or shared across regions.</p>
           <p><strong>Libzora Cloud operations.</strong> To manage capacity and prevent abuse, the server aggregates Cloud API requests by account identifier, date, operation, result, count and last access time to the minute.</p>
           <p><strong>Optional Apple refund review information.</strong> If this feature is available, Libzora may send information to Apple only when you explicitly opt in in iOS Privacy Permissions, Apple requests the information for a refund review, and we can verify the transaction and the service delivery status. This may include the transaction ID, service delivery status, whether a trial or sample was offered before purchase, and a refund recommendation. We do not send books, reading content, or sync keys. If automatic recommendations are enabled, every eligible submission includes a recommendation to decline the refund. Apple makes the final decision. Declining or withdrawing permission does not affect normal use or your ability to request a refund. Withdrawing stops new submissions; information already sent cannot be recalled.</p>
@@ -179,7 +183,7 @@
           <h2>6. How we share information</h2>
           <p>We do not sell or rent your personal information or use it for advertising or profiling. We do not provide account information to third parties except:</p>
           <ul>
-            <li>where necessary to provide the Service, such as delivering a verification code or security notice to your email address through an email delivery provider;</li>
+            <li>as needed to deliver the service, for example when mail providers such as Resend process recipient addresses and verification or security messages, or Cloudflare provides human verification, network protection and encrypted storage;</li>
             <li>where required by applicable law or by a binding request from a competent authority;</li>
             <li>with your explicit prior consent.</li>
           </ul>
@@ -188,12 +192,14 @@
           <ul>
             <li>Local data is under your control; deleting books, clearing the app data folder or uninstalling the app removes it from your device;</li>
             <li>Synced data in your own storage or iCloud is yours to manage and delete; deactivating your account or uninstalling Libzora does not remove it automatically;</li>
-            <li>Account information is kept for as long as the account exists. When you deactivate your account we immediately revoke all sign-in sessions; we retain the account and entitlement records necessary for security, abuse prevention and legal obligations;</li>
+            <li>Libzora Cloud normally allows read-only export for 7 days after a trial expires or 30 days after a paid subscription expires. Check the deadline in your account. Access ends then; ciphertext and versions are subject to verification before cleanup, not immediate deletion. Export a backup first.</li>
+            <li>Account details are kept while the account exists. Deactivation stops access but does not delete the account. Necessary transaction, licensing, security audit and anti-abuse invitation records may remain after deletion for legal or security reasons.</li>
             <li>Source-address records used to limit bulk registration are kept for no more than 30 days and are deleted thereafter.</li>
           </ul>
 
           <h2>8. Your rights</h2>
-          <p>In the app’s account center you can view and change your username, change your password, review and remove signed-in devices, or deactivate your account. You can also use the contact details below to request access to, correction of or deletion of the account information we hold about you, or to withdraw prior consent; we will handle such requests within a reasonable time in accordance with applicable law. Data that exists only on your devices or in your own storage can be exported or deleted by you at any time.</p>
+          <p>Manage your username, password and signed-in devices on your account page. On iOS or iPadOS, open your profile, select your account and choose Delete Account. After verification and confirmation, all devices are signed out. The expected review period is shown before submission. Approval starts removal of the account, associated personal data and Libzora Cloud data. Historical grants, cloud verification or Apple revocation can delay or prevent completion. Check Account Deletion Status on the original device. Only “Account deleted” confirms completion. Final results are available for 30 days after processing; keep the local receipt until you check.</p>
+          <p>You may also email us to request access, correction, deletion or withdrawal of consent. Email is not required to start in-app deletion. You control exports and deletion on your devices and personal storage.</p>
 
           <h2>9. Security</h2>
           <p>Communication between the apps and the account service uses HTTPS; sign-in passwords are never stored in plain text; sensitive settings such as API keys, storage credentials and sync keys are protected locally by the operating system’s secure storage; and full data backups and synced data support end-to-end encryption. Please keep your sync key safe: if it is lost, encrypted sync data and backups cannot be decrypted, and resetting your account password will not recover it.</p>
@@ -211,9 +217,9 @@
       
         <article data-legal="zh-Hant" lang="zh-Hant">
           <h1>隱私政策</h1>
-          <p class="legal-meta">生效日期：2026 年 12 月 8 日</p>
+          <p class="legal-meta">生效日期：2026 年 12 月 31 日</p>
           <div class="legal-summary">
-            Libzora 是一款本地優先的電子書閱讀與書庫管理工具。你的書籍檔案、封面、閱讀進度、書籤及批註預設僅存儲在你自己的設備上；應用不內建廣告或第三方統計分析組件，也不會自動上傳日誌或崩潰報告。僅在你主動使用同步、AI、外掛、版本檢查或帳號等聯網功能時，才會產生下文所述的必要資料傳輸。
+            Libzora 預設在本機儲存書庫，閱讀無須帳號。啟用同步、線上朗讀或 AI 等功能時，相關內容才會依下文說明傳輸。應用程式不含廣告、不跨應用程式追蹤，也不會自動上傳應用程式內的診斷記錄。
           </div>
 
           <h2>一、適用範圍</h2>
@@ -221,7 +227,7 @@
           <p>你自行配置並使用的第三方服務（例如自備對象存儲、WebDAV 服務、iCloud、AI 服務商、第三方線上朗讀服務商如 Fish Audio 及外掛訪問的外部站點）由各自的服務提供方依據其隱私政策處理資料，不在本政策的適用範圍內。</p>
 
           <h2>二、儲存在你設備上的資料</h2>
-          <p>以下資料均由應用在你的設備本地創建並儲存，我們既不會收集也無法訪問：</p>
+          <p>以下資料預設儲存在本機。選擇同步、匯出或使用下述連網功能時，相關資料可能會離開裝置：</p>
           <ul>
             <li>你匯入的書籍檔案、封面圖片與書籍元資料；</li>
             <li>閱讀進度、閱讀時長統計、書籤、劃線、批註以及讀後感；</li>
@@ -234,24 +240,25 @@
           <h2>三、何時會聯網，以及傳輸什麼</h2>
           <p><strong>檢查更新與資源下載。</strong>當應用檢查新版本，或下載你選擇的朗讀語音模型、Calibre 安裝指引等資源時，會向 GitHub 和 Libzora 官網發起請求。與訪問常規網站相同，目標伺服器會收到你的 IP 地址及基礎請求資訊（如應用版本和系統類型）。此類請求不包含你的書庫內容或任何閱讀資料。</p>
           <p><strong>選用閱讀字型。</strong>在國際區點選下載字型時，應用程式會向帳號服務傳送專用於字型下載的隨機安裝識別碼。為限制下載次數和流量並防範濫用，訪客依安裝識別碼及來源 IP 位址或網段計量，已登入的使用者依帳號及有效權益計量。下載時，帳號服務會短期處理字型與請求識別碼；由 Cloudflare 提供的傳遞服務會收到來源 IP 位址、字型識別碼和臨時下載憑證，不會收到登入權杖。下載不會傳送書名、正文或閱讀進度。瀏覽字型清單、預覽和使用已安裝的字型均可離線進行。</p>
-          <p><strong>跨設備同步。</strong>開啓同步功能後，應用會將書籍、封面、閱讀進度、書籤和批註直接傳輸至你自行選擇的存儲：自備的 S3 兼容存儲、WebDAV 服務，或你個人 Apple 賬戶下的 iCloud。上述資料不經過也不儲存在我們的伺服器上。設定同步密鑰後，資料會先在你的設備上完成加密再上傳；同步密鑰僅儲存在你的設備上，我們不持有且無法找回。需要說明的是，即便啓用端到端加密，存儲服務提供方仍可能看到檔案數量、大致體積和同步時間。</p>
-          <p><strong>AI 功能。</strong>當你使用 AI 閱讀助手、翻譯等功能時，應用僅會將完成該請求所必需的內容（例如你選中的文字、相關書籍片段和你的提問）直接發送至你自行配置的 AI 服務商，我們不會中轉或留存這些內容。</p>
-          <p><strong>線上朗讀服務。</strong>當你選擇使用自行配置的第三方線上朗讀服務（例如 Fish Audio）時，應用僅會將當前朗讀所需的一段文字以及你的語音與模型參數直接發送至你配置的服務商介面，用於產生朗讀音訊，我們不會中轉或留存這些內容。</p>
+          <p><strong>自備儲存空間與 iCloud。</strong>選用 S3、WebDAV 或個人 iCloud 時，裝置直接與該服務通訊，書庫內容不經 Libzora 中轉。儲存服務商可能看到檔案數量、大小和同步時間。</p>
+          <p><strong>Libzora 官方雲端。</strong>登入不會自動開啟同步。啟用後，書籍、封面、進度、書籤與註記會在裝置端加密，經 Cloudflare Workers 上傳至私有 R2 儲存空間。下載使用限時授權。帳號服務處理帳號與裝置識別碼、加密物件識別碼、版本、大小、同步時間和用量，用於授權、同步、解決衝突及防範濫用。Cloudflare 處理傳輸所需的 IP 位址、請求資訊及密文。我們不持有同步金鑰，無法解密書庫或找回金鑰。</p>
+          <p><strong>AI 助手、翻譯與查詞。</strong>使用線上服務時，裝置會將問題、必要的對話脈絡、所選文字或相關書籍片段直接傳送給你設定的 AI 服務商。Libzora 不代為轉送或保留這些請求。</p>
+          <p><strong>線上朗讀。</strong>使用 Fish Audio 等線上語音時，朗讀文字（含預讀片段或選取的快取章節）、音色與模型參數會直接傳給語音服務商。iOS 系統語音在本機合成。iOS 首次使用相關功能時會請求授權；你可在「我的 → 隱私授權」撤銷 AI 或聽書授權。撤銷不影響第三方已處理的請求。</p>
           <p><strong>外掛。</strong>外掛僅在你安裝並授予網路權限後才能訪問網路。例如，書籍資訊匹配類外掛會將書名、作者或 ISBN 等檢索詞發送至其所查詢的站點。</p>
           <p><strong>iOS / iPadOS 查詞。</strong>本機詞典不會將選取的文字傳至網路。只有你在「維基百科」分頁確認傳送後，應用程式才會將所選詞語或片語傳至 Wikimedia 的維基百科服務查詢；如未找到，可能改用另一語言版本查詢。</p>
           <p><strong>Kindle 相關功能。</strong>透過 USB 管理 Kindle 時，資料僅在電腦與裝置間傳輸。使用 Amazon 網頁傳送時，你直接使用 Amazon 的服務。透過電子郵件傳送時，應用程式會經由你設定的 SMTP 郵件服務商，將書名和整本電子書附件寄至指定的 Kindle 信箱。寄件地址、收件地址和郵件內容由郵件服務商及 Amazon 依各自的隱私權政策處理。</p>
-          <p><strong>問題反饋。</strong>應用內的反饋入口只是跳轉至 GitHub Issues 和使用者交流羣的連結，應用不會自動收集或附帶任何資訊。你在這些公開渠道發布的內容可能被他人看到，分享日誌或截圖前請檢查並遮蔽其中的個人敏感資訊。</p>
+          <p><strong>意見回饋與測試。</strong>你可主動透過電子郵件或 GitHub Issues 提交意見。公開問題可供他人查看，請先遮蔽個人資訊。使用 TestFlight 時，Apple 可能向開發者提供測試信箱、裝置與系統版本、使用及當機資訊，以及你提交的意見與截圖。請勿提交書籍內文或金鑰。</p>
 
           <h2>四、帳號服務處理的資訊</h2>
           <p>註冊並登入 Libzora 帳號完全可選；不登入帳號即可使用全部核心本地功能。如果你選擇使用帳號，帳號服務僅會處理以下必要資訊：</p>
           <ul>
-            <li><strong>帳號資料：</strong>使用者名、郵箱地址以及經過安全處理的登入密碼；</li>
+            <li><strong>帳號資料：</strong>使用者名稱、電子郵件、密碼驗證摘要，以及你選擇儲存的頭像編號和閱讀夥伴暱稱。使用 Apple 登入時，我們處理 Apple 提供的使用者識別碼、授權憑證與已驗證的電子郵件（可能是轉寄信箱），用於登入、綁定及撤銷授權；</li>
             <li><strong>設備與登入會話：</strong>應用爲每臺設備隨機生成的設備標識（不採集硬體序列號）、設備名稱與系統類型、登入時間及最近訪問時間，用於展示和管理你的已登入設備；</li>
             <li><strong>權益狀態：</strong>帳號關聯的試用狀態、權益開通情況及其有效期；</li>
             <li><strong>App Store 內購：</strong>購買時向 Apple 提供目前區域的 Libzora 帳號識別碼。購買、恢復或交易變更時，帳號服務會收到交易識別碼，向 Apple 核實商品、帳號關聯與退款狀態，並儲存核驗及權益記錄。付款由 Apple 處理，我們不會收到銀行卡資訊；</li>
             <li><strong>安全資訊：</strong>註冊與登入請求時的來源 IP 地址，用於限制批量註冊、防範濫用並保障帳號安全。</li>
           </ul>
-          <p>除下述選用用途外，上述資訊僅用於身份認證、郵箱驗證與密碼找回、設備管理、權益校驗和帳號安全。帳號服務<strong>絕不接收</strong>你的書籍檔案、封面、閱讀資料、批註、同步內容、同步密鑰、存儲連接憑據或 AI API Key。</p>
+          <p>受邀測試會核對已驗證的電子郵件並記錄邀請資格，避免重複領取。帳號服務不接收書籍、封面、進度或註記的明文，也不接收你的同步金鑰、自備儲存憑證或 AI 金鑰。</p>
           <p>如帳號服務提供多個獨立的伺服器區域，各區域的帳號資料均分別隔離存儲，互不複製、合併或跨區域互通。</p>
           <p><strong>官方雲端運作統計。</strong>為管理服務容量並防範濫用，伺服器依帳號識別碼彙總官方雲端請求的日期、類型、結果、次數與最後存取時間（精確到分鐘）。</p>
           <p><strong>選用的 Apple 退款審核資訊。</strong> 如果此功能已開放，僅在你於 iOS「隱私授權」明確同意、Apple 要求提供退款審核資訊，且相關交易及服務交付情況可核實時，Libzora 才可能向 Apple 提供交易識別碼、服務交付情況、購買前是否提供試用或樣本，以及退款建議。不提供書籍、閱讀內容或同步金鑰。若啟用自動建議，符合條件的每次提交都會附上不退款建議；最終由 Apple 決定。拒絕或撤回授權不影響正常使用或申請退款；撤回後不會發起新的提交，已傳送的資訊無法收回。</p>
@@ -262,7 +269,7 @@
           <h2>六、我們如何共享資訊</h2>
           <p>我們不會出售或出租你的個人資訊，也不會將其用於廣告投放或使用者畫像。除以下情形外，我們不會向第三方提供帳號資訊：</p>
           <ul>
-            <li>爲提供服務所必需，例如通過郵件發送服務向你的註冊郵箱投遞驗證碼或安全通知；</li>
+            <li>提供服務所需，例如由 Resend 等郵件服務商處理收件信箱與驗證碼或安全通知，或由 Cloudflare 提供人機驗證、網路防護及加密儲存；</li>
             <li>依據可適用的法律法規或有權機關的強制性要求；</li>
             <li>事先獲得你的明確同意。</li>
           </ul>
@@ -271,12 +278,14 @@
           <ul>
             <li>本地資料由你自行保管，刪除書籍、清理應用資料目錄或卸載應用即可從設備清除；</li>
             <li>儲存在你自備存儲或 iCloud 中的同步資料由你自行管理與刪除，停用帳號或卸載 Libzora 不會自動清除這些資料；</li>
-            <li>帳號資訊在帳號存續期間儲存。停用帳號後，我們會立即撤銷全部登入會話；爲保障安全、防止濫用並履行法定義務，必要的帳號與權益記錄仍會保留；</li>
+            <li>官方雲端試用自然到期後通常提供 7 天唯讀匯出期，付費訂閱到期後通常為 30 天，以帳號頁顯示的期限為準。期滿後停止存取，密文與版本紀錄須經核驗後清理，並非立即刪除。請在期限前匯出備份；</li>
+            <li>帳號資料在帳號存續期間保存。停用僅撤銷存取，不等於刪除。註銷完成後，必要的交易、授權、安全稽核及防止重複領取的邀請紀錄可能因法律義務或安全需要繼續保留；</li>
             <li>用於限制批量註冊的來源地址記錄最長保留 30 天，到期後自動清除。</li>
           </ul>
 
           <h2>八、你的權利</h2>
-          <p>你可以在應用的賬戶中心查看和修改使用者名、修改密碼、查看並移除已登入設備，或停用帳號。你也可以通過下方的聯繫方式，請求查閱、更正或刪除我們持有的帳號資訊，或撤回此前的同意；我們將在合理期限內依據可適用法律處理。對於只儲存在你設備或自備存儲中的資料，你可以隨時直接匯出或刪除。</p>
+          <p>你可在帳號頁修改使用者名稱或密碼、管理登入裝置。在 iOS / iPadOS 的「我的 → 使用者帳號 → 註銷帳號」驗證身分並確認後，所有裝置將登出。送出前會顯示預計審核期限；通過後，帳號、相關個人資料和官方雲端資料將進入清理流程。歷史授權、雲端資料核驗或撤銷 Apple 授權可能延長處理時間或阻止完成。請在原裝置的帳號頁開啟「註銷進度」查詢，只有顯示「帳號已刪除」才表示完成。最終結果可在處理結束後 30 天內查詢，請在此之前保留本機回執。</p>
+          <p>你也可透過下方信箱請求查閱、更正、刪除個人資訊或撤回同意。無須透過郵件即可在應用程式內申請註銷。你可以自行匯出或刪除本機及自備儲存空間中的資料。</p>
 
           <h2>九、資訊安全</h2>
           <p>客戶端與帳號服務之間的通信均採用 HTTPS 加密傳輸；登入密碼不以明文儲存；API Key、存儲憑據與同步密鑰等敏感配置均使用操作系統提供的安全存儲進行本機保護；完整資料備份與跨設備同步支援端到端加密。請妥善保管你的同步密鑰：遺失後，已加密的同步資料和備份將無法解密，重置帳號密碼也無法找回它。</p>

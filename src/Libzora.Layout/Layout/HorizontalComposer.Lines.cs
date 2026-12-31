@@ -16,6 +16,7 @@ internal sealed partial class HorizontalComposer
         public float Indent { get; set; }
         public bool EndsWithForcedBreak { get; set; }
         public bool StartsAnchoredPage { get; set; }
+        public bool BeforeMixedToken { get; set; }
         /// <summary>True when the final cell is a closing CJK mark intentionally hanging into the trailing margin.</summary>
         public bool HasHangingPunctuation { get; set; }
         /// <summary>Optical protrusion into the trailing margin (e.g. half a Latin hyphen or period).</summary>
@@ -26,6 +27,11 @@ internal sealed partial class HorizontalComposer
         public void Add(LayoutCell cell)
         {
             Cells.Add(cell);
+            IncludeMetrics(cell);
+        }
+
+        private void IncludeMetrics(LayoutCell cell)
+        {
             _advance += cell.Advance;
             Ascent = Math.Max(Ascent, cell.Ascent);
             Descent = Math.Max(Descent, cell.Descent);
@@ -50,8 +56,70 @@ internal sealed partial class HorizontalComposer
             }
         }
 
+        private const float MaxCjkExpansionEm = 0.25f;
+
+        private int CountExpandableGaps(int start, int end)
+        {
+            var count = 0;
+            for (var i = start; i + 1 < end; i++)
+                if (CanExpandGapBetween(i)) count++;
+            return count;
+        }
+
+        // A protected word or year has just wrapped. Move only a short suffix of
+        // adjacent Han cells, choosing the break with the lowest peak gap width.
+        // The token and every subsequent break stay fixed.
+        public void BalanceWith(LineBox previous, float previousWidth, float width, float em)
+        {
+            static bool PlainText(LayoutCell c) => c.TextStart >= 0 && !c.Style.NoWrap && !c.Style.PreserveWhitespace
+                && !c.JustifyAsUnit && c.ImagePath is null;
+            static bool PlainHan(LayoutCell c) => PlainText(c) && IsCjkIdeographCell(c);
+
+            var slack = width - Indent - Used;
+            var left = previous.Cells;
+            if (slack < 1.5f * em || StartsAnchoredPage || previous.EndsWithForcedBreak
+                || previous.HasHangingPunctuation || previous.OpticalTrailingProtrusion > 0
+                || left.Count < 5 || !PlainHan(Cells[0]) || !PlainHan(left[^1])
+                || left[^1].TextStart + left[^1].TextLength != Cells[0].TextStart)
+                return;
+
+            var gaps = CountExpandableGaps(0, Cells.Count);
+            var best = slack / Math.Max(1, gaps);
+            if (best <= 0.12f * em) return;
+            var previousGaps = previous.CountExpandableGaps(0, left.Count);
+            var previousSlack = previousWidth - previous.Indent - previous._advance;
+            var movedWidth = 0f;
+            var take = 0;
+            for (var n = 1; n <= 3 && n < previousGaps; n++)
+            {
+                var before = left[^(n + 1)];
+                var moved = left[^n];
+                // A comma may end the previous line, but never move it to the start.
+                if (!PlainHan(moved) || !PlainText(before)
+                    || !(IsCjkIdeographCell(before) || TypesetText.IsCompressibleClosingPunctuation(before.Text))
+                    || !previous.CanExpandGapBetween(left.Count - n - 1)
+                    || TypesetText.ShouldKeepTogether(before.Text, moved.Text)) break;
+                movedWidth += moved.Advance;
+                if (movedWidth > slack) break;
+                var leftGap = (previousSlack + movedWidth + before.TrailingLetterSpacing) / (previousGaps - n);
+                var peak = Math.Max(leftGap, (slack - movedWidth) / (gaps + n));
+                if (leftGap <= MaxCjkExpansionEm * em && peak < best)
+                {
+                    best = peak;
+                    take = n;
+                }
+            }
+            for (var i = 0; i < take; i++)
+            {
+                var moved = left[^1];
+                previous.RemoveLast();
+                Cells.Insert(0, moved);
+                IncludeMetrics(moved);
+            }
+        }
+
         /// <summary>
-        /// Distributes <paramref name="extra"/> pixels. Latin-majority lines
+        /// Distributes <paramref name="extra"/> pixels. Latin prose lines
         /// only expand their word spaces: expanding every glyph gap (the old
         /// behavior) pulled English words apart and produced the tell-tale
         /// "loose line" when a long word wrapped. Mobile prose starts with
@@ -164,11 +232,10 @@ internal sealed partial class HorizontalComposer
                 }
             }
 
-            // Only a line whose visible ink is majority Latin takes the
-            // space-only path. A Chinese sentence with an English name or an
-            // acronym is still justified between characters, which keeps the
-            // right edge flush instead of leaving it conspicuously ragged.
-            if (naturalLatin || (latinGlyphs > 0 && latinGlyphs * 2 >= inkGlyphs))
+            // An English name may outnumber the Han glyphs on a short line
+            // without turning it into Latin prose. Keep the word intact.
+            var mixed = !naturalLatin && (BeforeMixedToken || latinGlyphs > 0) && Cells.Exists(IsCjkIdeographCell);
+            if (naturalLatin || (!mixed && latinGlyphs > 0 && latinGlyphs * 2 >= inkGlyphs))
             {
                 var spaceCount = 0;
                 for (var index = start; index < end; index++)
@@ -269,15 +336,15 @@ internal sealed partial class HorizontalComposer
 
             // Itemization already separates Han characters. Keep every shaped
             // cell intact (including numeric runs and multi-glyph clusters).
-            var gaps = 0;
-            for (var index = start; index + 1 < end; index++)
-            {
-                if (CanExpandGapBetween(index)) gaps++;
-            }
+            var gaps = CountExpandableGaps(start, end);
             if (gaps == 0) return false;
 
             var perGap = extra / gaps;
-            if (perGap > fontSize * 0.25f) return false;
+            var limit = fontSize * MaxCjkExpansionEm;
+            if (perGap > limit && !mixed) return false;
+            // Do not drop all compensation just because the last fraction
+            // of the remaining space cannot be filled without loose tracking.
+            perGap = Math.Min(perGap, limit);
 
             for (var index = start; index + 1 < end; index++)
             {
@@ -286,8 +353,9 @@ internal sealed partial class HorizontalComposer
                 Cells[index] = cell with { Advance = cell.Advance + perGap };
             }
 
-            _advance += extra;
-            return true;
+            var expanded = perGap * gaps;
+            _advance += expanded;
+            return expanded >= extra - 0.01f;
         }
 
         internal static int CountMicroTrackGaps(LayoutCell cell)
@@ -387,6 +455,8 @@ internal sealed partial class HorizontalComposer
         {
             var left = Cells[index];
             var right = Cells[index + 1];
+            // A word space in a mixed line is one opportunity, not two.
+            if (left.IsSpace && index > 0 && Cells[index - 1].IsLatinWord && right.IsLatinWord) return false;
             return !KeepCellsTogether(left, right) && !IsTokenGap(Cells, index)
                 && !IsClosingMark(right) && !IsOpeningMark(left)
                 && !(IsClosingMark(left) && IsOpeningMark(right));

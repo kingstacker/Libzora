@@ -298,7 +298,14 @@ test('international plan cards show correct preview pricing and no checkout', ()
   assert.equal((membership.match(/data-i18n="membershipPreviewProCloudDuration"/g) || []).length, 2);
   assert.match(html, /data-i18n="membershipPreviewCloudFAQAnswer"/);
   const quota = membership.split('data-i18n="membershipPreviewCloudQuota"')[1].split('</tr>')[0];
-  assert.match(quota, /500 MB.*5 GB.*20 GB/s);
+  assert.match(membership, /data-i18n="membershipPreviewTrialCloud"[^>]*>[^<]*\b1 GB\b/);
+  assert.match(quota, /data-i18n="membershipPreviewTrialQuota"[^>]*>[^<]*\b1 GB\b.*\b5 GB\b.*\b20 GB\b/s);
+  for (const locale of ['zh-CN', 'zh-Hant', 'en-US']) {
+    const copy = JSON.parse(readFileSync(new URL(`../website/i18n/${locale}.json`, import.meta.url), 'utf8'));
+    for (const key of ['membershipPreviewTrialCloud', 'membershipPreviewTrialQuota']) {
+      assert.match(copy[key], /\b1 GB\b/, `${locale}: ${key}`);
+    }
+  }
   assert.equal((quota.match(/class="is-no"/g) || []).length, 2);
 });
 

@@ -23,13 +23,18 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertIn('Button(L("取消"), role: .cancel) {}', alert)
         self.assertIn("本机书库和阅读进度不受影响。", alert)
 
-    def test_deletion_status_has_no_standalone_mobile_entry(self):
+    def test_deletion_status_is_available_only_with_a_scoped_device_receipt(self):
         account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
         policy = (NATIVE / "NativeAccountSecurityPolicy.swift").read_text(encoding="utf-8")
-        self.assertNotIn('Button(L("查询注销进度"))', account)
-        self.assertNotIn('accessibilityIdentifier("account.deletion.status")', account)
-        self.assertNotIn('let hasReceipt:', account)
-        self.assertNotIn('static func showsEntry(', policy)
+        auth = (NATIVE / "NativeAccountAuth.swift").read_text(encoding="utf-8")
+        security = (NATIVE / "NativeAccountSecurity.swift").read_text(encoding="utf-8")
+        self.assertIn('guard removal?.hasReceipt == true', account)
+        self.assertIn('loadedRemovalContext == removalContext', account)
+        self.assertIn('showDeletionProgress: receiptAction', account)
+        self.assertIn('if let showDeletionProgress, !register, !resetMode', auth)
+        self.assertIn('account.deletion.timeline', security)
+        self.assertIn('options.reviewDays))', security)
+        self.assertIn('status != "rejected"', policy)
         self.assertIn('.sheet(isPresented: $showingDeletionProgress)', account)
         self.assertIn('accessibilityIdentifier("account.deletion.progress.refresh")', account)
 
@@ -233,6 +238,12 @@ class IOSAccountActionsTests(unittest.TestCase):
                 self.assertNotIn('1109898894', article)
                 self.assertNotIn('QQ', article)
                 self.assertIn('support@libzora.org', article)
+                self.assertIn('TestFlight', article)
+                self.assertIn({'zh-CN': '官方云', 'en-US': 'Libzora Cloud', 'zh-Hant': '官方雲端'}[lang], article)
+                if page.endswith('privacy.html'):
+                    for term in ('Cloudflare Workers', 'R2', 'Resend', 'Fish Audio', 'Apple', '7 ', '30 '):
+                        self.assertIn(term, article)
+                    self.assertIn({'zh-CN': '注销进度', 'en-US': 'Account Deletion Status', 'zh-Hant': '註銷進度'}[lang], article)
 
     def test_profile_header_matches_account_page_and_unified_plan_names(self):
         settings = (NATIVE / "NativeSettings.swift").read_text(encoding="utf-8")

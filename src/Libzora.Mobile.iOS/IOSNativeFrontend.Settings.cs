@@ -218,8 +218,11 @@ internal sealed partial class IOSNativeFrontend
                 var list = await modules.Accounts.Service.CheckDeletionStatusAsync(
                     (AccountRegion)args.GetProperty("region").GetInt32(), Text(args, "serverUrl"),
                     args.GetProperty("expectedSessionGeneration").GetInt64(), token);
+                var progress = list.Length == 0 ? "unknown"
+                    : list.All(s => s is "deleted" or "rejected") ? "finished"
+                    : list.Any(s => s is "pending" or "review" or "attention") ? "accepted" : "unknown";
                 return Data(("message", string.Join("\n", list.Select(AccountRemovalText.For(0).Describe))),
-                    ("status", list is ["deleted"] ? "deleted" : list.Any(x => x != "unknown") ? "accepted" : "unknown"));
+                    ("status", progress));
             }
             case "settings.account.deletion.submit":
             {

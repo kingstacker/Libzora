@@ -840,32 +840,42 @@ final class NativeAccountSecurityTests: XCTestCase {
         XCTAssertTrue(app.buttons["account.password.open"].exists)
     }
 
-    func testDeletionRequiresSeparateConfirmationWithoutStatusEntryAfterSignOut() {
+    func testDeletionRequiresConfirmationAndCanReopenPendingReceiptAfterSignOut() {
         app.terminate()
-        app.launchArguments.append("--libzora-test-account-deletion")
+        app.launchArguments += ["--libzora-test-account-deletion", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        app.tabBars.buttons["我的"].tap()
+        app.buttons["我的"].firstMatch.tap()
         app.buttons["profile.account"].tap()
         let delete = app.buttons["account.deletion.open"]
         XCTAssertTrue(delete.waitForExistence(timeout: 15))
         reveal(delete); delete.tap()
+        let timeline = app.staticTexts["account.deletion.timeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 8))
+        XCTAssertTrue(timeline.label.contains("7 天"))
         fillSecure("account.close.password", "fictional-ui-password")
-        let confirm = app.buttons["account.close.confirm"]
+        let confirm = app.buttons["account.deletion.review"]
         XCTAssertFalse(confirm.isEnabled)
         let phrase = app.textFields["account.close.confirmation"]
         phrase.tap(); phrase.typeText("申请删除账号"); dismissKeyboard()
         reveal(confirm)
         XCTAssertTrue(confirm.isEnabled)
         confirm.tap()
-        let secondConfirm = app.buttons["account.deletion.finalConfirm"]
-        XCTAssertTrue(secondConfirm.waitForExistence(timeout: 10))
+        // On iPad the confirmation popover exposes the action and its nested button.
+        let actions = app.buttons.matching(identifier: "account.deletion.finalConfirm")
+        XCTAssertTrue(actions.firstMatch.waitForExistence(timeout: 10))
+        guard let secondConfirm = actions.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            return XCTFail("No interactive confirmation action")
+        }
         secondConfirm.tap()
         let message = app.staticTexts["account.deletion.progress.message"]
         XCTAssertTrue(message.waitForExistence(timeout: 15), "Accepted request should open its progress directly")
         XCTAssertEqual(message.label, "删除申请已提交，等待人工审核。")
         let refresh = app.buttons["account.deletion.progress.refresh"]
         XCTAssertTrue(refresh.waitForExistence(timeout: 10))
-        refresh.tap()
+        app.buttons["account.deletion.progress.done"].tap()
+        let reopen = app.buttons["account.deletion.status"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 10))
+        reveal(reopen); reopen.tap()
         XCTAssertTrue(wait { message.exists && message.label == "账号已删除。" })
         XCTAssertFalse(refresh.exists)
         app.buttons["account.deletion.progress.done"].tap()

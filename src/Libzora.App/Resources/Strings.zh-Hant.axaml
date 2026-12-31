@@ -4281,4 +4281,10 @@
     <x:String x:Key="Ui.Auto.B3EE72B23F2799ED">櫻花粉</x:String>
     <x:String x:Key="Ui.Auto.5E0CC73D7D71523A">暖灰色</x:String>
     <x:String x:Key="Ui.Auto.BDA7495941B439A0">系統媒體控制</x:String>
+    <x:String x:Key="Ui.Auto.BB7B8E5C604E4560">註冊暫未開放，仍可使用本機閱讀和備份。</x:String>
+    <x:String x:Key="Ui.Auto.66D35C41D472C75B">請先用已綁定的 Apple 帳號重新登入，再申請註銷。</x:String>
+    <x:String x:Key="Ui.Auto.4E0D76B6AC5E5DBE">正在處理 Apple 解除綁定，請稍後再申請註銷。</x:String>
+    <x:String x:Key="Ui.Auto.3B6D414AFB834CB7">正在清理雲端資料，請稍後再申請註銷。</x:String>
+    <x:String x:Key="Ui.Auto.8FC3AE3656D1EF47">註銷申請未獲批准，帳號未刪除。請重新登入查看帳號狀態。</x:String>
+    <x:String x:Key="Ui.Auto.D01A1E965FFAE67B">註銷尚未完成，需要進一步核查。請在本機查詢後續結果，無須重複提交。</x:String>
 </ResourceDictionary>

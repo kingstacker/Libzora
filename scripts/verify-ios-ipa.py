@@ -23,6 +23,35 @@ REQUIRED_PRIVACY_CATEGORIES = (
     "NSPrivacyAccessedAPICategoryDiskSpace",
     "NSPrivacyAccessedAPICategorySystemBootTime",
 )
+# Keep this inventory in sync with App Privacy and the embedded policies. A
+# new purpose or category needs a fresh review, not just a valid plist type.
+ACCOUNT_DATA_TYPES = {
+    "NSPrivacyCollectedDataType" + name for name in (
+        "EmailAddress", "UserID", "DeviceID", "PurchaseHistory",
+        "ProductInteraction", "OtherUserContent", "OtherDataTypes",
+    )
+}
+
+
+def _check_data_use(manifest: dict, label: str, expected: set[str], errors: list[str]) -> None:
+    if manifest.get("NSPrivacyTracking") is not False or manifest.get("NSPrivacyTrackingDomains") != []:
+        errors.append(f"{label}: tracking or tracking domains do not match the privacy policy.")
+    entries = manifest.get("NSPrivacyCollectedDataTypes")
+    if not isinstance(entries, list) or len(entries) != len(expected):
+        errors.append(f"{label}: unexpected collected data inventory.")
+        return
+    remaining = expected.copy()
+    for entry in entries:
+        kind = entry.get("NSPrivacyCollectedDataType") if isinstance(entry, dict) else None
+        if (not isinstance(kind, str) or kind not in remaining
+                or entry.get("NSPrivacyCollectedDataTypeLinked") is not True
+                or entry.get("NSPrivacyCollectedDataTypeTracking") is not False
+                or entry.get("NSPrivacyCollectedDataTypePurposes") != ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]):
+            errors.append(f"{label}: unexpected collected data type, linkage, tracking or purpose.")
+            return
+        remaining.remove(kind)
+
+
 REQUIRED_FRAMEWORKS = (
     ("libpdfium.framework", "libpdfium"),
     ("libSkiaSharp.framework", "libSkiaSharp"),
@@ -253,8 +282,7 @@ def verify_app_bundle(
     else:
         try:
             privacy = _load_plist(privacy_path)
-            if not isinstance(privacy.get("NSPrivacyTracking"), bool):
-                errors.append("Main app PrivacyInfo.xcprivacy is missing boolean NSPrivacyTracking.")
+            _check_data_use(privacy, "Main app PrivacyInfo.xcprivacy", ACCOUNT_DATA_TYPES, errors)
             declared = {
                 entry.get("NSPrivacyAccessedAPIType"): entry.get("NSPrivacyAccessedAPITypeReasons")
                 for entry in privacy.get("NSPrivacyAccessedAPITypes", [])
@@ -356,7 +384,7 @@ def verify_app_bundle(
             errors.append("Missing PlugIns/LibzoraWidgets.appex/PrivacyInfo.xcprivacy.")
         else:
             try:
-                _load_plist(widget_privacy)
+                _check_data_use(_load_plist(widget_privacy), "Widget PrivacyInfo.xcprivacy", set(), errors)
             except Exception as error:
                 errors.append(f"Invalid widget PrivacyInfo.xcprivacy: {error}")
 

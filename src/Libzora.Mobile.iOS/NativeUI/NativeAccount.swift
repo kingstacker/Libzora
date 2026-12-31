@@ -14,6 +14,7 @@ struct NativeRemovalOptions: Decodable {
     }
     let reviewDays: Int
     let serverDisabled: Bool?
+    let hasReceipt: Bool
     let text: Copy
 }
 
@@ -46,8 +47,7 @@ struct NativeAccountPage: View {
     @State private var showingPasswordSheet = false
     @State private var showingCloseAccount = false
     @State private var didLoadAccountOnThisEntry = false
-    @State private var didReadRemovalOptions = false
-    @State private var removalOptionsGeneration: Int64?
+    @State private var loadedRemovalContext: RemovalContext?
     @State private var removal: NativeRemovalOptions?
     @State private var removalScope: NativeAccountScope?
     @State private var receiptCheckBusy = false
@@ -82,7 +82,7 @@ struct NativeAccountPage: View {
                 signedInForm
             } else {
                 NativeAccountAuthView(store: store, serverUrl: serverUrl, loading: loading,
-                                      loadError: status)
+                                      loadError: status, showDeletionProgress: receiptAction)
             }
         }
         .nativePageBar(
@@ -129,14 +129,8 @@ struct NativeAccountPage: View {
             await load()
             if !Task.isCancelled { didLoadAccountOnThisEntry = true }
         }
-        .task(id: store.account?.sessionGeneration) {
-            let generation = store.account?.sessionGeneration
-            guard !didReadRemovalOptions || removalOptionsGeneration != generation else { return }
-            await loadRemovalOptions()
-            if !Task.isCancelled {
-                removalOptionsGeneration = generation
-                didReadRemovalOptions = true
-            }
+        .task(id: removalContext) {
+            if loadedRemovalContext != removalContext { await loadRemovalOptions() }
         }
         .sheet(isPresented: $showingDeletionProgress) { deletionProgressSheet }
         .task(id: emailCountdownDeadline) {
@@ -158,6 +152,10 @@ struct NativeAccountPage: View {
             emailStatus = ""; emailStatusIsError = false
             appleStatus = ""; appleStatusIsError = false
             appleLinkSheetMode = nil
+            if store.account?.isLoggedIn == true {
+                showingDeletionProgress = false
+                deletionProgressMessage = ""
+            }
             signOutScope = nil
             status = ""
         }
@@ -204,6 +202,9 @@ struct NativeAccountPage: View {
                     },
                     signingOut: signingOut, accountStatus: status) {
                     accountSecuritySection
+                }
+                if let receiptAction {
+                    Section { Button(L("注销进度"), action: receiptAction).accessibilityIdentifier("account.deletion.status") }
                 }
                 closeAccountSection
             }
@@ -498,6 +499,16 @@ struct NativeAccountPage: View {
         }
     }
 
+    private struct RemovalContext: Equatable {
+        let region: Int
+        let endpoint: String
+        let generation: Int64?
+    }
+
+    private var removalContext: RemovalContext? {
+        store.account.map { RemovalContext(region: $0.region, endpoint: $0.serverUrl, generation: $0.sessionGeneration) }
+    }
+
     private func loadRemovalOptions() async {
         let account = store.account
         let generation = account?.sessionGeneration
@@ -510,6 +521,7 @@ struct NativeAccountPage: View {
               account.region == store.account?.region, !showingCloseAccount else { return }
         removal = options
         removalScope = account.scope
+        loadedRemovalContext = removalContext
     }
 
     private func deletionConfirmationDismissed() {
@@ -521,6 +533,22 @@ struct NativeAccountPage: View {
             showingDeletionProgress = true
         }
         Task { await loadRemovalOptions() }
+    }
+
+    // No public lookup form: only the protected receipt for this endpoint can
+    // reveal the action. Never send registration fields or the receipt to Swift.
+    private var receiptAction: (() -> Void)? {
+        guard removal?.hasReceipt == true, let account = store.account,
+              account.scope == removalScope, !account.requiresDataRestart,
+              loadedRemovalContext == removalContext else { return nil }
+        return {
+            guard !receiptCheckBusy, account.region == store.account?.region,
+                  account.serverUrl == store.account?.serverUrl,
+                  account.sessionGeneration == store.account?.sessionGeneration else { return }
+            deletionProgressMessage = ""
+            showingDeletionProgress = true
+            checkReceipt(account)
+        }
     }
 
     private var deletionProgressSheet: some View {
@@ -566,8 +594,9 @@ struct NativeAccountPage: View {
                     "region": account.region, "serverUrl": account.serverUrl,
                     "expectedSessionGeneration": account.sessionGeneration ?? 0
                 ])
-                if let scope = account.scope, result.status == "accepted" { NativeAppleCredentialStore.forget(scope) }
                 guard sameReceiptScope(account) else { return }
+                if let scope = account.scope, store.account?.isLoggedIn == false,
+                   result.status == "accepted" || result.status == "finished" { NativeAppleCredentialStore.forget(scope) }
                 deletionProgressMessage = result.message.isEmpty
                     ? L("这台设备没有可查询的注销申请。请使用提交申请的设备查询。")
                     : result.message

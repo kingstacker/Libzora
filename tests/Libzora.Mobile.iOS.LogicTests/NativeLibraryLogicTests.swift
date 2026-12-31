@@ -28,26 +28,32 @@ struct NativeLibraryLogicTests {
         return series
     }
 
-    private static func testReaderFigureCardLayout() {
+    private static func testReaderFootnoteCardLayout() {
         // At x=213 on a 393pt phone the old card left 24pt on the left but only 8pt on the right.
         for inset: CGFloat in [16, 24, 36] {
             for anchor: CGFloat in [48, 213, 345] {
                 let card = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
-                    viewportWidth: 393, bodyInset: inset, anchorX: anchor, isMedia: true)
+                    viewportWidth: 393, bodyInset: inset, anchorX: anchor)
                 let left = card.centerX - card.width / 2
                 let right = 393 - (card.centerX + card.width / 2)
                 check(left == inset && right == inset,
-                      "Phone figure at x=\(anchor) must match both \(inset)pt body margins, got \(left) and \(right)")
+                      "Phone note or figure at x=\(anchor) must match both \(inset)pt body margins, got \(left) and \(right)")
             }
         }
+
+        // A reference near the left edge used to pull text notes to an 8pt inset.
+        let note = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
+            viewportWidth: 393, bodyInset: 16, anchorX: 69)
+        check(note.width == 361 && note.centerX == 196.5,
+              "An off-center note must match the figure's 16pt margins on both sides")
 
         // In landscape a capped card can follow its reference until it reaches a text edge.
         let cases: [(anchor: CGFloat?, center: CGFloat)] = [(48, 266), (410, 410), (700, 474), (nil, 370)]
         for (anchor, center) in cases {
             let card = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
-                viewportWidth: 740, bodyInset: 36, anchorX: anchor, isMedia: true)
+                viewportWidth: 740, bodyInset: 36, anchorX: anchor)
             check(card.width == 460 && card.centerX == center,
-                  "Landscape figure must stay within the 36pt body margins and center at x=\(center)")
+                  "Landscape note or figure must stay within the 36pt body margins and center at x=\(center)")
         }
     }
 
@@ -279,7 +285,7 @@ struct NativeLibraryLogicTests {
 
     static func main() {
         testAdaptiveLayout()
-        testReaderFigureCardLayout()
+        testReaderFootnoteCardLayout()
         testReadingFormats()
         for cardHeight: CGFloat in [145, 183, 205, 248] {
             let cover = CGRect(x: 14.5, y: 320.25, width: 100, height: 145)

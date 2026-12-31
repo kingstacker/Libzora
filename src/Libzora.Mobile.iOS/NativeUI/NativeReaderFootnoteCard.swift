@@ -17,7 +17,7 @@ struct NativeFootnoteCardLayout {
             ? CGFloat((anchor.x + anchor.width / 2) / anchor.viewportWidth) * size.width
             : nil
         let horizontal = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
-            viewportWidth: size.width, bodyInset: bodyInset, anchorX: anchorX, isMedia: footnote.isMedia)
+            viewportWidth: size.width, bodyInset: bodyInset, anchorX: anchorX)
         width = horizontal.width
         let anchorTop = CGFloat(anchor.y) + surfaceTop
         let anchorBottom = anchorTop + CGFloat(anchor.height)

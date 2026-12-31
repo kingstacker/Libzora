@@ -70,23 +70,15 @@ enum NativeAdaptiveLayout {
     }
 
     /// The local reading column already excludes safe areas and any sidebar.
-    /// Media sizing and placement share the same body edges, so a full-width
-    /// preview cannot drift toward the reference that opened it.
+    /// Text notes and figures share both body edges. Only cards narrower
+    /// than the column can follow the tapped reference horizontally.
     static func readerFootnoteHorizontalLayout(
-        viewportWidth: CGFloat, bodyInset: CGFloat, anchorX: CGFloat?, isMedia: Bool
+        viewportWidth: CGFloat, bodyInset: CGFloat, anchorX: CGFloat?
     ) -> (width: CGFloat, centerX: CGFloat) {
         let viewport = finiteWidth(viewportWidth)
-        let width: CGFloat
-        let edge: CGFloat
-        if isMedia {
-            let margin = bodyInset.isFinite ? min(64, max(16, bodyInset)) : 24
-            edge = min(margin, viewport / 2)
-            width = min(460, viewport - 2 * edge)
-        } else {
-            // Text notes keep their existing width and extra anchor travel.
-            edge = 8
-            width = max(180, min(360, viewport - 32))
-        }
+        let margin = bodyInset.isFinite ? min(64, max(16, bodyInset)) : 24
+        let edge = min(margin, viewport / 2)
+        let width = min(460, viewport - 2 * edge)
         let x = anchorX.flatMap { $0.isFinite ? $0 : nil } ?? viewport / 2
         let minX = edge + width / 2
         return (width, max(minX, min(x, viewport - minX)))

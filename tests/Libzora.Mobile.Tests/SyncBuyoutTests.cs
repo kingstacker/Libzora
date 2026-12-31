@@ -869,8 +869,10 @@ public sealed partial class SyncBuyoutTests : IDisposable
 
     private sealed class Protector : ISecretProtector
     {
-        public byte[] Protect(byte[] data) => data;
-        public byte[] Unprotect(byte[] data) => data;
+        // Production protectors return independent buffers. The device store wipes
+        // plaintext before saving the protected bytes, including in restart tests.
+        public byte[] Protect(byte[] data) => data.ToArray();
+        public byte[] Unprotect(byte[] data) => data.ToArray();
     }
 
     private sealed class Probe : ISyncProviderFactory, ISyncProviderReadiness, ISyncObjectStore

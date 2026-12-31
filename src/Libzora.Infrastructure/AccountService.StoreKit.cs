@@ -69,6 +69,9 @@ public sealed partial class AccountService
                     StoreKitTransactionRevoked = receiptState[0] == "revoked" };
             }
             else member = member with { StoreKitTransactionId = null, StoreKitTransactionRevoked = null };
+            // StoreKit may invalidate a cached grant, but cannot issue a device proof.
+            if (member.StoreKitTransactionRevoked == true || !member.HasLifetimeFeatures || member.Tier != "lifetime")
+                _personalSync.Clear();
             StoreKitMembershipVerified?.Invoke(Status(), member);
             return member;
         }

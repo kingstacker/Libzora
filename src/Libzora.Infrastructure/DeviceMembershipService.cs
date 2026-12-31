@@ -34,13 +34,31 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
     private async Task<DeviceFeatureStatus> RefreshCoreAsync(AccountChangeScope expectedScope, CancellationToken token)
     {
         var device = await accounts.GetDeviceAsync(token);
-        var reply = await accounts.MemberRequestAsync(HttpMethod.Get, "devices/" + device.DeviceId,
-            AccountJsonContext.Default.DeviceFeatureStatus, null, token, expectedScope: expectedScope);
-        Validate(reply.Value, reply.Scope, device.DeviceId);
-        await CheckInvitationAsync(reply.Scope, reply.Value, token);
-        CheckCloudSubscription(reply.Scope, reply.Value);
-        if (reply.ServerDate is { } date) Times.Add(reply.Value, new(date));
-        return reply.Value;
+        var version = accounts.PersonalSyncVersion;
+        var receivedDevice = false;
+        try
+        {
+            var reply = await accounts.MemberRequestAsync(HttpMethod.Get, "devices/" + device.DeviceId,
+                AccountJsonContext.Default.DeviceFeatureStatus, null, token, expectedScope: expectedScope);
+            receivedDevice = true;
+            Validate(reply.Value, reply.Scope, device.DeviceId);
+            await CheckInvitationAsync(reply.Scope, reply.Value, token);
+            CheckCloudSubscription(reply.Scope, reply.Value);
+            if (reply.ServerDate is { } date) Times.Add(reply.Value, new(date));
+            await accounts.ObservePersonalSyncAsync(expectedScope, version, reply.Value, reply.ServerDate, token);
+            return reply.Value;
+        }
+        catch (InvalidOperationException e) when (!receivedDevice && e.InnerException is AccountService.TemporaryAccountOutage outage)
+        {
+            // An explicit refresh still fails. Only personal transfers can use the fallback.
+            await accounts.ReadPersonalSyncAsync(expectedScope, token, outage.RetryAfter);
+            throw;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            await accounts.ForgetPersonalSyncAsync(expectedScope);
+            throw;
+        }
     }
 
     // Display-only: server authenticated and bound to this precise login.
@@ -55,6 +73,8 @@ public sealed partial class DeviceMembershipService(AccountService accounts) : I
             || member.TrialDays is < 1 or > 30
             || member.TrialAvailable && (member.TrialClaimed || member.ProExpiresAt is not null))
             throw new InvalidOperationException(UiText.Get("账号服务返回了无效的会员或设备状态。"));
+        if (member.Tier == "free" || !member.HasLifetimeFeatures)
+            await accounts.ForgetPersonalSyncAsync(scope);
         return member;
     }
 

@@ -73,6 +73,10 @@ public sealed partial class AccountService
                 finally { _gate.Release(); }
                 throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
             }
+            if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
+                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
+                && TryGetHeaderErrorCode(response) is null or "maintenance" or "service_unavailable")
+                throw new InvalidOperationException("账号服务暂时不可用，请稍后重试。", new TemporaryAccountOutage(RetrySeconds(response)));
             if (!response.IsSuccessStatusCode) ThrowMemberApiFailure(response, AccountErrorContext.General);
             var value = await ReadAsync(response, metadata, token, maximumBytes: 64 * 1024);
             var serverDate = response.Headers.Date;

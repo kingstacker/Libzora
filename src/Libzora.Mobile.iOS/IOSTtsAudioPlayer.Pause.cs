@@ -2,11 +2,23 @@ using AVFoundation;
 using Foundation;
 using Libzora.Core;
 using Libzora.Infrastructure;
+using Libzora.Mobile.Views;
 
 namespace Libzora.iOSHead;
 
-internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPausePlayer
+internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPausePlayer, INativeSpeechMediaClock
 {
+    public event Action? AudioStarted;
+
+    public (double Elapsed, double Duration)? ReadSegmentTime()
+    {
+        lock (_gate)
+        {
+            if (_isPlayingSilence || _player is not { } player || !(player.Playing || IsPaused)) return null;
+            return (player.CurrentTime, player.Duration);
+        }
+    }
+
     public async Task PlayWithPauseAsync(
         string audioPath,
         TimeSpan trailingPause,
@@ -131,6 +143,7 @@ internal sealed partial class IOSTtsAudioPlayer : ITtsAudioPausePlayer
         using var registration = cancellationToken.Register(Stop);
         try
         {
+            if (!isSilence) AudioStarted?.Invoke();
             await finished.Task.ConfigureAwait(false);
 #if DEBUG
             if (!isSilence) IOSTtsBufferDiagnostics.AudioEnded();

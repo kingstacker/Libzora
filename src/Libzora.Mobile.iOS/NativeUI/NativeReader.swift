@@ -122,7 +122,10 @@ struct NativeReaderPage: View {
     private let footerHeight: CGFloat = 24
     private var reader: ReaderSnapshot { session.state }
     private var supportsSpeechCache: Bool { reader.ready && !reader.isPdf && !reader.isManga }
-    private var speechBarVisible: Bool { reader.speechActive }
+    private var speechPresentation: NativeReaderSpeechDockPolicy {
+        NativeReaderSpeechDockPolicy(speechState: reader.speechState, presented: speechPlayerPresented)
+    }
+    private var speechBarVisible: Bool { speechPresentation == .edge }
     private var footerFont: Font {
         reader.isPdf
             ? NativeTheme.font(11.5, relativeTo: .caption2)
@@ -1515,11 +1518,10 @@ struct NativeReaderPage: View {
             if openTransition == nil && !showingSearchResults {
                 // Toasts sit above whichever reader toolbars are showing instead of covering them.
                 NativeToast(message: store.toast, bottomInset: 12)
-                if speechPlayerPresented || speechBarVisible {
+                if speechPresentation != .hidden {
                     NativeReaderSpeechControls(
                         store: store, reader: reader, book: book, cacheJob: speechCacheJob,
                         presented: speechPlayerPresented, showingSettings: panel == .speech,
-                        suspended: panel != nil || showingSearchResults || (assistantOpen && !docksAssistantSidebar),
                         expand: openSpeechPlayer, collapse: { speechPlayerPresented = false },
                         contents: { panel = .toc }, settings: { panel = .speech },
                         offline: supportsSpeechCache ? { panel = .speechCache } : nil)

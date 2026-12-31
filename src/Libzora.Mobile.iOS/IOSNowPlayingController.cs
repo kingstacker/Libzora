@@ -18,7 +18,7 @@ internal sealed class IOSNowPlayingController : IDisposable
 {
     private readonly Func<ReaderPage?> _readerAccessor;
     private readonly List<(MPRemoteCommand Command, NSObject Token, TtsMediaCommand Kind)> _targets = [];
-    private sealed record Publication(ReaderPage Reader, TtsMediaInfo Info);
+    private sealed record Publication(ReaderPage Reader, TtsMediaInfo Info, bool Timed);
     private volatile Publication? _published;
     private nint _backgroundTaskId = UIApplication.BackgroundTaskInvalid;
     private string? _cachedCoverPath;
@@ -59,20 +59,47 @@ internal sealed class IOSNowPlayingController : IDisposable
             Unpublish();
             return;
         }
-        if (_published is { } previous && previous.Reader == reader && previous.Info == media) return;
-        _published = new(reader, media);
+        var time = reader.NativeSpeechSegmentTime();
+        // iOS advances a running clock itself. Republish on a new segment, pause,
+        // resume or when the file player becomes ready, not on each reader update.
+        var publication = new Publication(reader, media, time.HasValue);
+        if (_published == publication) return;
+        _published = publication;
         if (_targets.Count == 0) RegisterRemoteCommands();
         foreach (var (command, _, kind) in _targets) command.Enabled = media.Allows(kind);
-        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = new MPNowPlayingInfo
+        // AlbumTitle isn't visible in the compact lock-screen view. Keep the
+        // segment counter ahead of the author so long names cannot hide it.
+        var index = state.SpeechSegmentIndex;
+        var count = state.SpeechSegmentCount;
+        var hasSegment = index > 0 && index <= count;
+        var subtitle = hasSegment ? $"{index}/{count}" : media.Author;
+        if (hasSegment && !string.IsNullOrWhiteSpace(media.Author)) subtitle += $" · {media.Author}";
+        // Generated audio already encodes the chosen voice speed. AVAudioPlayer
+        // consumes one second of that file per real second, even at 1.5x TTS.
+        var rate = time.HasValue ? 1.0 : media.Speed;
+        var info = new MPNowPlayingInfo
         {
             Title = media.Title,
-            Artist = media.Author,
+            Artist = subtitle,
             AlbumTitle = media.Album,
-            PlaybackRate = media.Paused ? 0.0 : media.Speed,
-            DefaultPlaybackRate = media.Speed,
+            PlaybackRate = media.Paused ? 0.0 : rate,
+            DefaultPlaybackRate = rate,
             MediaType = MPNowPlayingInfoMediaType.Audio,
             Artwork = ResolveArtwork(media.CoverPath, paths)
         };
+        if (time is { } segment)
+        {
+            info.PlaybackDuration = segment.Duration;
+            info.ElapsedPlaybackTime = segment.Elapsed;
+            info.PlaybackProgress = (float)(segment.Elapsed / segment.Duration);
+        }
+        else if (hasSegment)
+        {
+            // Live speech has no known total duration. Publish completed
+            // segments as a fraction, never invented chapter timestamps.
+            info.PlaybackProgress = (index - 1f) / count;
+        }
+        MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = info;
     }
 
     private void Unpublish()

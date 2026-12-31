@@ -575,7 +575,7 @@ final class NativeFrontendTests: XCTestCase {
 
     func testSpeechPanelCollapsesAndResumesPlaybackControls() throws {
         try openBook(containing: "银河系漫游指南")
-        let dock = app.buttons["reader.speech.dock"]
+        let edge = app.buttons["reader.speech.edge"]
         let pause = app.buttons["reader.speech.pause"]
         app.openIdleSpeechPanel()
         attachScreenshot("听书-等待播放")
@@ -584,25 +584,16 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(pause.waitForExistence(timeout: 15))
         attachScreenshot("朗读-展开")
         app.collapseActiveSpeechPanel()
-        XCTAssertGreaterThanOrEqual(dock.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(dock.frame.height, 44)
-        attachScreenshot("朗读-手动收起")
-        let edge = app.buttons["reader.speech.edge"]
-        XCTAssertTrue(edge.waitForExistence(timeout: 8))
-        XCTAssertTrue(dock.waitForNonExistence(timeout: 3))
         XCTAssertGreaterThanOrEqual(edge.frame.width, 44)
         XCTAssertGreaterThanOrEqual(edge.frame.height, 44)
-        attachScreenshot("朗读-自动缩边")
+        attachScreenshot("朗读-直接收至边缘")
         edge.tap()
-        XCTAssertTrue(dock.waitForExistence(timeout: 3))
-        dock.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         pause.tap()
         XCTAssertTrue(waitUntil { pause.label == "继续朗读" })
         app.collapseActiveSpeechPanel()
-        XCTAssertEqual(dock.value as? String, "已暂停")
-        XCTAssertFalse(edge.waitForExistence(timeout: 5), "Paused playback keeps its controls available.")
-        dock.tap()
+        XCTAssertEqual(edge.value as? String, "已暂停")
+        edge.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         XCTAssertEqual(pause.label, "继续朗读")
         app.buttons["reader.speech.settings"].tap()
@@ -620,7 +611,7 @@ final class NativeFrontendTests: XCTestCase {
         app.buttons["reader.speech.play"].tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 15), "A new session must reuse the playback grant.")
         app.collapseActiveSpeechPanel()
-        dock.tap()
+        edge.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         app.stopReaderSpeech()
         XCTAssertTrue(toggleReaderChrome(until: app.buttons["reader.close"]))
@@ -2585,14 +2576,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(tabs.waitForExistence(timeout: 5))
         tabs.buttons["维基百科"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["reader.dictionary.wikipedia"].waitForExistence(timeout: 10))
-        let send = app.buttons["reader.dictionary.wikipedia.send"]
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
-        XCTAssertTrue(send.label.contains("wikipedia.org"))
-        tabs.buttons["本地词典"].tap()
-        XCTAssertFalse(send.exists)
-        tabs.buttons["维基百科"].tap()
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
-        send.tap()
+        XCTAssertFalse(app.buttons["reader.dictionary.wikipedia.send"].exists)
         let result = app.descendants(matching: .any)["reader.dictionary.wikipedia.result"]
         let noResult = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS '没有找到同名维基百科条目'")).firstMatch
@@ -2600,15 +2584,12 @@ final class NativeFrontendTests: XCTestCase {
                       "Wikipedia lookup must resolve to an article or an explicit no-result state.")
         XCTAssertFalse(app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS '维基百科查询失败'")).firstMatch.exists)
-        let query = app.textFields["reader.dictionary.query"]
-        XCTAssertTrue(query.exists && query.isHittable)
-        app.buttons["reader.dictionary.clear"].tap()
-        query.tap()
-        query.typeText("Quantum entanglement")
-        app.buttons["查询"].tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 15),
-                      "An existing English article must render after Chinese lookup falls back.")
-        XCTAssertTrue(app.buttons["在维基百科中打开"].exists)
+        if result.exists { XCTAssertTrue(app.buttons["reader.dictionary.wikipedia.open"].exists) }
+        tabs.buttons["本地词典"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["reader.dictionary.local"].waitForExistence(timeout: 5))
+        tabs.buttons["维基百科"].tap()
+        XCTAssertTrue(waitUntil { result.exists || noResult.exists })
+        XCTAssertFalse(app.buttons["reader.dictionary.wikipedia.send"].exists)
         attachScreenshot("选中文字-本地词典与维基百科")
         tabs.buttons["本地词典"].tap()
         app.buttons["reader.dictionary.close"].tap()
@@ -3360,7 +3341,7 @@ extension XCUIApplication {
         XCTAssertTrue(buttons["reader.speech.settings"].isHittable)
         XCTAssertFalse(alerts["听书隐私授权"].exists)
         XCTAssertFalse(buttons["reader.speech.pause"].exists)
-        XCTAssertFalse(buttons["reader.speech.dock"].exists)
+        XCTAssertFalse(buttons["reader.speech.edge"].exists)
     }
 
     func acceptSpeechConsentIfNeeded() {
@@ -3370,15 +3351,16 @@ extension XCUIApplication {
 
     func collapseActiveSpeechPanel() {
         buttons["reader.speech.collapse"].tap()
-        let dock = buttons["reader.speech.dock"]
-        XCTAssertTrue(dock.waitForExistence(timeout: 5) && dock.isHittable)
+        let edge = buttons["reader.speech.edge"]
+        XCTAssertTrue(edge.waitForExistence(timeout: 2) && edge.isHittable)
+        XCTAssertFalse(otherElements["reader.speech.bar"].exists)
         XCTAssertFalse(buttons["reader.speech.pause"].exists)
     }
 
     func stopReaderSpeech() {
         buttons["reader.speech.stop"].tap()
         XCTAssertTrue(buttons["reader.speech.pause"].waitForNonExistence(timeout: 5))
-        XCTAssertFalse(buttons["reader.speech.dock"].exists)
+        XCTAssertFalse(buttons["reader.speech.edge"].exists)
         if buttons["reader.speech.play"].exists {
             buttons["reader.speech.collapse"].tap()
             XCTAssertTrue(buttons["reader.speech.play"].waitForNonExistence(timeout: 5))

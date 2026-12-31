@@ -87,8 +87,24 @@ public sealed class ReaderSpeechEntryTests(MobileUiSession session)
                     var media = Assert.IsType<TtsMediaInfo>(reader.NativeSpeechMediaInfo("测试章"));
                     Assert.Equal(book.Title, media.Title);
                     Assert.Equal(1.3, media.Speed);
+                    Assert.Null(reader.NativeSpeechSegmentTime());
+                    var clockReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    reader.NativeStateChanged += _ =>
+                    {
+                        if (reader.NativeSpeechSegmentTime() is (2.5, 9.0)) clockReady.TrySetResult();
+                    };
+                    player.StartClock(2.5, 9);
+                    await clockReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     reader.NativeHandleMediaCommand(media.Generation, TtsMediaCommand.Pause);
                     Assert.True(reader.NativeSpeechMediaInfo("测试章")!.Paused);
+                    Assert.Equal((2.5, 9.0), reader.NativeSpeechSegmentTime());
+                    player.StartClock(10, 9);
+                    Assert.Equal((9.0, 9.0), reader.NativeSpeechSegmentTime());
+                    player.StartClock(1, 0);
+                    Assert.Null(reader.NativeSpeechSegmentTime());
+                    player.StartClock(double.NaN, 3);
+                    Assert.Null(reader.NativeSpeechSegmentTime());
+                    player.StartClock(1, 3);
                     reader.NativeHandleMediaCommand(media.Generation, TtsMediaCommand.Play);
                     Assert.False(player.IsPaused);
                     if (!cacheWhilePlaying)
@@ -108,6 +124,7 @@ public sealed class ReaderSpeechEntryTests(MobileUiSession session)
                     await reader.NativeToggleSpeechAsync();
                     await Render();
                     Assert.Equal(TtsPlaybackState.Stopped, reader.GetNativeState().SpeechState);
+                    Assert.Null(reader.NativeSpeechSegmentTime());
                     Assert.False(shell.FindControl<Control>("SheetScope")!.IsVisible);
                 }
             }
@@ -188,8 +205,17 @@ public sealed class ReaderSpeechEntryTests(MobileUiSession session)
         }
         public void Dispose() { }
     }
-    private sealed class HoldingPlayer : ITtsAudioPlayer
+    private sealed class HoldingPlayer : ITtsAudioPlayer, INativeSpeechMediaClock
     {
+        private (double Elapsed, double Duration)? _time;
+        public event Action? AudioStarted;
+        public (double Elapsed, double Duration)? ReadSegmentTime() => _time;
+        public void StartClock(double elapsed, double duration)
+        {
+            _time = (elapsed, duration);
+            AudioStarted?.Invoke();
+        }
+
         public bool Started { get; private set; }
         public bool IsAvailable => true;
         public string? UnavailableReason => null;

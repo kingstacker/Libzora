@@ -366,7 +366,11 @@ struct NativeFloatingDictionaryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Picker("", selection: $activeTab) {
+                Picker("", selection: Binding(get: { activeTab }, set: { tab in
+                    guard tab != activeTab else { return }
+                    activeTab = tab
+                    wikipediaConsent.selectTab(term: term, showingWikipedia: tab == 2, hasArticle: wikipedia != nil)
+                })) {
                     Text(L("本地词典")).tag(0)
                     Text(L("AI 查词")).tag(1)
                     Text(L("维基百科")).tag(2)
@@ -432,7 +436,6 @@ struct NativeFloatingDictionaryCard: View {
         .task { lookupLocal() }
         .onDisappear { wikipediaConsent.cancel() }
         .onChange(of: activeTab) { tab in
-            if tab != 2 { wikipediaConsent.cancel() }
             if tab == 1 { lookupAiIfNeeded() }
         }
         .onChange(of: colorScheme) { _ in
@@ -543,14 +546,11 @@ struct NativeFloatingDictionaryCard: View {
                 Text(wikipediaStatus)
                     .font(NativeTheme.font(13, relativeTo: .footnote))
                     .foregroundStyle(NativeTheme.secondary)
+                Button(L("重试")) {
+                    wikipediaConsent.selectTab(term: term, showingWikipedia: activeTab == 2)
+                }
+                .accessibilityIdentifier("reader.dictionary.wikipedia.retry")
             }
-            Button {
-                wikipediaConsent.approve(term: term, showingWikipedia: activeTab == 2)
-            } label: {
-                Label(L("发送") + " → wikipedia.org", systemImage: "globe")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reader.dictionary.wikipedia.send")
         }
     }
 

@@ -47,7 +47,7 @@ struct NativePageTabLayout {
     }
 
     /// Reserves bottom space on the trailing edge so overflowing page tabs stay
-    /// clear of the reader toolbar, footer, right-docked speech button, mini bar
+    /// clear of the reader toolbar, footer, right-docked speech button
     /// and expanded speech player.
     static func bottomInset(
         safeBottom: CGFloat,

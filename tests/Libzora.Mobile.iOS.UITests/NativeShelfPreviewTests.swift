@@ -255,7 +255,7 @@ final class NativeShelfPreviewTests: XCTestCase {
             XCTAssertTrue(pause.waitForExistence(timeout: 20))
             capture("\(prefix)-\(appearance)-speech-panel-playing")
             app.collapseActiveSpeechPanel()
-            let dock = app.buttons["reader.speech.dock"]
+            let dock = app.buttons["reader.speech.edge"]
             if !search.exists {
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
             }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension ReaderSnapshot {
-    var speechActive: Bool { speechState != 0 && speechState != 4 }
+    var speechActive: Bool { NativeReaderSpeechDockPolicy(speechState: speechState, presented: false) == .edge }
     var speechPaused: Bool { speechState == 3 }
 }
 
@@ -13,7 +13,7 @@ struct NativeSpeechCacheObserver: ViewModifier {
     let suspended: Bool
     @Binding var pendingID: String?
     @Binding var job: NativeSpeechCacheJob?
-    // Like the speech dock, use UIKit activity: the hosted reader's SwiftUI
+    // Use UIKit activity: the hosted reader's SwiftUI
     // scenePhase can remain inactive even after a sheet has been dismissed.
     @State private var appActive = UIApplication.shared.applicationState == .active
 
@@ -66,7 +66,6 @@ struct NativeReaderSpeechControls: View {
     let cacheJob: NativeSpeechCacheJob?
     let presented: Bool
     let showingSettings: Bool
-    let suspended: Bool
     let expand: () -> Void
     let collapse: () -> Void
     let contents: () -> Void
@@ -75,14 +74,8 @@ struct NativeReaderSpeechControls: View {
     @Environment(\.locale) private var uiLocale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @Environment(\.dynamicTypeSize) private var typeSize
     @GestureState private var dragOffset: CGFloat = 0
-    @GestureState private var touchingBar = false
-    @State private var docked = false
-    // This UIKit-hosted reader's SwiftUI scenePhase can remain inactive while visible.
-    @State private var appActive = UIApplication.shared.applicationState == .active
     @State private var previewProgress: Double?
     @State private var starting = false
     @State private var idleSpeed: Double?
@@ -110,48 +103,22 @@ struct NativeReaderSpeechControls: View {
 
     var body: some View {
         let _ = uiLocale
-        let dockPolicy = NativeReaderSpeechDockPolicy(
-            speechState: reader.speechState, presented: presented, hasCacheJob: cacheJob != nil,
-            needsPersistentControls: voiceOver || switchControl,
-            suspended: suspended || !appActive || touchingBar, docked: docked)
         ZStack(alignment: .bottomTrailing) {
-            if dockPolicy == .edge {
+            if presented {
+                player
+                    .offset(y: reduceMotion ? 0 : dragOffset)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: 540)
+                    .frame(maxWidth: .infinity)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            } else {
                 edgeButton
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
-            } else {
-                Group {
-                    if presented {
-                        player
-                            .offset(y: reduceMotion ? 0 : dragOffset)
-                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    } else {
-                        miniBar.transition(.opacity)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .frame(maxWidth: 540)
-                .frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .buttonStyle(NativeGlassToolbarButtonStyle())
         .padding(.bottom, 8)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: dockPolicy == .edge)
-        .onAppear { appActive = UIApplication.shared.applicationState == .active }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            appActive = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            appActive = false
-        }
-        .onChange(of: dockPolicy) { if $0 == .pinned { docked = false } }
-        .task(id: dockPolicy) {
-            guard dockPolicy == .countdown else { return }
-            do { try await Task.sleep(nanoseconds: NativeReaderSpeechDockPolicy.delayNanoseconds) }
-            catch { return }
-            guard !Task.isCancelled else { return }
-            docked = true
-        }
     }
 
     private var playerBody: some View {
@@ -426,59 +393,8 @@ struct NativeReaderSpeechControls: View {
         .contentShape(Rectangle())
     }
 
-    private var miniBar: some View {
-        HStack(spacing: 0) {
-            Button(action: expand) {
-                HStack(spacing: 10) {
-                    BookCover(book: book, width: 25, height: 34)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(reader.chapter.isEmpty ? book.title : reader.chapter)
-                            .font(NativeTheme.font(14, relativeTo: .subheadline).weight(.medium))
-                        HStack(spacing: 4) {
-                            if isSpeaking {
-                                NativeSpeechWaveformIcon(active: true, size: 10, weight: .medium, reduceMotion: reduceMotion)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(reader.speechActive ? reader.speechStatus : cacheJob?.status ?? "")
-                                .font(NativeTheme.font(11, relativeTo: .caption2).monospacedDigit())
-                                .accessibilityIdentifier("reader.speech.status")
-                        }
-                        .foregroundStyle(NativeTheme.secondary)
-                    }
-                    .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel(L("展开朗读控制"))
-            .accessibilityValue(reader.speechActive ? reader.speechStatus : cacheJob?.status ?? "")
-            .accessibilityHint(reader.chapter)
-            .accessibilityIdentifier("reader.speech.dock")
-            if let cacheJob, let offline {
-                Button(action: offline) {
-                    cacheProgress(cacheJob).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(L("离线缓存"))
-                .accessibilityValue(cacheJob.status)
-                .accessibilityIdentifier("reader.speech.cache")
-            }
-            if reader.speechActive {
-                iconButton(playbackSymbol, playbackLabel, "reader.speech.dock.pause", action: togglePlayback)
-                stopButton
-            }
-        }
-        .padding(.leading, 15)
-        .padding(.trailing, 6)
-        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
-        .contentShape(Capsule())
-        .simultaneousGesture(DragGesture(minimumDistance: 0)
-            .updating($touchingBar) { _, touching, _ in touching = true })
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("reader.speech.bar")
-    }
-
     private var edgeButton: some View {
-        Button { docked = false } label: {
+        Button(action: expand) {
             NativeSpeechWaveformIcon(active: isSpeaking, size: 15, weight: .medium, reduceMotion: reduceMotion)
                 .frame(width: 26, height: 42)
                 .modifier(NativeLiquidGlassSurface.readerToolbar(shape: NativeSpeechDockShape(), compact: true))
@@ -487,19 +403,10 @@ struct NativeReaderSpeechControls: View {
         }
         .accessibilityLabel(L("展开朗读控制"))
         .accessibilityValue(reader.speechStatus)
+        .accessibilityHint(reader.chapter)
+        .accessibilityAction(named: Text(playbackLabel), togglePlayback)
+        .accessibilityAction(named: Text(L("停止朗读"))) { run("speechStop") }
         .accessibilityIdentifier("reader.speech.edge")
-    }
-
-    private func cacheProgress(_ job: NativeSpeechCacheJob) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold))
-            Text("\(job.completed)/\(job.total)")
-                .font(NativeTheme.font(12, relativeTo: .caption).monospacedDigit())
-                .lineLimit(1).minimumScaleFactor(0.75)
-        }
-        .foregroundStyle(NativeTheme.secondary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(job.status)
     }
 
     private func iconButton(_ symbol: String, _ label: String, _ id: String, size: CGFloat = 18,
@@ -510,10 +417,6 @@ struct NativeReaderSpeechControls: View {
         }
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
-    }
-
-    private var stopButton: some View {
-        iconButton("stop.fill", L("停止朗读"), "reader.speech.stop", size: 16) { run("speechStop") }
     }
 
     private var playbackSymbol: String { reader.speechActive && !reader.speechPaused ? "pause.fill" : "play.fill" }

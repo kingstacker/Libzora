@@ -7,6 +7,14 @@ using Libzora.Infrastructure;
 
 namespace Libzora.Mobile.Views;
 
+// File playback starts asynchronously after the service reports Playing. Live
+// speech and the silence between segments have no seekable audio timeline.
+public interface INativeSpeechMediaClock
+{
+    event Action? AudioStarted;
+    (double Elapsed, double Duration)? ReadSegmentTime();
+}
+
 public sealed record NativeReaderState(
     bool Ready, bool ChromeVisible, bool IsPdf, string Title, string Chapter,
     string Position, double Progress, bool Bookmark, string? Error,
@@ -104,6 +112,7 @@ public sealed record NativeReaderAiContextSnapshot(
 /// </summary>
 public partial class ReaderPage
 {
+    private INativeSpeechMediaClock? _speechMediaClock;
     private bool _usesNativeFrontend;
     private bool _nativeTablet;
     private Size? _nativeViewportHint;
@@ -595,6 +604,16 @@ public partial class ReaderPage
         }
         _tts?.PauseOrResume();
     }
+
+    public (double Elapsed, double Duration)? NativeSpeechSegmentTime()
+    {
+        if (_disposed || _speechSelectionOnly || _tts is not { IsSelectionPlayback: false,
+                State: TtsPlaybackState.Playing or TtsPlaybackState.Paused }
+            || _speechMediaClock?.ReadSegmentTime() is not { } time
+            || !double.IsFinite(time.Duration) || time.Duration <= 0 || !double.IsFinite(time.Elapsed)) return null;
+        return (Math.Clamp(time.Elapsed, 0, time.Duration), time.Duration);
+    }
+
     public TtsMediaInfo? NativeSpeechMediaInfo(string chapter) => _disposed || _speechSelectionOnly
         ? null : _tts?.GetMediaInfo(BookTitle, BookAuthors, chapter, BookCoverPath);
 

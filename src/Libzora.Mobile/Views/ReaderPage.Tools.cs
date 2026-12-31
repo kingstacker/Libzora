@@ -461,6 +461,14 @@ public partial class ReaderPage
             token => Dispatcher.UIThread.InvokeAsync(AdvanceForSpeechAsync).WaitAsync(token),
             prefetchDocumentAccessor: BuildNextSpeechDocumentAsync,
             networkMonitor: _ttsNetworkMonitor);
+        if (_usesNativeFrontend && player is INativeSpeechMediaClock clock)
+        {
+            _speechMediaClock = clock;
+            clock.AudioStarted += () => Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(tts, _tts)) NotifyNativeState();
+            });
+        }
         tts.StateChanged += (_, e) => Dispatcher.UIThread.Post(() => PresentSpeech(e));
         return tts;
     }
@@ -844,6 +852,7 @@ public partial class ReaderPage
             await NativeStopSpeechAsync();
             _tts?.Dispose();
             _tts = null;
+            _speechMediaClock = null;
         }
         var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
         _speechSpeed = settings.Speed;

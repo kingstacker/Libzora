@@ -228,7 +228,7 @@ public sealed record ReaderLayoutSettings(
     string FontFamily = ReaderFontDefaults.DefaultFamily,
     int FlowMode = 1,
     bool VerticalWriting = false,
-    bool TwoPageMode = false)
+    bool TwoPageMode = false) : System.Text.Json.Serialization.IJsonOnDeserializing
 {
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? ExtensionData { get; init; }
@@ -295,7 +295,26 @@ public sealed record ReaderLayoutSettings(
     public int MangaSharpness { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public int MangaAutoScrollSpeed { get; init; } = 40;
-    public int AutoScrollSpeed { get; init; } = 40;
+
+    // v7 authenticates the serialized layout. A missing speed and an explicit
+    // reset to 40 read identically, but must retain different wire bytes.
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonPropertyName(nameof(AutoScrollSpeed))]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    private int? StoredAutoScrollSpeed { get; set; } = DefaultAutoScrollSpeed;
+
+    // Fresh layouts keep emitting the current default. For existing JSON only
+    // restore the field if the writer actually supplied it.
+    void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing() => StoredAutoScrollSpeed = null;
+
+    private const int DefaultAutoScrollSpeed = 40;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int AutoScrollSpeed
+    {
+        get => StoredAutoScrollSpeed ?? DefaultAutoScrollSpeed;
+        init => StoredAutoScrollSpeed = value;
+    }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public double MangaZoom { get; init; } = 1;
 }
@@ -449,6 +468,8 @@ public static class ReaderLayoutDefaults
             ? null
             : settings.LatinFontFamily.Trim();
         var verticalWriting = !settings.MangaMode && settings.VerticalWriting;
+        if (settings.AutoScrollSpeed is < 10 or > 200)
+            settings = settings with { AutoScrollSpeed = Math.Clamp(settings.AutoScrollSpeed, 10, 200) };
         return settings with
         {
             TypographyMode = NormalizeTypographyMode(settings.TypographyMode),
@@ -468,8 +489,7 @@ public static class ReaderLayoutDefaults
             // to recreate vertical scrolling or a vertical two-page spread.
             FlowMode = verticalWriting ? 1 : settings.FlowMode == 1 ? 1 : 0,
             VerticalWriting = verticalWriting,
-            TwoPageMode = !verticalWriting && settings.TwoPageMode,
-            AutoScrollSpeed = Math.Clamp(settings.AutoScrollSpeed, 10, 200)
+            TwoPageMode = !verticalWriting && settings.TwoPageMode
         };
     }
 }

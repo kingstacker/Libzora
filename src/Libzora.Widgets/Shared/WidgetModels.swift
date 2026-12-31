@@ -300,12 +300,12 @@ enum ReadingCompanion: String, CaseIterable {
 
         var scale: CGFloat {
             switch self {
-            case .nest: return 0.71
-            case .peek: return 0.76
-            case .sprout: return 0.82
-            case .bow: return 0.88
-            case .star: return 0.94
-            case .spectacles: return 0.98
+            case .nest: return 0.50
+            case .peek: return 0.58
+            case .sprout: return 0.67
+            case .bow: return 0.76
+            case .star: return 0.85
+            case .spectacles: return 0.93
             case .graduate: return 1
             }
         }
@@ -369,10 +369,17 @@ enum CompanionMascotLayout {
     static func seasonalGroundFrame(stage: ReadingCompanion.Milestone, role: ReadingCompanion) -> CGRect {
         let animal = role.isAnimal
         let width: CGFloat = animal ? 0.20 : 0.18
-        let spread: CGFloat = animal ? 0.38 : 0.30
-        let center = 0.5 + spread * stage.scale
+        let center: CGFloat = animal
+            ? 0.5 + 0.21 + 0.17 * stage.scale
+            : 0.5 + 0.21 + 0.09 * stage.scale
         let baseline = animal ? pawLine : 0.91
         return CGRect(x: center - width / 2, y: baseline - width * 0.79, width: width, height: width)
+    }
+
+    static func milestoneGroundFrame(stage: ReadingCompanion.Milestone) -> CGRect {
+        let width: CGFloat = 0.22
+        let center = max(0.15, 0.5 - (0.21 + 0.14 * stage.scale))
+        return CGRect(x: center - width / 2, y: pawLine - width * 0.82, width: width, height: width)
     }
 
     /// Centres measured in each transparent, front-facing portrait. Ear clips

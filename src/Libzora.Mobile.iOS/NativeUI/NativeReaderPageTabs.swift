@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class NativePageTabStream: ObservableObject {
     @Published private(set) var tabs: [NativePageTab] = []
+    @Published var currentIDs: Set<String> = []
     @Published var scrollTarget: String?
     @Published private(set) var activityRevision = 0
 
@@ -18,6 +19,7 @@ final class NativePageTabStream: ObservableObject {
 
     func reset() {
         tabs = []
+        currentIDs = []
         scrollTarget = nil
     }
 }
@@ -51,7 +53,7 @@ struct NativeReaderPageTabs: View {
             if let layout = NativePageTabLayout(count: stream.tabs.count, in: geometry.size,
                     mode: mode, collapsed: countdown != nil && collapsedAt == countdown,
                     margin: margin, top: top, bottom: bottom) {
-                NativePageTabOverlay(tabs: stream.tabs, layout: layout, scrollTarget: $stream.scrollTarget,
+                NativePageTabOverlay(tabs: stream.tabs, currentIDs: stream.currentIDs, layout: layout, scrollTarget: $stream.scrollTarget,
                     onInteraction: { active in
                         touching = active
                         // A fast tap can begin and end within a single render pass.

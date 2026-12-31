@@ -32,7 +32,6 @@ public partial class MainWindow
         var dialog = new ReaderFontCatalogWindow
         {
             CurrentFamily = current.FontFamily,
-            BookOnly = reader && ReaderUsesBookOverride,
             NetworkPermit = network,
             Install = InstallAsync,
             Remove = RemoveAsync,

@@ -1,11 +1,15 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:Libzora" x:Class="Libzora.ReaderFontCatalogWindow"
-        Title="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}" Width="520" Height="440" MinWidth="420" MinHeight="340"
+        Title="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}" Width="520" Height="420" MinWidth="420" MinHeight="340"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="{DynamicResource PaperBrush}"
         FontFamily="{DynamicResource DefaultAppFontFamily}">
     <Window.Styles>
-        <Style Selector="Button">
-            <Setter Property="MinHeight" Value="30" />
+        <Style Selector="Button.fontAction">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="Margin" Value="3,0" />
+            <Setter Property="MinWidth" Value="78" />
+            <Setter Property="Height" Value="35" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Padding" Value="12,4" />
         </Style>
@@ -16,14 +20,7 @@
         </Style>
     </Window.Styles>
     <Grid RowDefinitions="Auto,Auto,*" Margin="24,18,24,16">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,12">
-            <StackPanel Spacing="5" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}" FontSize="20" FontWeight="SemiBold" />
-                <TextBlock x:Name="ScopeText" Classes="detail" />
-            </StackPanel>
-            <Button Grid.Column="1" Classes="quiet" VerticalAlignment="Center" Click="Close_Click"
-                    Content="{DynamicResource Ui.Auto.3FD47EDCE45B3603}" AutomationProperties.Name="{DynamicResource Ui.Auto.3FD47EDCE45B3603}" />
-        </Grid>
+        <TextBlock Text="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12" />
         <StackPanel Grid.Row="1" Margin="0,2,0,10" Spacing="3">
             <TextBlock x:Name="PreviewTitle" Classes="detail" HorizontalAlignment="Center" />
             <Border x:Name="PreviewSample" Height="42" MaxWidth="420" Background="{DynamicResource InkBrush}"
@@ -40,12 +37,12 @@
                                     <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding Detail}" Classes="detail" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <Button Classes="quiet" IsVisible="{Binding Installed}" IsEnabled="{Binding Idle}" Click="Delete_Click"
+                                <UniformGrid Grid.Column="1" Rows="1" Margin="-3,0" VerticalAlignment="Center">
+                                    <Button Classes="quiet fontAction" IsVisible="{Binding Installed}" IsEnabled="{Binding Idle}" Click="Delete_Click"
                                             Content="{DynamicResource Ui.Auto.2F9DAA828907B93F}" AutomationProperties.Name="{Binding DeleteLabel}" />
-                                    <Button MinWidth="76" IsEnabled="{Binding CanAct}" Content="{Binding Action}" Click="Action_Click"
+                                    <Button Classes="fontAction" IsEnabled="{Binding CanAct}" Content="{Binding Action}" Click="Action_Click"
                                             AutomationProperties.Name="{Binding ActionLabel}" />
-                                </StackPanel>
+                                </UniformGrid>
                                 <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="5" IsVisible="{Binding HasStatus}">
                                     <ProgressBar Height="3" Minimum="0" Maximum="1" Value="{Binding Progress}" IsVisible="{Binding Downloading}"
                                                  Foreground="{DynamicResource InkBrush}" Background="{DynamicResource HairlineBrush}"

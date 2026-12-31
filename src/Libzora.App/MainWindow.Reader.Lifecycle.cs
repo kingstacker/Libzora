@@ -276,6 +276,7 @@ public partial class MainWindow
         HideReaderAnnotationHoverPopup();
         _readerBookmarkIndicatorSequence++;
         ReaderBookmarkCornerMarker.IsVisible = false;
+        ResetReaderPageTabs();
         _readerActiveSyncedMarker = null;
         _readerSyncedMarkerScrollOrigin = 0;
         _readerSyncedMarkerScrollArmed = false;

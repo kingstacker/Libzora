@@ -2728,8 +2728,8 @@
     <x:String x:Key="Ui.Reading.Month">月</x:String>
     <x:String x:Key="Ui.Reading.Year">年</x:String>
     <x:String x:Key="Ui.Reading.WeekTitle">本週閱讀時長</x:String>
-    <x:String x:Key="Ui.Reading.TotalWords">閱讀總字數</x:String>
-    <x:String x:Key="Ui.Reading.AverageSpeed">平均閱讀速度</x:String>
+    <x:String x:Key="Ui.Reading.TotalWords">已閱</x:String>
+    <x:String x:Key="Ui.Reading.AverageSpeed">閱讀均速</x:String>
     <x:String x:Key="Ui.Auto.AE03835142C1B65A">{0}w 字</x:String>
     <x:String x:Key="Ui.Auto.0D1263671D560E17">{0} 字/分鐘</x:String>
     <x:String x:Key="Ui.Auto.5C553EC3F6DB54F0">周</x:String>
@@ -4263,5 +4263,22 @@
     <x:String x:Key="Ui.Auto.F86829B9C87550E7">寫回 PDF 進度需要 Kindle 目標頁的原生書籤。暫不同步可保留電腦進度。</x:String>
     <x:String x:Key="Ui.Auto.901D39BB68F59C75">電腦 → Kindle · 第 {0} 頁</x:String>
     <x:String x:Key="Ui.Auto.7EDD374C9928B122">PDF 書籤和註記僅從 Kindle 匯入，文字筆記按頁儲存，不匯入手寫筆跡。</x:String>
+    <x:String x:Key="Ui.Auto.1AFE1436F49DB79B">頁邊貼</x:String>
+    <x:String x:Key="Ui.Auto.C037C65068CFB61A">色條</x:String>
+    <x:String x:Key="Ui.Auto.145219E726B87790">隱藏</x:String>
+    <x:String x:Key="Ui.Auto.16A1ACF3AA6CA5BA">新增頁邊貼</x:String>
+    <x:String x:Key="Ui.Auto.CC79C73C614CBCC7">編輯頁邊貼</x:String>
+    <x:String x:Key="Ui.Auto.D8BBB36993C8AF40">移除頁邊貼？</x:String>
+    <x:String x:Key="Ui.Auto.DFF4F005E04A067E">頁邊貼標題</x:String>
+    <x:String x:Key="Ui.Auto.1BF1C3CC90F67CCD">標題最多 {0} 個字元</x:String>
+    <x:String x:Key="Ui.Auto.58D675ADA5A2B25A">點一下跳轉，按右鍵編輯</x:String>
+    <x:String x:Key="Ui.Auto.73481703E2B7A369">蜜桃紅</x:String>
+    <x:String x:Key="Ui.Auto.A28F14490B11D7E9">奶油黃</x:String>
+    <x:String x:Key="Ui.Auto.1001B6DA2BEB84E8">薄荷綠</x:String>
+    <x:String x:Key="Ui.Auto.958FD85E8C624E8C">霧藍色</x:String>
+    <x:String x:Key="Ui.Auto.5AA355904D7EBB06">丁香紫</x:String>
+    <x:String x:Key="Ui.Auto.EFE66A3710DE632E">杏橙色</x:String>
+    <x:String x:Key="Ui.Auto.B3EE72B23F2799ED">櫻花粉</x:String>
+    <x:String x:Key="Ui.Auto.5E0CC73D7D71523A">暖灰色</x:String>
     <x:String x:Key="Ui.Auto.BDA7495941B439A0">系統媒體控制</x:String>
 </ResourceDictionary>

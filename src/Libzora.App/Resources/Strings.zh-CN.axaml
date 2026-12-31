@@ -2728,8 +2728,8 @@
     <x:String x:Key="Ui.Reading.Month">月</x:String>
     <x:String x:Key="Ui.Reading.Year">年</x:String>
     <x:String x:Key="Ui.Reading.WeekTitle">本周阅读时长</x:String>
-    <x:String x:Key="Ui.Reading.TotalWords">阅读总字数</x:String>
-    <x:String x:Key="Ui.Reading.AverageSpeed">平均阅读速度</x:String>
+    <x:String x:Key="Ui.Reading.TotalWords">已阅</x:String>
+    <x:String x:Key="Ui.Reading.AverageSpeed">阅读均速</x:String>
     <x:String x:Key="Ui.Auto.AE03835142C1B65A">{0}w 字</x:String>
     <x:String x:Key="Ui.Auto.0D1263671D560E17">{0} 字/分钟</x:String>
     <x:String x:Key="Ui.Auto.5C553EC3F6DB54F0">周</x:String>
@@ -4257,5 +4257,22 @@
     <x:String x:Key="Ui.Auto.F86829B9C87550E7">写回 PDF 进度需要 Kindle 目标页的原生书签。暂不同步可保留电脑进度。</x:String>
     <x:String x:Key="Ui.Auto.901D39BB68F59C75">电脑 → Kindle · 第 {0} 页</x:String>
     <x:String x:Key="Ui.Auto.7EDD374C9928B122">PDF 书签和批注仅从 Kindle 导入，文字笔记按页保存，不导入手写笔迹。</x:String>
+    <x:String x:Key="Ui.Auto.1AFE1436F49DB79B">页边贴</x:String>
+    <x:String x:Key="Ui.Auto.C037C65068CFB61A">色条</x:String>
+    <x:String x:Key="Ui.Auto.145219E726B87790">隐藏</x:String>
+    <x:String x:Key="Ui.Auto.16A1ACF3AA6CA5BA">添加页边贴</x:String>
+    <x:String x:Key="Ui.Auto.CC79C73C614CBCC7">编辑页边贴</x:String>
+    <x:String x:Key="Ui.Auto.D8BBB36993C8AF40">移除页边贴？</x:String>
+    <x:String x:Key="Ui.Auto.DFF4F005E04A067E">页边贴标题</x:String>
+    <x:String x:Key="Ui.Auto.1BF1C3CC90F67CCD">标题最多 {0} 个字符</x:String>
+    <x:String x:Key="Ui.Auto.58D675ADA5A2B25A">单击跳转，右键编辑</x:String>
+    <x:String x:Key="Ui.Auto.73481703E2B7A369">蜜桃红</x:String>
+    <x:String x:Key="Ui.Auto.A28F14490B11D7E9">奶油黄</x:String>
+    <x:String x:Key="Ui.Auto.1001B6DA2BEB84E8">薄荷绿</x:String>
+    <x:String x:Key="Ui.Auto.958FD85E8C624E8C">雾蓝色</x:String>
+    <x:String x:Key="Ui.Auto.5AA355904D7EBB06">丁香紫</x:String>
+    <x:String x:Key="Ui.Auto.EFE66A3710DE632E">杏橙色</x:String>
+    <x:String x:Key="Ui.Auto.B3EE72B23F2799ED">樱花粉</x:String>
+    <x:String x:Key="Ui.Auto.5E0CC73D7D71523A">暖灰色</x:String>
     <x:String x:Key="Ui.Auto.BDA7495941B439A0">系统媒体控制</x:String>
 </ResourceDictionary>

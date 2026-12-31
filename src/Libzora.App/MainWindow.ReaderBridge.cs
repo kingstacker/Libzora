@@ -124,6 +124,7 @@ public partial class MainWindow
                     // and fragment. Reusing that snapshot avoids issuing a
                     // second WebView script call for every animation frame.
                     UpdateReaderBookmarkIndicatorFromTrackedLocation();
+                    RefreshReaderPageTabs();
                     if (!_readerIsPdf
                         && !_readerTtsAutoNavigation
                         && !ReadBool(root, "layoutAdjusted")

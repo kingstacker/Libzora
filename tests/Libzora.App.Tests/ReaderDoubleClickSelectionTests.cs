@@ -16,6 +16,81 @@ namespace Libzora.Ui.Tests;
 [Collection("Settings UI")]
 public sealed class ReaderDoubleClickSelectionTests(SettingsUiSession session)
 {
+    [Fact]
+    public Task PageTabFromSelectionPersistsAndPointsOnlyToItsPage() => WithReader(
+        new ReaderLayoutSettings(FlowMode: 1, BodyPadding: 52), async (scope, host, _) =>
+        {
+            var file = new BookFile { Id = Guid.NewGuid(), BookId = Guid.NewGuid(), Format = "epub" };
+            scope.Set("_readerBookFile", file);
+            var start = host.BodyText!.IndexOf("English", StringComparison.Ordinal);
+            var point = WordPoint(scope, host, start, 7);
+            Click(scope.Window, point);
+            Click(scope.Window, point);
+            await ReaderTests.Render();
+            var add = scope.Get<Button>("ReaderSelectionPageTabButton");
+            Assert.True(add.IsEffectivelyVisible);
+            add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await ReaderTests.Render();
+            var editor = Assert.Single(scope.Window.OwnedWindows.OfType<Window>());
+            var input = Assert.Single(editor.GetVisualDescendants().OfType<TextBox>());
+            input.Text = "重点";
+            editor.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var rail = scope.Get<ScrollViewer>("ReaderPageTabRail");
+            for (var i = 0; i < 50 && !rail.IsVisible; i++) await Task.Delay(20);
+            await ReaderTests.Render();
+            Assert.True(rail.IsEffectivelyVisible);
+            var tab = Assert.Single(await LocalPageTabStore.UpdateAsync(scope.Paths.Root, file.Id));
+            Assert.Equal("重点", tab.Title);
+            Assert.Equal("English", tab.Quote);
+            var rows = scope.Get<StackPanel>("ReaderPageTabRows");
+            var row = Assert.IsType<Button>(Assert.Single(rows.Children));
+            Assert.True(row.Bounds.Width >= 44 && row.Bounds.Height >= 72);
+            var paper = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+            Assert.Equal(2, paper.Data!.Bounds.Left);
+            Assert.True(host.TurnPage(1));
+            await ReaderTests.Render();
+            Assert.Equal(14, paper.Data!.Bounds.Left);
+            Click(scope.Window, row.TranslatePoint(new Point(40, 35), scope.Window)!.Value);
+            for (var i = 0; i < 100 && (host.CurrentPage != 0 || scope.Field<bool>("_jumpingToPageTab")); i++)
+                await Task.Delay(20);
+            Assert.Equal(0, host.CurrentPage);
+            Assert.Equal(2, paper.Data!.Bounds.Left);
+            var nextOffset = host.BodyText!.IndexOf("English", Layout(host).Pages[1].TextStartOffset, StringComparison.Ordinal);
+            Action<List<LocalPageTab>> addTabs = tabs =>
+            {
+                var titles = new[] { "人物", "伏笔", "重读", "索引" };
+                var colors = new[] { "#CCE8C6", "#DFD0F1", "#C9DFF3", "#F8CDBD" };
+                for (var i = 0; i < titles.Length; i++)
+                {
+                    tabs.Add(tab with { Id = Guid.NewGuid(), Title = titles[i], Color = colors[i],
+                        StartOffset = nextOffset, EndOffset = nextOffset + 7, Prefix = "", Suffix = "" });
+                }
+            };
+            await scope.Call<Task>("UpdateReaderPageTabsAsync", file.Id, CancellationToken.None, addTabs);
+            await ReaderTests.Render();
+            Assert.Equal(5, rows.Children.Count);
+            var output = Environment.GetEnvironmentVariable("LIBZORA_SELECTION_ARTIFACTS");
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                Directory.CreateDirectory(output);
+                using var frame = scope.Window.CaptureRenderedFrame();
+                frame!.Save(Path.Combine(output, "desktop-page-tabs.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+            var modes = scope.Get<Panel>("ReaderPageTabModes").Children.OfType<RadioButton>().ToArray();
+            modes.Single(b => b.Tag?.ToString() == "Strips").IsChecked = true;
+            await ReaderTests.Render();
+            Assert.Equal(25, rows.Children[0].GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single().Data!.Bounds.Left);
+            modes.Single(b => b.Tag?.ToString() == "Hidden").IsChecked = true;
+            Assert.False(rail.IsVisible);
+            Assert.Equal(0, host.CurrentPage);
+            await scope.Field<Task>("_readerAppearanceSaveTask");
+            Assert.Equal(ReaderPageTabMode.Hidden, (await new AppSettingsStore(scope.Paths).LoadAsync()).ReaderPageTabs);
+            scope.Call("ResetReaderPageTabs");
+            Assert.False(rail.IsVisible);
+            Assert.Empty(rows.Children);
+        });
+
     [Theory]
     [InlineData(1, false, false, false, "English")]
     [InlineData(0, false, false, false, "English")]

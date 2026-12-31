@@ -11,6 +11,7 @@ struct CompanionPortrait {
     let stage: KkTreeStage
     let atmosphere: KkTreeAtmosphere
     let scheme: ColorScheme
+    var showMilestoneDetails: Bool = true
 
     private static let images: NSCache<NSString, CGImage> = {
         let result = NSCache<NSString, CGImage>()
@@ -53,8 +54,14 @@ struct CompanionPortrait {
 
         let wear = atmosphere.enabled ? atmosphere.solarTerm?.companionWear : nil
         let ground = CompanionMascotLayout.seasonalGroundFrame(stage: stage.petMilestone, role: character)
+        let leftFestival = festivals.enumerated().contains { index, event in
+            event != .midAutumn && event != .qixi && !(index.isMultiple(of: 2) != (character == .cat))
+        }
         if character.isAnimal {
             drawAnimal(in: scene, wear: festivals.isEmpty ? wear : nil, scarf: festivals.contains(.christmas))
+            if showMilestoneDetails {
+                drawMilestoneDetails(in: scene, allowGroundProps: !leftFestival)
+            }
         } else {
             CompanionBotanicalArtwork.draw(kind: character.rawValue, level: stage.rawValue,
                                              in: context, frame: area, fullColor: fullColor, scheme: scheme)
@@ -104,9 +111,12 @@ struct CompanionPortrait {
         line.move(to: CGPoint(x: 0.07, y: y))
         line.addQuadCurve(to: CGPoint(x: 0.93, y: y), control: CGPoint(x: 0.5, y: y - 0.013))
         ctx.stroke(line, with: .color(color(0x867E64, opacity: 0.65)), lineWidth: 0.005)
+        if showMilestoneDetails && (stage == .seed || stage == .sprout) {
+            drawNestCushion(at: y, in: ctx)
+        }
 
         // A slight tilt at first sight, and then a straighter, taller stance.
-        let tilt: Double = stage == .seed ? -2 : stage == .sprout ? 1.5 : 0
+        let tilt: Double = stage == .seed ? -2.5 : stage == .sprout ? 1.8 : 0
         ctx.translateBy(x: 0.5, y: y)
         ctx.rotate(by: .degrees(tilt))
         ctx.translateBy(x: -0.5, y: -y)
@@ -134,8 +144,204 @@ struct CompanionPortrait {
             wrap.addQuadCurve(to: CGPoint(x: neck.x + 0.097, y: neck.y + 0.14),
                               control: CGPoint(x: neck.x + 0.10, y: neck.y + 0.06))
             ctx.stroke(wrap, with: .color(color(tint)), style: StrokeStyle(lineWidth: 0.049, lineCap: .round))
-        } else if let wear {
-            attachSeasonal(wear, at: pose.ear, in: ctx)
+        } else {
+            if showMilestoneDetails && character == .cat && stage.rawValue >= KkTreeStage.sapling.rawValue {
+                drawMilestoneCollar(at: pose.neck, span: pose.span, in: ctx)
+            }
+            if let wear {
+                attachSeasonal(wear, at: pose.ear, in: ctx)
+            }
+        }
+    }
+
+    private func drawNestCushion(at y: CGFloat, in ctx: GraphicsContext) {
+        let cushion = Path(ellipseIn: CGRect(x: 0.10, y: y - 0.045, width: 0.80, height: 0.095))
+        ctx.fill(cushion, with: .linearGradient(
+            Gradient(colors: [color(0xEFE3CC, opacity: scheme == .dark ? 0.55 : 0.85),
+                              color(0xD6C2A3, opacity: scheme == .dark ? 0.48 : 0.78)]),
+            startPoint: CGPoint(x: 0.5, y: y - 0.045), endPoint: CGPoint(x: 0.5, y: y + 0.050)))
+        let inner = Path(ellipseIn: CGRect(x: 0.17, y: y - 0.028, width: 0.66, height: 0.054))
+        ctx.stroke(inner, with: .color(color(0xB89F7B, opacity: 0.42)),
+                   style: StrokeStyle(lineWidth: 0.008, dash: [0.022, 0.018]))
+    }
+
+    private func drawMilestoneCollar(at neck: CGPoint, span: CGFloat, in ctx: GraphicsContext) {
+        let milestone = stage.petMilestone
+        let isScholar = milestone == .graduate
+        let isStarred = milestone == .star || milestone == .spectacles || isScholar
+        let primary = isScholar ? 0x4E6178 : isStarred ? 0xB86250 : 0x6E8B63
+        let shade = isScholar ? 0x38485C : isStarred ? 0x94483A : 0x55704C
+        let centerX: CGFloat = 0.458
+        let center = CGPoint(x: centerX, y: neck.y + 0.024)
+
+        // Soft ribbon collar strap hugging the cat's slender neck
+        let bandY = neck.y - 0.004
+        var band = Path()
+        band.move(to: CGPoint(x: centerX - span * 0.34, y: bandY))
+        band.addQuadCurve(to: CGPoint(x: centerX + span * 0.34, y: bandY),
+                          control: CGPoint(x: center.x, y: center.y + 0.012))
+        ctx.stroke(band, with: .color(color(shade, opacity: 0.88)),
+                   style: StrokeStyle(lineWidth: 0.018, lineCap: .round))
+
+        // Neat storybook bow loops
+        let loopW = span * 0.24
+        let loopH: CGFloat = 0.034
+        for side in [-1.0, 1.0] {
+            let s = CGFloat(side)
+            let loop = Path { p in
+                p.move(to: center)
+                p.addCurve(to: CGPoint(x: center.x + s * loopW, y: center.y - loopH * 0.15),
+                           control1: CGPoint(x: center.x + s * loopW * 0.42, y: center.y - loopH * 0.85),
+                           control2: CGPoint(x: center.x + s * loopW * 1.05, y: center.y - loopH * 0.72))
+                p.addCurve(to: center,
+                           control1: CGPoint(x: center.x + s * loopW * 0.98, y: center.y + loopH * 0.72),
+                           control2: CGPoint(x: center.x + s * loopW * 0.42, y: center.y + loopH * 0.52))
+                p.closeSubpath()
+            }
+            ctx.fill(loop, with: .linearGradient(
+                Gradient(colors: [color(primary), color(shade)]),
+                startPoint: CGPoint(x: center.x, y: center.y - loopH),
+                endPoint: CGPoint(x: center.x + s * loopW, y: center.y + loopH)))
+        }
+
+        // Center knot or golden reading star charm
+        if isStarred {
+            star(center: CGPoint(x: center.x, y: center.y + 0.003), radius: 0.023, color: color(0xF0C565), in: ctx)
+            ctx.fill(Path(ellipseIn: CGRect(x: center.x - 0.006, y: center.y - 0.003, width: 0.012, height: 0.012)),
+                     with: .color(color(0xFFF1C6)))
+        } else {
+            ctx.fill(Path(ellipseIn: CGRect(x: center.x - 0.013, y: center.y - 0.013, width: 0.026, height: 0.026)),
+                     with: .color(color(primary)))
+        }
+    }
+
+    private func drawMilestoneDetails(in scene: GraphicsContext, allowGroundProps: Bool) {
+        let milestone = stage.petMilestone
+        if milestone == .star || milestone == .graduate {
+            let glow = color(0xE8B955, opacity: scheme == .dark ? 0.85 : 0.78)
+            star(center: CGPoint(x: 0.16, y: 0.25), radius: milestone == .graduate ? 0.028 : 0.024, color: glow, in: scene)
+            star(center: CGPoint(x: 0.22, y: 0.19), radius: 0.014, color: glow.opacity(0.75), in: scene)
+        }
+        guard allowGroundProps, milestone != .nest else { return }
+        let frame = CompanionMascotLayout.milestoneGroundFrame(stage: milestone)
+        var ctx = scene
+        ctx.translateBy(x: frame.minX, y: frame.minY)
+        ctx.scaleBy(x: frame.width / 100, y: frame.height / 100)
+
+        func fillRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ radius: CGFloat, _ light: Int, _ shade: Int) {
+            let p = Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: radius)
+            ctx.fill(p, with: .linearGradient(Gradient(colors: [color(light), color(shade)]),
+                                              startPoint: CGPoint(x: x, y: y), endPoint: CGPoint(x: x + w, y: y + h)))
+        }
+        func drawClosedBook(y: CGFloat, width: CGFloat, height: CGFloat, cover: Int, spine: Int, offsetX: CGFloat = 0) {
+            let x = 50 - width / 2 + offsetX
+            fillRect(x, y, width, height, 4.5, cover, spine)
+            // Cream paper pages peeking along the front edge
+            fillRect(x + 8, y + height * 0.26, width - 13, height * 0.48, 2.0, 0xFAF3E2, 0xE5D9BF)
+            ctx.fill(Path(roundedRect: CGRect(x: x + 2, y: y + 2, width: 6, height: height - 4), cornerRadius: 2),
+                     with: .color(color(spine)))
+        }
+
+        // Ground contact shadow
+        let shadow = Path(ellipseIn: CGRect(x: 10, y: 74, width: 80, height: 15))
+        ctx.fill(shadow, with: .radialGradient(Gradient(colors: [color(0x5E4B3E, opacity: 0.24), .clear]),
+                                               center: CGPoint(x: 50, y: 81), startRadius: 1, endRadius: 40))
+
+        switch milestone {
+        case .nest: break
+        case .peek:
+            drawClosedBook(y: 66, width: 62, height: 16, cover: 0x7E9C6B, spine: 0x5A764A)
+            // Small terracotta bookmark ribbon peeking out
+            let ribbon = Path { p in
+                p.move(to: CGPoint(x: 61, y: 74))
+                p.addLine(to: CGPoint(x: 68, y: 74))
+                p.addLine(to: CGPoint(x: 68, y: 86))
+                p.addLine(to: CGPoint(x: 64.5, y: 82.5))
+                p.addLine(to: CGPoint(x: 61, y: 86))
+                p.closeSubpath()
+            }
+            ctx.fill(ribbon, with: .color(color(0xC96652)))
+        case .sprout, .bow:
+            let lift: CGFloat = milestone == .bow ? 13 : 0
+            if milestone == .bow {
+                drawClosedBook(y: 67, width: 70, height: 15, cover: 0x799667, spine: 0x577248, offsetX: -1)
+            }
+            // Open storybook resting beside the paws (or atop a hardcover at stage 3)
+            fillRect(12, 65 - lift, 76, 17, 4, 0xB86652, 0x8F4738)
+            let leftPage = Path { p in
+                p.move(to: CGPoint(x: 50, y: 69 - lift))
+                p.addQuadCurve(to: CGPoint(x: 16, y: 67 - lift), control: CGPoint(x: 33, y: 58 - lift))
+                p.addLine(to: CGPoint(x: 16, y: 78 - lift))
+                p.addQuadCurve(to: CGPoint(x: 50, y: 80 - lift), control: CGPoint(x: 33, y: 72 - lift))
+                p.closeSubpath()
+            }
+            let rightPage = Path { p in
+                p.move(to: CGPoint(x: 50, y: 69 - lift))
+                p.addQuadCurve(to: CGPoint(x: 84, y: 67 - lift), control: CGPoint(x: 67, y: 58 - lift))
+                p.addLine(to: CGPoint(x: 84, y: 78 - lift))
+                p.addQuadCurve(to: CGPoint(x: 50, y: 80 - lift), control: CGPoint(x: 67, y: 72 - lift))
+                p.closeSubpath()
+            }
+            ctx.fill(leftPage, with: .color(color(0xFBF4E4)))
+            ctx.fill(rightPage, with: .color(color(0xF3E9D2)))
+            ctx.stroke(Path { p in p.move(to: CGPoint(x: 50, y: 68 - lift)); p.addLine(to: CGPoint(x: 50, y: 80 - lift)) },
+                       with: .color(color(0xBDA98B)), lineWidth: 2)
+            for row in [0, 1] {
+                let yOff = CGFloat(row) * 4.5
+                var ink = Path()
+                ink.move(to: CGPoint(x: 23, y: 68 - lift + yOff))
+                ink.addLine(to: CGPoint(x: 42, y: 70 - lift + yOff))
+                ink.move(to: CGPoint(x: 58, y: 70 - lift + yOff))
+                ink.addLine(to: CGPoint(x: 76, y: 68 - lift + yOff))
+                ctx.stroke(ink, with: .color(color(0x9E8D76, opacity: 0.65)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+        case .star:
+            drawClosedBook(y: 66, width: 70, height: 16, cover: 0x799667, spine: 0x577248, offsetX: -1)
+            drawClosedBook(y: 52, width: 62, height: 15, cover: 0xDFAC58, spine: 0xB88233, offsetX: 3)
+        case .spectacles:
+            drawClosedBook(y: 67, width: 72, height: 15, cover: 0x5B738A, spine: 0x41566B, offsetX: -1)
+            drawClosedBook(y: 53, width: 66, height: 15, cover: 0x799667, spine: 0x577248, offsetX: 2)
+            drawClosedBook(y: 40, width: 58, height: 14, cover: 0xC66B56, spine: 0x9E4B3B, offsetX: -2)
+            // Delicate golden reading glasses resting neatly on top of the stack
+            let gold = color(0xD8A243)
+            let lensFill = color(0xFFFDF5, opacity: 0.35)
+            for cx in [37.0, 61.0] {
+                let lens = Path(ellipseIn: CGRect(x: cx - 10, y: 27, width: 20, height: 13))
+                ctx.fill(lens, with: .color(lensFill))
+                ctx.stroke(lens, with: .color(gold), lineWidth: 2.6)
+            }
+            var bridge = Path()
+            bridge.move(to: CGPoint(x: 47, y: 33))
+            bridge.addQuadCurve(to: CGPoint(x: 51, y: 33), control: CGPoint(x: 49, y: 29.5))
+            bridge.move(to: CGPoint(x: 27, y: 32))
+            bridge.addLine(to: CGPoint(x: 21, y: 38))
+            bridge.move(to: CGPoint(x: 71, y: 32))
+            bridge.addLine(to: CGPoint(x: 77, y: 38))
+            ctx.stroke(bridge, with: .color(gold), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+        case .graduate:
+            drawClosedBook(y: 67, width: 72, height: 15, cover: 0x5B738A, spine: 0x41566B, offsetX: -1)
+            drawClosedBook(y: 53, width: 66, height: 15, cover: 0x799667, spine: 0x577248, offsetX: 2)
+            drawClosedBook(y: 40, width: 58, height: 14, cover: 0xC66B56, spine: 0x9E4B3B, offsetX: -1)
+            // Miniature scholar mortarboard resting on the books with a golden tassel
+            let capBase = Path(roundedRect: CGRect(x: 34, y: 28, width: 32, height: 13), cornerRadius: 4)
+            ctx.fill(capBase, with: .linearGradient(Gradient(colors: [color(0x46556B), color(0x2F3B4D)]),
+                                                    startPoint: CGPoint(x: 34, y: 28), endPoint: CGPoint(x: 66, y: 41)))
+            let board = Path { p in
+                p.move(to: CGPoint(x: 50, y: 16))
+                p.addLine(to: CGPoint(x: 80, y: 26))
+                p.addLine(to: CGPoint(x: 50, y: 34))
+                p.addLine(to: CGPoint(x: 20, y: 26))
+                p.closeSubpath()
+            }
+            ctx.fill(board, with: .linearGradient(Gradient(colors: [color(0x556780), color(0x364357)]),
+                                                  startPoint: CGPoint(x: 50, y: 16), endPoint: CGPoint(x: 50, y: 34)))
+            var tassel = Path()
+            tassel.move(to: CGPoint(x: 50, y: 25))
+            tassel.addQuadCurve(to: CGPoint(x: 75, y: 31), control: CGPoint(x: 65, y: 24))
+            tassel.addLine(to: CGPoint(x: 75, y: 46))
+            ctx.stroke(tassel, with: .color(color(0xEBB954)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            ctx.fill(Path(ellipseIn: CGRect(x: 47.5, y: 22.5, width: 5, height: 5)), with: .color(color(0xF6D37B)))
+            ctx.fill(Path(ellipseIn: CGRect(x: 72, y: 44, width: 6, height: 8)), with: .color(color(0xEBB954)))
         }
     }
 

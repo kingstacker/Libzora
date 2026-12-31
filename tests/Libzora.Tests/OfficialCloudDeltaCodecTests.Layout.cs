@@ -7,6 +7,45 @@ namespace Libzora.Tests;
 
 public sealed partial class OfficialCloudDeltaCodecTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData(40)]
+    [InlineData(85)]
+    public void DefaultLayoutPreservesAutoScrollSpeedPresenceAcrossV7Replay(int? speed)
+    {
+        // JSON from the pre-auto-scroll writer. A new default must not change the old baseline.
+        const string legacy = """
+            {"FontScale":1.25,"LineHeight":1.8,"MaxWidth":1200,"BodyPadding":24,"FontFamily":"\u4EAC\u534E\u8001\u5B8B\u4F53","FlowMode":1,"VerticalWriting":false,"TwoPageMode":false,"ParagraphIndent":false,"ParagraphSpacing":0,"HyphenateEnglish":true,"AvoidWidowsAndOrphans":false,"LatinFontFamily":null,"AlignLeft":false,"CjkLatinSpacing":true}
+            """;
+        var original = speed is null ? legacy : legacy[..^1] + $",\"AutoScrollSpeed\":{speed.Value}}}";
+        var snapshot = CreateSnapshot();
+        var app = snapshot.Settings!.App;
+        if (speed == 40) Assert.Equal(original, JsonSerializer.Serialize(app.DefaultReaderLayout, JsonOptions));
+        app.DefaultReaderLayout = JsonSerializer.Deserialize<ReaderLayoutSettings>(original, JsonOptions)!;
+        Assert.Equal(speed ?? 40, app.DefaultReaderLayout.AutoScrollSpeed);
+        Assert.Equal(original, JsonSerializer.Serialize(app.DefaultReaderLayout, JsonOptions));
+        Assert.Equal(original, JsonSerializer.Serialize(ReaderLayoutDefaults.Normalize(app.DefaultReaderLayout), JsonOptions));
+
+        var checkpoint = _service.EncodeCloudDelta(null, snapshot, EncryptionKey, Scope, "", CheckpointId);
+        var replay = _service.DecodeCloudDelta(null, checkpoint, EncryptionKey, Scope, DeviceId, "", CheckpointId);
+        Assert.Equal(original, JsonSerializer.Serialize(replay.Settings!.App.DefaultReaderLayout, JsonOptions));
+        var changed = DiskRoundtrip(snapshot);
+        changed.CreatedAt = snapshot.CreatedAt.AddMinutes(1);
+        changed.Books[0].Title = "Edited";
+        var delta = _service.EncodeCloudDelta(snapshot, changed, EncryptionKey, Scope, CheckpointId, FirstDeltaId);
+        var result = _service.DecodeCloudDelta(DiskRoundtrip(replay), delta, EncryptionKey, Scope, DeviceId, CheckpointId, FirstDeltaId);
+        AssertSameSnapshot(changed, result);
+        Assert.Equal(original, JsonSerializer.Serialize(result.Settings!.App.DefaultReaderLayout, JsonOptions));
+
+        var reset = DiskRoundtrip(changed);
+        reset.CreatedAt = changed.CreatedAt.AddMinutes(1);
+        reset.Settings!.App.DefaultReaderLayout = app.DefaultReaderLayout with { AutoScrollSpeed = 40 };
+        var second = _service.EncodeCloudDelta(changed, reset, EncryptionKey, Scope, FirstDeltaId, SecondDeltaId);
+        var final = _service.DecodeCloudDelta(result, second, EncryptionKey, Scope, DeviceId, FirstDeltaId, SecondDeltaId);
+        AssertSameSnapshot(reset, final);
+        Assert.Contains("\"AutoScrollSpeed\":40", JsonSerializer.Serialize(final.Settings!.App.DefaultReaderLayout, JsonOptions));
+    }
+
     [Fact]
     public void LayoutTypographyRetainsLegacyWireBytesAndReplaysAcrossV7DeltaBoundaries()
     {

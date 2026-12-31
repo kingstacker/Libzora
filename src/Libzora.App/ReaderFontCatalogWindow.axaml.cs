@@ -14,7 +14,6 @@ namespace Libzora;
 public partial class ReaderFontCatalogWindow : Window
 {
     public required string CurrentFamily { get; set; }
-    public required bool BookOnly { get; init; }
     public required CancellationToken NetworkPermit { get; init; }
     public required Func<ReaderFontCatalogEntry, IProgress<double>, CancellationToken, Task> Install { get; init; }
     public required Func<ReaderFontCatalogEntry, Task> Remove { get; init; }
@@ -32,7 +31,6 @@ public partial class ReaderFontCatalogWindow : Window
         Opened += (_, _) =>
         {
             ShowPreview(_rows.FirstOrDefault(row => row.Family == CurrentFamily) ?? _rows[0]);
-            ScopeText.Text = BookOnly ? Get("选用的字体仅用于本书。") : Get("选用的字体将设为全局默认正文字体。");
             UpdateRows();
         };
         Closed += (_, _) =>
@@ -64,8 +62,6 @@ public partial class ReaderFontCatalogWindow : Window
         PreviewTitle.Text = $"{Get("预览")} · {row.Name}";
         PreviewSample.OpacityMask = row.Preview;
     }
-
-    private void Close_Click(object? sender, RoutedEventArgs e) => Close();
 
     private void UpdateRows()
     {

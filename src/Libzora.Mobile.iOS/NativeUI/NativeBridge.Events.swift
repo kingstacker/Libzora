@@ -7,6 +7,7 @@ struct NativeEvent: Decodable {
     let message: String?
     let reader: ReaderSnapshot?
     let pageTabs: [NativePageTab]?
+    let currentPageTabIds: [String]?
     let prompt: NativePrompt?
     let preferences: MobilePreferences?
     let language: String?

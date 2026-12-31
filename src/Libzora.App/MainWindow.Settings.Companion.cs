@@ -186,6 +186,11 @@ public partial class MainWindow
         ReadingCompanionExpander.Header = T("阅读伙伴");
         ReadingCompanionExpander.Tag = $"{CompanionDisplayName(effective)} · {stage.StageTitle}";
         ReadingCompanionCurrentName.Text = CompanionDisplayName(effective);
+        ReadingCompanionStageTitle.Text = stage.StageTitle;
+        ReadingCompanionStageHint.Text = stage.NextHint;
+        ReadingCompanionCurrentArtwork.CompanionId = effective.RawValue();
+        ReadingCompanionCurrentArtwork.AppearanceId = _companionAppearances.GetValueOrDefault(effective);
+        ReadingCompanionCurrentArtwork.StageIndex = stage.Index;
         RefreshCompanionAppearances(effective);
         ReadingCompanionRenameButton.Content = T("重命名");
         ReadingCompanionRenameButton.IsEnabled = CanRenameCompanion(effective) && !_savingCompanionName;

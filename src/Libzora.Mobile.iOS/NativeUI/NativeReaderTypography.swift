@@ -350,9 +350,7 @@ struct NativeTypographyPanel: View {
                                 .accessibilityIdentifier("fontPicker.close")
                         }
                     }.buttonStyle(.borderless).padding(.horizontal, 24).padding(.top, 8)
-                    NativeReaderFontPicker(store: store) {
-                        withAnimation(.easeInOut(duration: 0.24)) { showingFontPicker = false }
-                    }
+                    NativeReaderFontPicker(store: store)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(NativeTheme.page)

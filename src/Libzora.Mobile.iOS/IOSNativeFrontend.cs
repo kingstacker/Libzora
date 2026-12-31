@@ -626,14 +626,20 @@ internal sealed partial class IOSNativeFrontend
                     var sessionId = _readerSessionId;
                     var page = _reader;
                     IReadOnlyList<NativePageTab> publishedTabs = [];
+                    Guid[] currentTabs = [];
                     void UpdatePageTabs()
                     {
                         if (_reader != page || _readerSessionId != sessionId) return;
                         var tabs = page.NativeVisiblePageTabs();
-                        // Ordinary position updates reuse the same whole-book snapshot.
-                        if (ReferenceEquals(publishedTabs, tabs)) return;
-                        publishedTabs = tabs;
-                        Publish(Data(("type", "readerPageTabs"), ("sessionId", sessionId), ("pageTabs", tabs)));
+                        var current = page.NativeCurrentPageTabIds();
+                        if (!ReferenceEquals(publishedTabs, tabs))
+                        {
+                            publishedTabs = tabs;
+                            Publish(Data(("type", "readerPageTabs"), ("sessionId", sessionId), ("pageTabs", tabs)));
+                        }
+                        if (currentTabs.AsSpan().SequenceEqual(current)) return;
+                        currentTabs = current;
+                        Publish(Data(("type", "readerCurrentPageTabs"), ("sessionId", sessionId), ("currentPageTabIds", current)));
                     }
                     page.NativePageTabsChanged += UpdatePageTabs;
                     _reader.NativeStateChanged += state =>

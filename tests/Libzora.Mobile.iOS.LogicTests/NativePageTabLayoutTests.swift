@@ -54,21 +54,21 @@ struct NativePageTabLayoutTests {
               "Empty or hidden rails cannot take gestures")
         for mode in [0, 1] {
             let rail = layout(2, mode: mode)!
-            check(rail.showsTitle && rail.paperWidth == 22 && rail.hitWidth == 32
-                  && rail.frame == CGRect(x: 366, y: 44, width: 24, height: 108),
-                  "Automatic and expanded start with titles and only occupy the two rows and their gap")
+            check(rail.showsTitle && rail.paperWidth == 28 && rail.hitWidth == 44
+                  && rail.frame == CGRect(x: 346, y: 44, width: 44, height: 150),
+                  "Two larger labels only occupy their rows and gap")
+            check(rail.tipWidth(current: false) == 0 && rail.tipWidth(current: true) == 12,
+                  "Only current labels point into the page")
         }
         check(layout(2, mode: 1, collapsed: true)?.showsTitle == true, "Expanded overrides a previous timeout")
         let bars = layout(1, mode: 2)!
-        check(!bars.showsTitle && bars.paperWidth == 4 && bars.frame.width == 20 && bars.hitWidth == 28
-              && bars.frame.height == 52, "Color strips stay thin with a wider single-row touch target")
-        check(layout(1, margin: 16)?.hitWidth == 24 && layout(1, width: 17)?.hitWidth == 17
-              && layout(1, mode: 2, margin: 8)?.hitWidth == 16 && layout(1, margin: 180, width: 1024)?.hitWidth == 40,
-              "Add eight points toward the text without crossing the viewport on narrow or wide screens")
-        check(layout(1, margin: 16)?.frame.width == 16 && layout(1, margin: 16)?.paperWidth == 15
-              && layout(1, mode: 2, margin: 8)?.frame.width == 8,
-              "Fit narrow margins without consuming the body")
-        check(layout(2, margin: 180, width: 1024)?.frame == CGRect(x: 992, y: 44, width: 32, height: 108),
+        check(!bars.showsTitle && bars.paperWidth == 12 && bars.hitWidth == 44
+              && bars.frame.height == 72 && bars.tipWidth(current: true) == 8,
+              "Strips retain a full touch target and current marker")
+        check(layout(1, margin: 16)?.hitWidth == 44 && layout(1, width: 17)?.hitWidth == 17
+              && layout(1, mode: 2, margin: 8)?.hitWidth == 44,
+              "Keep a finger-sized target within the viewport")
+        check(layout(2, margin: 180, width: 1024)?.frame == CGRect(x: 976, y: 44, width: 48, height: 150),
               "A wide iPad gutter must not become one large hit target")
         check(layout(2, height: 163) == nil && layout(2, height: 164)?.rowHeight == 44,
               "In tight landscape bounds keep one touchable row if possible, never cover reserved controls")
@@ -79,7 +79,7 @@ struct NativePageTabLayoutTests {
             for count in [1, 3, 10, 32, 10_000] {
                 let rail = layout(count, height: height)!
                 let retracted = layout(count, collapsed: true, height: height)!
-                check(!retracted.showsTitle && retracted.paperWidth == 4 && retracted.frame == rail.frame
+                check(!retracted.showsTitle && retracted.paperWidth == 12 && retracted.frame == rail.frame
                       && retracted.hitWidth == rail.hitWidth && retracted.rowHeight == rail.rowHeight,
                       "Automatic strips preserve every row, hit target and scroll viewport at any density")
                 let content = CGFloat(count) * rail.rowHeight + CGFloat(count - 1) * NativePageTabLayout.spacing

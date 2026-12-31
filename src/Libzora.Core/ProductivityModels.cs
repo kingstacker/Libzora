@@ -132,6 +132,7 @@ public sealed record AppSettings
     public ReaderLayoutSettings DefaultReaderLayout { get; init; } = new();
     public ReaderAppearanceSettings ReaderAppearance { get; init; } = new();
     public ReaderCacheMode ReaderCacheMode { get; init; } = ReaderCacheMode.Smart;
+    public ReaderPageTabMode ReaderPageTabs { get; init; }
     public ReaderProgressDisplayMode ReaderProgressDisplay { get; init; } = ReaderProgressDisplayMode.Chapters;
     // Reader navigation chrome stays global, including with a per-book layout.
     public double ReaderTocFontSize { get; init; } = ReaderTocDefaults.DefaultFontSize;
@@ -259,6 +260,7 @@ public sealed record AppSettings
             DefaultReaderLayout = ReaderLayoutDefaults.Normalize(settings.DefaultReaderLayout ?? new ReaderLayoutSettings()),
             ReaderAppearance = ReaderAppearanceSettings.Normalize(settings.ReaderAppearance),
             ReaderCacheMode = Enum.IsDefined(settings.ReaderCacheMode) ? settings.ReaderCacheMode : ReaderCacheMode.Smart,
+            ReaderPageTabs = Enum.IsDefined(settings.ReaderPageTabs) ? settings.ReaderPageTabs : ReaderPageTabMode.Automatic,
             ReaderProgressDisplay = Enum.IsDefined(settings.ReaderProgressDisplay)
                 ? settings.ReaderProgressDisplay
                 : ReaderProgressDisplayMode.Chapters,

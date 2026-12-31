@@ -3,7 +3,7 @@ import SwiftUI
 
 struct NativeReaderFontPicker: View {
     @ObservedObject var store: NativeStore
-    let close: () -> Void
+    private static let actionWidth: CGFloat = 44
     @State private var options: [ReaderFontOption] = []
     @State private var loading = true
     @State private var loadError: String?
@@ -88,12 +88,16 @@ struct NativeReaderFontPicker: View {
                         if selected {
                             Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tint)
                         } else if !option.installed && !active {
-                            if failure?.key == option.key {
-                                Text(L("重试")).font(NativeTheme.font(13)).foregroundStyle(.tint)
-                            } else {
-                                Image(systemName: "arrow.down.circle").font(.system(size: 20)).foregroundStyle(.tint)
-                                    .accessibilityLabel(L("下载字体"))
+                            Group {
+                                if failure?.key == option.key {
+                                    Text(L("重试")).font(NativeTheme.font(13)).minimumScaleFactor(0.8)
+                                } else {
+                                    Image(systemName: "arrow.down.circle").font(.system(size: 20))
+                                        .accessibilityLabel(L("下载字体"))
+                                }
                             }
+                            .foregroundStyle(.tint)
+                            .frame(width: Self.actionWidth, height: 44)
                         }
                     }
                     .frame(minHeight: 48).contentShape(Rectangle())
@@ -110,10 +114,11 @@ struct NativeReaderFontPicker: View {
                     .buttonStyle(.borderless).font(NativeTheme.font(13)).frame(minHeight: 44)
                     .accessibilityIdentifier("fontPicker.cancel.\(transfer.key)")
                 } else if option.installed && option.kind == "download" {
-                    if removingKey == option.key { ProgressView() }
+                    if removingKey == option.key { ProgressView().frame(width: Self.actionWidth, height: 44) }
                     else {
                         Button(role: .destructive) { removal = option } label: {
-                            Image(systemName: "trash").frame(width: 44, height: 44)
+                            Image(systemName: "trash").frame(width: Self.actionWidth, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel(L("删除字体“{0}”？", option.name))
@@ -169,7 +174,6 @@ struct NativeReaderFontPicker: View {
         if option.installed {
             transfer = nil
             apply(option.key)
-            close()
         } else if option.catalogID != nil, transfer == nil, catalogDownloads {
             failure = nil
             transfer = ReaderFontTransfer(key: option.key)
@@ -184,7 +188,8 @@ struct NativeReaderFontPicker: View {
             CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: install.path) as CFURL, .process, nil)
             apply(install.key)
             store.showToast(L("已下载并应用 {0}", option.name), success: true)
-            close()
+            // Keep the list mounted and refresh the installed flag, detail and delete action in place.
+            await load()
         } catch {
             guard !Task.isCancelled, transfer?.channel == channel else { return }
             failure = (option.key, error.localizedDescription)

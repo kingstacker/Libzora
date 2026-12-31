@@ -49,6 +49,12 @@ internal static class ReadingCompanionCatalog
         648_000  // ancient (180 hr)
     ];
 
+    private static readonly double[] GrowthStageScales =
+        [0.50, 0.58, 0.67, 0.76, 0.85, 0.93, 1.00];
+
+    internal static double GrowthScale(int stageIndex) =>
+        GrowthStageScales[Math.Clamp(stageIndex, 0, GrowthStageScales.Length - 1)];
+
     internal static string RawValue(this ReadingCompanionRole role) => role switch
     {
         ReadingCompanionRole.Tree => "tree",

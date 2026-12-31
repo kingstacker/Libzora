@@ -95,12 +95,19 @@ struct WidgetReadingTreeLogicTests {
         }
         check(Set(KkTreeSolarTerm.allCases.map(\.companionWear)).count == 24,
               "All twenty-four iOS companion terms have distinct wearable recipes")
+        check(ReadingCompanion.Milestone.nest.scale <= 0.55 && ReadingCompanion.Milestone.graduate.scale == 1,
+              "Pet grows visibly from baby scale to full mature scale")
         check(marks.count == ReadingCompanion.Milestone.allCases.count, "All milestones reachable")
         for role in ReadingCompanion.allCases {
             for stage in ReadingCompanion.Milestone.allCases {
                 let props = CompanionMascotLayout.seasonalGroundFrame(stage: stage, role: role)
                 check(unit.contains(props) && props.minY >= 0.69, "Ground props never cover faces or spill out of the canvas")
                 check(props.midX >= 0.70 && props.maxY >= 0.88, "Props stay beside the feet through all growth stages")
+                if role.isAnimal {
+                    let milestoneProp = CompanionMascotLayout.milestoneGroundFrame(stage: stage)
+                    check(unit.contains(milestoneProp) && milestoneProp.minY >= 0.68 && !milestoneProp.intersects(props),
+                          "Milestone reading props sit on the left ground bank clear of seasonal props")
+                }
             }
         }
         let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)

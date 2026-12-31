@@ -533,6 +533,13 @@ public partial class MainWindow
             }
 
             AddBodyItem(T("京华老宋体（默认）"), ReaderFontDefaults.DefaultFamily);
+            foreach (var entry in ReaderFontCatalog.Entries)
+            {
+                var key = ReaderFontDefaults.CatalogFamilyPrefix + entry.Id;
+                if (ReaderFontRegistry.IsInstalled(key))
+                    AddBodyItem($"{T(entry.DisplayName)} · {T("已下载")}", key);
+            }
+
             AddBodyItem(T("系统默认"), ReaderFontDefaults.SystemDefaultFamily);
             AddBodyItem(T("微软雅黑"), "Microsoft YaHei UI");
             AddBodyItem(T("宋体 (SimSun)"), "SimSun");
@@ -540,13 +547,6 @@ public partial class MainWindow
             AddBodyItem(T("楷体 (KaiTi)"), "KaiTi");
             AddBodyItem(T("等线 (DengXian)"), "DengXian");
             AddBodyItem(T("思源宋体"), "Source Han Serif SC, Noto Serif CJK SC");
-
-            foreach (var entry in ReaderFontCatalog.Entries)
-            {
-                var key = ReaderFontDefaults.CatalogFamilyPrefix + entry.Id;
-                if (ReaderFontRegistry.IsInstalled(key))
-                    AddBodyItem($"{T(entry.DisplayName)} · {T("已下载")}", key);
-            }
 
             foreach (var font in ManagedFonts)
             {

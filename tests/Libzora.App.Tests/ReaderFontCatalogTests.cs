@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
@@ -46,6 +48,12 @@ public sealed partial class SettingsTests
             });
             Assert.All(rows.Skip(1), row => Assert.False(row.CanAct));
             var delete = FontButton(dialog, rows[0], "删除");
+            var apply = FontButton(dialog, rows[0], "立即使用");
+            Assert.Equal(apply.Bounds.Size, delete.Bounds.Size);
+            Assert.Equal(apply.Bounds.Y, delete.Bounds.Y);
+            Assert.Equal(35, delete.Bounds.Height);
+            Assert.All(rows.Skip(1), row => Assert.Equal(delete.Bounds.Size, FontButton(dialog, row, "下载").Bounds.Size));
+            Capture(dialog, "reader-font-catalog-installed");
             ClickFontButton(delete);
             var confirmation = Assert.Single(dialog.OwnedWindows.OfType<AccountActionConfirmationWindow>());
             confirmation.Close(false);
@@ -65,7 +73,10 @@ public sealed partial class SettingsTests
             Assert.False(popup.IsOpen);
             Assert.Single(scope.Window.OwnedWindows.OfType<ReaderFontCatalogWindow>()).Close();
             await WaitForFontAsync(() => popup.IsOpen);
-            Assert.Contains(scope.Get<ComboBox>("ReaderFontFamilyBox").Items.OfType<ComboBoxItem>(), item => Equals(item.Tag, family));
+            var options = scope.Get<ComboBox>("ReaderFontFamilyBox").Items.OfType<ComboBoxItem>().ToArray();
+            Assert.Equal(ReaderFontDefaults.DefaultFamily, options[0].Tag);
+            Assert.Equal(family, options[1].Tag);
+            Assert.Equal(ReaderFontDefaults.SystemDefaultFamily, options[2].Tag);
             popup.IsOpen = false;
             scope.Get<Grid>("ReaderRoot").IsVisible = false;
             ClickFontButton(settings);
@@ -91,7 +102,7 @@ public sealed partial class SettingsTests
         var attempts = 0;
         var dialog = new ReaderFontCatalogWindow
         {
-            BookOnly = false, CurrentFamily = ReaderFontDefaults.DefaultFamily, NetworkPermit = default,
+            CurrentFamily = ReaderFontDefaults.DefaultFamily, NetworkPermit = default,
             Install = (_, _, _) => { attempts++; throw new InvalidOperationException("字体下载已达限额，请稍后重试。"); },
             Apply = _ => throw new InvalidOperationException(), Remove = _ => throw new InvalidOperationException()
         };
@@ -101,6 +112,9 @@ public sealed partial class SettingsTests
             await Render();
             var rows = dialog.FontRows.Items.OfType<ReaderFontCatalogRow>().ToArray();
             Assert.All(rows, row => Assert.True(row.CanAct));
+            Assert.All(rows, row => Assert.Equal(35, FontButton(dialog, row, "下载").Bounds.Height));
+            Assert.Null(dialog.FindControl<TextBlock>("ScopeText"));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "关闭"));
             Assert.Same(rows[0].Preview, dialog.PreviewSample.OpacityMask);
             Assert.Single(dialog.GetVisualDescendants().OfType<Border>(), border => border.OpacityMask is Avalonia.Media.ImageBrush);
             FontButton(dialog, rows[2], "下载").Focus();
@@ -123,7 +137,7 @@ public sealed partial class SettingsTests
         var transfers = new List<(IProgress<double> Progress, CancellationToken Token)>();
         var dialog = new ReaderFontCatalogWindow
         {
-            BookOnly = true, CurrentFamily = ReaderFontDefaults.DefaultFamily, NetworkPermit = default,
+            CurrentFamily = ReaderFontDefaults.DefaultFamily, NetworkPermit = default,
             Install = (_, progress, token) =>
             {
                 transfers.Add((progress, token));
@@ -155,7 +169,8 @@ public sealed partial class SettingsTests
             transfers[2].Progress.Report(double.NaN);
             await Render();
             Assert.Equal(0.25, row.Progress);
-            dialog.Close();
+            dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.False(dialog.IsVisible);
             Assert.True(transfers[2].Token.IsCancellationRequested);
         }
         finally

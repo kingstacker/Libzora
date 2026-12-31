@@ -4,14 +4,14 @@ import ImageIO
 
 /// Places the note card next to the tapped reference. The anchor arrives in
 /// the rendered reader surface's coordinate space, the same space the
-/// selection toolbar maps from, so a single scale accounts for any difference
-/// between the Avalonia viewport and the SwiftUI overlay.
+/// selection toolbar maps from. Both use points; the surface may extend
+/// above the safe-area overlay, so translate rather than stretching Y.
 struct NativeFootnoteCardLayout {
     let width: CGFloat
     let center: CGPoint
 
     init(_ footnote: ReaderFootnote, cardHeight: CGFloat, in size: CGSize,
-         bodyInset: CGFloat, bottomInset: CGFloat, chromeVisible: Bool) {
+         bodyInset: CGFloat, surfaceTop: CGFloat, bottomInset: CGFloat, chromeVisible: Bool) {
         let anchor = footnote.anchor
         let anchorX = anchor.width > 0 && anchor.viewportWidth > 1
             ? CGFloat((anchor.x + anchor.width / 2) / anchor.viewportWidth) * size.width
@@ -19,10 +19,8 @@ struct NativeFootnoteCardLayout {
         let horizontal = NativeAdaptiveLayout.readerFootnoteHorizontalLayout(
             viewportWidth: size.width, bodyInset: bodyInset, anchorX: anchorX, isMedia: footnote.isMedia)
         width = horizontal.width
-        let surfaceHeight = max(1, size.height - bottomInset)
-        let scaleY = anchor.viewportHeight > 1 ? surfaceHeight / CGFloat(anchor.viewportHeight) : 1
-        let anchorTop = CGFloat(anchor.y) * scaleY
-        let anchorBottom = CGFloat(anchor.y + anchor.height) * scaleY
+        let anchorTop = CGFloat(anchor.y) + surfaceTop
+        let anchorBottom = anchorTop + CGFloat(anchor.height)
         let minTop: CGFloat = chromeVisible ? 76 : 8
         let maxBottom = max(minTop + cardHeight, size.height - bottomInset - 8)
         let above = anchorTop - 10 - cardHeight

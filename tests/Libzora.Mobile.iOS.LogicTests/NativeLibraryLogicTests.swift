@@ -108,6 +108,27 @@ struct NativeLibraryLogicTests {
         check(NativeAdaptiveLayout.dashboardColumns(pageWidth: 980) == 3, "Six statistics fill two rows on a tablet")
         check(NativeAdaptiveLayout.dashboardColumns(pageWidth: 1024) == 6, "All six statistics fit across a wide window")
 
+        for regular in [false, true] {
+            check(NativeAdaptiveLayout.cardInset(isTablet: true, isRegularWidth: regular) == NativeAdaptiveLayout.pageInset,
+                  "Resizing a tablet across size classes must keep its shelf edges")
+        }
+        check(NativeAdaptiveLayout.cardInset(isTablet: false, isRegularWidth: false) == 16, "Preserve phone cards")
+        for width in [CGFloat(320), 375, 504, 600, 834, 1194, 1366] {
+            let available = width - 2 * NativeAdaptiveLayout.pageInset - 32
+            for count in [7, 12, 28, 29, 30, 31] {
+                let slot = NativeAdaptiveLayout.chartBucketWidth(availableWidth: available, count: count)
+                check(slot >= 44 && abs(slot * CGFloat(count) - max(available, CGFloat(count) * 44)) < 0.01,
+                      "Day buttons have no dead gaps and scroll only when necessary")
+            }
+        }
+        func viewport(_ width: CGFloat, height: CGFloat = 500) -> NativeAdaptiveLayout.ReaderViewport {
+            .init(session: "reader", left: 0, top: 0, right: 0, bottom: 0, viewportLeft: 0,
+                  size: CGSize(width: width, height: height))
+        }
+        check(viewport(519.5) != viewport(520) && viewport(759.5) != viewport(760)
+            && viewport(760, height: 759.5) != viewport(760, height: 760),
+              "Half-point changes at PDF, EPUB and orientation boundaries invalidate the viewport")
+
         let window = CGRect(x: 0, y: 0, width: 600, height: 700)
         check(NativeAdaptiveLayout.keyboardOverlap(windowBounds: window,
             keyboardFrame: CGRect(x: 0, y: 480, width: 600, height: 300)) == 220,

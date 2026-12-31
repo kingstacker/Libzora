@@ -224,8 +224,7 @@ public partial class ReaderPage
         _ready = true;
         StartWordSession();
         // Rotation while opening can arrive after the initial layout but before size events are enabled.
-        if (IsMangaMode && _layout.TwoPageMode != ViewportLayout().TwoPageMode)
-            await ApplyReaderSettingsAsync();
+        await ReconcileViewportLayoutAsync();
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();
         NotifyNativeState();

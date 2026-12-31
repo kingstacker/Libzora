@@ -294,6 +294,8 @@ public partial class ReaderPage
             return;
         }
 
+        // A pending preview must not publish an anchor from the previous page geometry.
+        if (_activeFootnote is not null || _footnotePreviewCancellation is not null) NativeDismissFootnote();
         if (_selection is not null) ClearSelection();
         if (paddingChanged)
         {
@@ -311,11 +313,7 @@ public partial class ReaderPage
             return;
         }
 
-        var desired = ViewportLayout();
-        if (desired.FlowMode != _layout.FlowMode || desired.TwoPageMode != _layout.TwoPageMode)
-        {
-            _ = ApplyReaderSettingsAsync();
-        }
+        _ = ReconcileViewportLayoutAsync();
     }
 
     public NativeReaderState GetNativeState()

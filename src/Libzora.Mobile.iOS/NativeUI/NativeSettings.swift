@@ -33,7 +33,10 @@ struct NativeProfilePage: View {
         Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String == "full-beta"
     }
 
-    private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
+    private var cardOuterInset: CGFloat {
+        NativeAdaptiveLayout.cardInset(isTablet: UIDevice.current.userInterfaceIdiom == .pad,
+                                       isRegularWidth: sizeClass == .regular)
+    }
     private var secondaryColor: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
     private var detailColor: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private var cardDividerColor: Color {
@@ -371,6 +374,7 @@ struct NativeProfilePage: View {
     private func profileRow(title: String, value: String = "", chevron: Bool = true) -> some View {
         NativeSettingsRow(title: title, value: value, chevron: chevron, detailColor: detailColor)
             .padding(.horizontal, 16)
+            .contentShape(Rectangle())
     }
 
     private func avatar(signedIn: Bool, name: String) -> some View {

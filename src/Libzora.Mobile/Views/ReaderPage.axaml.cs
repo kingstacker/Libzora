@@ -198,11 +198,14 @@ public partial class ReaderPage : UserControl
     private void OnReaderSurfaceSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (_disposed || !_started || !_ready || _isPdf) return;
+        _ = ReconcileViewportLayoutAsync();
+    }
+
+    private Task ReconcileViewportLayoutAsync()
+    {
         var desired = ViewportLayout();
-        if (desired.FlowMode != _layout.FlowMode || desired.TwoPageMode != _layout.TwoPageMode)
-        {
-            _ = ApplyReaderSettingsAsync();
-        }
+        return desired.FlowMode != _layout.FlowMode || desired.TwoPageMode != _layout.TwoPageMode
+            ? ApplyReaderSettingsAsync() : Task.CompletedTask;
     }
 
     private bool _publisherVertical;

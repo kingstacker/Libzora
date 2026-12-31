@@ -566,6 +566,7 @@ final class NativeStore: ObservableObject {
             else { perform { try await self.refreshLibrary() } }
         case "confirm": if let prompt = event.prompt { self.prompt = prompt; NativeAlerts.confirm(prompt, store: self) }
         case "confirmDismissed": if let id = event.id { NativeAlerts.dismissPrompt(id); if prompt?.id == id { prompt = nil } }
+        case "readerCurrentPageTabs": session.pageTabs.currentIDs = Set(event.currentPageTabIds ?? [])
         case "readerPageTabs": session.pageTabs.update(event.pageTabs ?? [])
         case "readerDialog": session.dialog = event.dialog
         case "readerMedia": session.media = event.media

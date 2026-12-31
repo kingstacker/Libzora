@@ -74,8 +74,7 @@ final class NativeFontSwitchTests: XCTestCase {
             for key in switchKeys {
                 try openTypography()
                 try selectFont(key)
-                // Reopening waits for the pending preference save/reflow. The
-                // selected trait proves the final choice, not just a stale label.
+                // The selected trait updates in place, without reopening the picker.
                 try assertSelectedFont(key)
                 app.buttons["fontPicker.done"].tap()
                 try closeTypography()
@@ -174,13 +173,11 @@ final class NativeFontSwitchTests: XCTestCase {
         try require(!key.hasPrefix("catalog:") || key == originalFontKey, "The stress test must not download a font.")
         try openFontPicker()
         let option = try fontOption(key)
-        if option.isSelected {
-            app.buttons["fontPicker.done"].tap()
-            return
-        }
+        if option.isSelected { return }
         try require(option.isEnabled, "An installed font must be selectable.")
         option.tap()
-        try require(waitUntil { !self.app.buttons["fontPicker.done"].exists }, "Changing an installed font must dismiss the picker.")
+        try require(waitUntil { self.app.buttons["fontPicker.done"].exists && option.isHittable && option.isSelected },
+                    "Switching fonts must keep the current option visible and selected in the picker.")
     }
 
     private func assertSelectedFont(_ key: String) throws {

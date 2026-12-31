@@ -79,6 +79,8 @@ final class ReaderMediaTests: XCTestCase {
         checkpoint("双击展开图片")
         viewport.pinch(withScale: 2, velocity: 1)
         checkpoint("图片双指缩放")
+        lower.press(forDuration: 0.1, thenDragTo: centre)
+        XCTAssertTrue(close.exists, "An upward pan while zoomed must not close the figure")
 
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(waitUntil {
@@ -97,8 +99,12 @@ final class ReaderMediaTests: XCTestCase {
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).doubleTap()
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         XCTAssertTrue(waitUntil { viewport.frame.width > viewport.frame.height })
-        close.tap()
+        let origin = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        origin.press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: 0, dy: -40)))
+        XCTAssertTrue(close.exists, "A short nudge at default zoom should bounce back")
+        origin.press(forDuration: 0.1, thenDragTo: viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)))
         XCTAssertTrue(waitUntil { !close.exists && window.frame.height > window.frame.width })
+        XCTAssertEqual(position.label, initialPosition)
         XCUIDevice.shared.orientation = .portrait
 
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.45))

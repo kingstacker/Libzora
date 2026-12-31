@@ -3,6 +3,7 @@ import UIKit
 
 struct NativePageTabOverlay: View {
     let tabs: [NativePageTab]
+    let currentIDs: Set<String>
     let layout: NativePageTabLayout
     @Binding var scrollTarget: String?
     let onInteraction: (Bool) -> Void
@@ -14,7 +15,7 @@ struct NativePageTabOverlay: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: NativePageTabLayout.spacing) {
                     ForEach(tabs) { tab in
-                        NativePageTabButton(tab: tab, layout: layout, onJump: onJump, onEdit: onEdit)
+                        NativePageTabButton(tab: tab, current: currentIDs.contains(tab.id), layout: layout, onJump: onJump, onEdit: onEdit)
                     }
                 }
                 .overlay {
@@ -119,20 +120,22 @@ private struct PageTabTouchSurface: UIViewRepresentable {
 
 private struct NativePageTabButton: View {
     let tab: NativePageTab
+    let current: Bool
     let layout: NativePageTabLayout
     let onJump: (NativePageTab) -> Void
     let onEdit: (NativePageTab) -> Void
     @Environment(\.colorScheme) private var scheme
 
+    private var tip: CGFloat { layout.tipWidth(current: current) }
     private var dark: Bool { scheme == .dark }
 
     var body: some View {
         paper
-            .frame(width: layout.paperWidth, height: layout.rowHeight)
+            .frame(width: layout.paperWidth + tip, height: layout.rowHeight)
             .frame(width: layout.hitWidth, alignment: .trailing)
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
             .accessibilityLabel(Text(verbatim: tab.title))
             .accessibilityHint(L("跳转到原文"))
             .accessibilityAction { onJump(tab) }
@@ -141,18 +144,19 @@ private struct NativePageTabButton: View {
     }
 
     private var paper: some View {
-        let shape = PageTabPaper(radius: layout.showsTitle ? 8 : 2)
+        let shape = PageTabPaper(tip: tip)
         let tint = NativeHighlightPalette.color(for: tab.color) ?? .yellow
         let shade = dark ? Color.black : Color.white
         return shape.fill(tint)
-            .overlay(shape.fill(LinearGradient(colors: [shade.opacity(dark ? 0.54 : 0.2),
-                                                        shade.opacity(dark ? 0.65 : 0.03)],
+            .overlay(shape.fill(LinearGradient(colors: [shade.opacity(dark ? 0.46 : 0.13),
+                                                        shade.opacity(dark ? 0.58 : 0.01)],
                                                startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.stroke(dark ? Color.white.opacity(0.15) : Color.black.opacity(0.06), lineWidth: 0.5))
+            .overlay(shape.stroke(dark ? Color.white.opacity(0.15) : Color.black.opacity(0.19), lineWidth: 0.5))
             .shadow(color: .black.opacity(dark ? 0.32 : 0.17), radius: layout.showsTitle ? 1.6 : 0.8, y: 1.4)
-            .overlay {
+            .overlay(alignment: .trailing) {
                 if layout.showsTitle {
                     caption.foregroundStyle(dark ? Color.white : Color.black.opacity(0.9))
+                        .frame(width: layout.paperWidth)
                 }
             }
     }
@@ -161,17 +165,17 @@ private struct NativePageTabButton: View {
         let title = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if title.allSatisfy(\.isASCII) {
             Text(verbatim: title)
-                .font(.system(size: 13, weight: .medium, design: .serif))
+                .font(.system(size: 15, weight: .semibold, design: .serif))
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(width: layout.rowHeight - 8, height: layout.paperWidth)
                 .rotationEffect(.degrees(90))
         } else {
             let glyphs = Array(title.lazy.filter { !$0.isWhitespace }.prefix(4))
-            let size: CGFloat = glyphs.count == 4 ? (layout.rowHeight - 10) / 4 : (glyphs.count == 3 ? 12.5 : 13.5)
+            let size = min(16, (layout.rowHeight - 10) / CGFloat(max(1, glyphs.count)))
             VStack(spacing: glyphs.count <= 2 ? 3 : 0) {
                 ForEach(glyphs.indices, id: \.self) { index in
                     Text(verbatim: String(glyphs[index]))
-                        .font(.system(size: size, design: .serif))
+                        .font(.system(size: size, weight: .medium, design: .serif))
                         .lineLimit(1)
                         .frame(height: size + 1)
                 }
@@ -181,10 +185,16 @@ private struct NativePageTabButton: View {
 }
 
 private struct PageTabPaper: Shape {
-    let radius: CGFloat
+    let tip: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .bottomLeft],
-                          cornerRadii: CGSize(width: radius, height: radius)).cgPath)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + tip, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + tip, y: rect.maxY))
+        if tip > 0 { path.addLine(to: CGPoint(x: rect.minX, y: rect.midY)) }
+        path.closeSubpath()
+        return path
     }
 }

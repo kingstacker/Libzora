@@ -43,6 +43,7 @@ public partial class MainWindow
             return linuxState;
         if (host is IReaderPositionHost nativeReader)
         {
+            if (ReferenceEquals(host, CurrentReaderHost)) RefreshReaderPageTabs();
             var nativeState = nativeReader.GetScrollState();
             return new ReaderScrollState(
                 nativeState.Position,

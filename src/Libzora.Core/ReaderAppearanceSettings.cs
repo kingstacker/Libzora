@@ -28,6 +28,8 @@ public enum ReaderAnnotationDisplayMode
     Click = 1
 }
 
+public enum ReaderPageTabMode { Automatic, Expanded, Strips, Hidden }
+
 /// <summary>What the reader footer badge displays on desktop.</summary>
 public enum ReaderProgressDisplayMode
 {

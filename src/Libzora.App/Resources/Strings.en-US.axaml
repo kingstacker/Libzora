@@ -2732,8 +2732,8 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Reading.Month">Month</x:String>
     <x:String x:Key="Ui.Reading.Year">Year</x:String>
     <x:String x:Key="Ui.Reading.WeekTitle">Reading time this week</x:String>
-    <x:String x:Key="Ui.Reading.TotalWords">Total words read</x:String>
-    <x:String x:Key="Ui.Reading.AverageSpeed">Avg. reading speed</x:String>
+    <x:String x:Key="Ui.Reading.TotalWords">Words read</x:String>
+    <x:String x:Key="Ui.Reading.AverageSpeed">Avg. speed</x:String>
     <x:String x:Key="Ui.Auto.AE03835142C1B65A">{0} × 10⁴</x:String>
     <x:String x:Key="Ui.Auto.0D1263671D560E17">{0} wpm</x:String>
     <x:String x:Key="Ui.Auto.5C553EC3F6DB54F0">Week</x:String>
@@ -4269,4 +4269,21 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.F86829B9C87550E7">To send this position to Kindle, bookmark the destination page on Kindle first. Skip to keep your computer position.</x:String>
     <x:String x:Key="Ui.Auto.901D39BB68F59C75">Computer → Kindle · Page {0}</x:String>
     <x:String x:Key="Ui.Auto.7EDD374C9928B122">PDF bookmarks and annotations are imported from Kindle only. Text notes are saved by page. Handwriting is not imported.</x:String>
+    <x:String x:Key="Ui.Auto.1AFE1436F49DB79B">Page Tabs</x:String>
+    <x:String x:Key="Ui.Auto.C037C65068CFB61A">Strips</x:String>
+    <x:String x:Key="Ui.Auto.145219E726B87790">Hide</x:String>
+    <x:String x:Key="Ui.Auto.16A1ACF3AA6CA5BA">Add Page Tab</x:String>
+    <x:String x:Key="Ui.Auto.CC79C73C614CBCC7">Edit Page Tab</x:String>
+    <x:String x:Key="Ui.Auto.D8BBB36993C8AF40">Remove this page tab?</x:String>
+    <x:String x:Key="Ui.Auto.DFF4F005E04A067E">Tab title</x:String>
+    <x:String x:Key="Ui.Auto.1BF1C3CC90F67CCD">Use up to {0} characters for the title</x:String>
+    <x:String x:Key="Ui.Auto.58D675ADA5A2B25A">Click to jump, right-click to edit</x:String>
+    <x:String x:Key="Ui.Auto.73481703E2B7A369">Peach</x:String>
+    <x:String x:Key="Ui.Auto.A28F14490B11D7E9">Butter yellow</x:String>
+    <x:String x:Key="Ui.Auto.1001B6DA2BEB84E8">Mint</x:String>
+    <x:String x:Key="Ui.Auto.958FD85E8C624E8C">Misty blue</x:String>
+    <x:String x:Key="Ui.Auto.5AA355904D7EBB06">Lilac</x:String>
+    <x:String x:Key="Ui.Auto.EFE66A3710DE632E">Apricot</x:String>
+    <x:String x:Key="Ui.Auto.B3EE72B23F2799ED">Blossom pink</x:String>
+    <x:String x:Key="Ui.Auto.5E0CC73D7D71523A">Warm gray</x:String>
 </ResourceDictionary>

@@ -28,7 +28,7 @@ struct NativePageTabAutoCollapse: Equatable {
 }
 
 struct NativePageTabLayout {
-    static let spacing: CGFloat = 4
+    static let spacing: CGFloat = 6
     static let speechBarFallbackHeight: CGFloat = 56
     static let speechPlayerFallbackHeight: CGFloat = 300
     static let speechBarClearance: CGFloat = 16
@@ -37,7 +37,10 @@ struct NativePageTabLayout {
     let rowHeight: CGFloat
     let paperWidth: CGFloat
     let showsTitle: Bool
-    var hitWidth: CGFloat { min(frame.maxX, frame.width + 8) }
+    var hitWidth: CGFloat { frame.width }
+    func tipWidth(current: Bool) -> CGFloat {
+        current ? min(showsTitle ? 12 : 8, hitWidth - paperWidth) : 0
+    }
 
     /// Reserves bottom space on the trailing edge so overflowing page tabs stay
     /// clear of the reader toolbar, footer, right-docked speech button, mini bar
@@ -77,11 +80,11 @@ struct NativePageTabLayout {
 
         // Automatic mode retracts only the paper. Keep the scroll view and
         // touch targets stationary when a finger lands on a narrow strip.
-        let titleWidth = min(22, max(15, margin - 2))
+        let titleWidth = min(34, max(28, margin - 2))
         showsTitle = mode != 2 && !(mode == 0 && collapsed)
-        paperWidth = min(size.width, showsTitle ? titleWidth : 4)
-        let width = min(size.width, mode == 2 ? max(4, min(margin, 20)) : max(titleWidth, min(margin, 32)))
-        rowHeight = min(52, available)
+        paperWidth = min(size.width, showsTitle ? titleWidth : 12)
+        let width = min(size.width, max(44, titleWidth + 14))
+        rowHeight = min(72, available)
         let contentHeight = CGFloat(count) * rowHeight + CGFloat(count - 1) * Self.spacing
         frame = CGRect(x: size.width - width, y: start, width: width, height: min(contentHeight, available))
     }

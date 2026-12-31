@@ -17,6 +17,7 @@ struct KkReadingTreeCanvas: View {
     let profile: KkReadingTreeProfile
     var companion: ReadingCompanion = .tree
     var appearance: CompanionAppearance? = nil
+    var showMilestoneDetails: Bool = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.kkTreeFullColor) private var isFullColor
 
@@ -29,7 +30,8 @@ struct KkReadingTreeCanvas: View {
                                    width: side, height: side)
                 CompanionPortrait(character: companion, appearance: appearance,
                                   reading: profile.hasReadToday, fullColor: isFullColor,
-                                  stage: profile.stage, atmosphere: profile.atmosphere, scheme: scheme)
+                                  stage: profile.stage, atmosphere: profile.atmosphere, scheme: scheme,
+                                  showMilestoneDetails: showMilestoneDetails)
                     .draw(in: context, frame: frame)
                 return
             }

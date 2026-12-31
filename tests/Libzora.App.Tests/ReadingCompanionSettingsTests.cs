@@ -32,6 +32,16 @@ public sealed partial class SettingsTests
         Assert.False(Option("cat").IsEnabled);
         Assert.False(Option("plum").IsEnabled);
         Assert.Null(scope.Window.FindControl<Border>("ReadingCompanionPreviewBorder"));
+        var currentArtwork = scope.Get<ReadingCompanionArtworkView>("ReadingCompanionCurrentArtwork");
+        Assert.True(currentArtwork.ShowGrowthDetails);
+        Assert.Equal("tree", currentArtwork.CompanionId);
+        Assert.Equal(0, currentArtwork.StageIndex);
+        Assert.Equal(UiText.Get("埋下书种"), scope.Get<TextBlock>("ReadingCompanionStageTitle").Text);
+        Assert.False(string.IsNullOrWhiteSpace(scope.Get<TextBlock>("ReadingCompanionStageHint").Text));
+        for (var i = 1; i <= 6; i++)
+            Assert.True(ReadingCompanionCatalog.GrowthScale(i) > ReadingCompanionCatalog.GrowthScale(i - 1));
+        Assert.Equal(0.50, ReadingCompanionCatalog.GrowthScale(0));
+        Assert.Equal(1.00, ReadingCompanionCatalog.GrowthScale(6));
         Assert.StartsWith(UiText.Get("小树苗"), expander.Tag?.ToString());
 
         // Grant verified member perks via PresentAccountSummary.
@@ -104,6 +114,8 @@ public sealed partial class SettingsTests
         Assert.Equal(reloadsBeforePick + 2, reloads);
         Assert.Equal(catName, expander.Tag);
         Assert.Equal("cat-orange", File.ReadAllText(catFile));
+        Assert.Equal("cat", currentArtwork.CompanionId);
+        Assert.Equal("cat-orange", currentArtwork.AppearanceId);
         Assert.Equal("cat", WidgetSnapshotPublisher.ReadCompanionSelection(sharedRoot));
         Option("dog").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         CheckArt("dog");

@@ -243,7 +243,8 @@ struct NativeCompanionSettings: View {
     private func icon(_ role: ReadingCompanion) -> some View {
         // Show the mature silhouette even when the current profile is a seed.
         // The live preview above still follows actual reading time.
-        KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role, appearance: appearances[role])
+        KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role, appearance: appearances[role],
+                            showMilestoneDetails: false)
     }
 
     private static let pickerProfile = KkReadingTreeProfile(
@@ -276,7 +277,8 @@ struct NativeCompanionSettings: View {
             ForEach(choices, id: \.self) { choice in
                 let active = choice == selected
                 Button { chooseAppearance(choice, for: role) } label: {
-                    KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role, appearance: choice)
+                    KkReadingTreeCanvas(profile: Self.pickerProfile, companion: role, appearance: choice,
+                                        showMilestoneDetails: false)
                         .aspectRatio(1, contentMode: .fit)
                         .frame(minWidth: 44, idealWidth: 44, maxWidth: 68, minHeight: 44)
                         .background(Color.accentColor.opacity(active ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 12))

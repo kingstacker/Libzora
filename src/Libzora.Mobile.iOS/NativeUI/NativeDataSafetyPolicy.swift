@@ -44,7 +44,7 @@ struct NativePendingMaterialDeletes {
     func includes(_ id: String) -> Bool { ids.contains(id) }
 }
 
-/// Each explicit send is scoped to one visible word. Re-rendering (including
+/// Each explicit Wikipedia tab selection or retry is scoped to one word. Re-rendering (including
 /// appearance changes) has no authority to start a network request.
 struct NativeWikipediaConsent {
     struct Request: Equatable {
@@ -54,9 +54,11 @@ struct NativeWikipediaConsent {
 
     private(set) var pending: Request?
 
-    mutating func approve(term: String, showingWikipedia: Bool) {
+    mutating func selectTab(term: String, showingWikipedia: Bool, hasArticle: Bool = false) {
+        guard showingWikipedia else { cancel(); return }
+        guard !hasArticle else { return }
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard showingWikipedia, !query.isEmpty, pending == nil else { return }
+        guard !query.isEmpty, pending == nil else { return }
         pending = Request(term: query)
     }
 

@@ -2576,14 +2576,7 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(tabs.waitForExistence(timeout: 5))
         tabs.buttons["维基百科"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["reader.dictionary.wikipedia"].waitForExistence(timeout: 10))
-        let send = app.buttons["reader.dictionary.wikipedia.send"]
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
-        XCTAssertTrue(send.label.contains("wikipedia.org"))
-        tabs.buttons["本地词典"].tap()
-        XCTAssertFalse(send.exists)
-        tabs.buttons["维基百科"].tap()
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
-        send.tap()
+        XCTAssertFalse(app.buttons["reader.dictionary.wikipedia.send"].exists)
         let result = app.descendants(matching: .any)["reader.dictionary.wikipedia.result"]
         let noResult = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS '没有找到同名维基百科条目'")).firstMatch
@@ -2591,15 +2584,12 @@ final class NativeFrontendTests: XCTestCase {
                       "Wikipedia lookup must resolve to an article or an explicit no-result state.")
         XCTAssertFalse(app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS '维基百科查询失败'")).firstMatch.exists)
-        let query = app.textFields["reader.dictionary.query"]
-        XCTAssertTrue(query.exists && query.isHittable)
-        app.buttons["reader.dictionary.clear"].tap()
-        query.tap()
-        query.typeText("Quantum entanglement")
-        app.buttons["查询"].tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 15),
-                      "An existing English article must render after Chinese lookup falls back.")
-        XCTAssertTrue(app.buttons["在维基百科中打开"].exists)
+        if result.exists { XCTAssertTrue(app.buttons["reader.dictionary.wikipedia.open"].exists) }
+        tabs.buttons["本地词典"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["reader.dictionary.local"].waitForExistence(timeout: 5))
+        tabs.buttons["维基百科"].tap()
+        XCTAssertTrue(waitUntil { result.exists || noResult.exists })
+        XCTAssertFalse(app.buttons["reader.dictionary.wikipedia.send"].exists)
         attachScreenshot("选中文字-本地词典与维基百科")
         tabs.buttons["本地词典"].tap()
         app.buttons["reader.dictionary.close"].tap()

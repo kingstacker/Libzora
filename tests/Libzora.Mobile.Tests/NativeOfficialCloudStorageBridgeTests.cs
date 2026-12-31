@@ -7,9 +7,9 @@ namespace Libzora.Mobile.Tests;
 public sealed class NativeOfficialCloudStorageBridgeTests
 {
     [Theory]
-    [InlineData(500_000_000L, 500_000_000L, 14, 500_000_000L, "internal")]
-    [InlineData(500_000_000L, 500_000_000L, 30, 5_000_000_000L, "unclaimed")]
-    [InlineData(5_000_000_000L, 20_000_000_000L, 7, 500_000_000L, null)]
+    [InlineData(1_000_000_000L, 1_000_000_000L, 14, 1_000_000_000L, "internal")]
+    [InlineData(1_000_000_000L, 1_000_000_000L, 30, 5_000_000_000L, "unclaimed")]
+    [InlineData(5_000_000_000L, 20_000_000_000L, 7, 1_000_000_000L, null)]
     public void SerializesServerQuotaDictionaryInNativeBridgeWithoutReflection(long basic, long plus, int days,
         long trialOffer, string? betaState)
     {

@@ -176,7 +176,7 @@ public partial class MainWindow
         {
             if (_lifetimeCancellation.IsCancellationRequested) return;
             await RefreshAccountSummaryAsync();
-            await ShowMessageAsync(UiText.Get("试用订阅已到期"), e.Message);
+            await ShowMessageAsync(UiText.Get("试用已到期"), e.Message);
         });
 
     private void OnMembershipExpiring(object? sender, Libzora.Infrastructure.AccountMembershipExpiringEventArgs e) =>
@@ -184,7 +184,7 @@ public partial class MainWindow
         {
             if (_lifetimeCancellation.IsCancellationRequested) return;
             await RefreshAccountSummaryAsync();
-            await ShowMessageAsync(UiText.Get("试用订阅即将到期"), e.Message);
+            await ShowMessageAsync(UiText.Get("试用即将到期"), e.Message);
         });
 
     private void OnDeviceInvalidated(object? sender, Libzora.Infrastructure.AccountDeviceInvalidatedEventArgs e) =>

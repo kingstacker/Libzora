@@ -1,6 +1,11 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <x:String x:Key="Sync.ServerMaintenance">伺服器正在維護，部分同步功能與新購買暫時無法使用。可繼續在本機閱讀和編輯，請保留本機資料，已付款無需重複購買。</x:String>
     <x:String x:Key="Sync.ServerAvailable">伺服器已恢復，已開啟自動同步的裝置將重試。</x:String>
+    <x:String x:Key="Ui.Auto.1CD7CCCC17AA025C">無法確認測試資格，請稍後重新整理帳號狀態。</x:String>
+    <x:String x:Key="Ui.Auto.9592132457B7E701">試用即將到期</x:String>
+    <x:String x:Key="Ui.Auto.B6BCA60CF39360CB">試用將於 {0:yyyy/MM/dd} 到期（最後 1 天）。屆時跨裝置同步將暫停，你仍可離線閱讀。本機和自備儲存空間中的資料不會刪除。</x:String>
+    <x:String x:Key="Ui.Auto.AF85179B1793CE46">試用將於 {0:yyyy/MM/dd} 到期（剩餘 {1} 天）。屆時跨裝置同步將暫停，你仍可離線閱讀。本機和自備儲存空間中的資料不會刪除。</x:String>
+    <x:String x:Key="Ui.Auto.68F8AFD753C18BE7">試用已於 {0:yyyy/MM/dd} 到期，跨裝置同步已暫停。你仍可離線閱讀，本機和自備儲存空間中的資料不會刪除。</x:String>
     <x:String x:Key="Sync.KeyConfigured">同步金鑰已設定。</x:String>
     <x:String x:Key="Sync.ChangeKey">更改同步金鑰</x:String>
     <x:String x:Key="Sync.CancelKeyEdit">取消更改</x:String>

@@ -25,7 +25,7 @@ struct NativeOfficialCloudStorage: Decodable, Equatable {
     }
 
     /// Legacy standard offers only. Invited Beta quota must come from the server.
-    static let trialOfferBytes: Int64 = 500_000_000
+    static let trialOfferBytes: Int64 = 1_000_000_000
     static let internationalRegion = 1
 
     struct PeriodUsage: Decodable, Equatable {

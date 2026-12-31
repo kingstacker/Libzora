@@ -17,6 +17,14 @@
 
 ## 桌面下载双源（按需启用）
 
+### 官网与更新清单的边缘部署
+
+官网使用 Cloudflare Pages，`libzora.org` 指向 Pages 项目，`www` 指向根域并由 Worker 做 301。公开更新清单由 [public-updates.mjs](../scripts/public-updates.mjs) 单独托管，**不在 VPS 上刷新**。安装包仍按下文流程上传到独立公开下载桶并保留 GitHub 备用源。官网静态部署不得覆盖更新 Worker 或改动 `sandbox` 回源。
+
+- Worker 只绑定公共 KV `MANIFESTS`。首次切换先导入已校验的 `stable`、`dev` 两条完整 JSON，禁止混入账号或私有桶凭据。定时触发器 `*/5 * * * *` 从 GitHub 官方发布元数据更新；检查 `refresh-status` 中的 `at`、`stable` 和 `dev`，不能只看清单 HTTP 200。失败时保留上一份有效记录，不降低版本号。新版本的镜像未就绪时先用 GitHub 单源，待完成标记和全部分片请求通过再切双源。
+- Worker 路由：根域的 `/update-manifest.json*`、`/update-manifest-dev.json*`、`/release.json*`、`/_release.json*`、`/dl/*`、`/manual*`，以及 `www` 的 `/*`。所有清单禁用缓存。每次切换检查稳定版别名、开发版隔离、旧 `/dl/` 307、无效下载 410、16 个安装包 Range 与文件总长；首次发布仍须完成完整 SHA-256 验证。
+- 离线回归：`node --test scripts/test-public-updates.mjs`。旧 VPS 的脚本和 Nginx 映射仅作为历史部署和紧急恢复参考，切勿与 Worker 同时作为权威清单发布者。
+
 GitHub Releases 是永久归档。原始 `update-manifest.json` 只写 GitHub，不依赖镜像是否在线。`publish` 真正创建 Release 后才运行 [download-mirror.py](../scripts/download-mirror.py)，不改变签名、审批、标签或 GitHub 产物；默认关闭，`package`、`dry-run`、PR 和 Development Build 都不上传。镜像失败会在 Actions Summary 单独警告，不要重新发版。
 
 ### 1. 独立下载桶和发布权限
@@ -27,7 +35,7 @@ GitHub Releases 是永久归档。原始 `update-manifest.json` 只写 GitHub，
 
 [Calibre 预制包](cross-platform.md#calibre-build-inputs)使用独立的 `calibre/` 前缀，按摘要寻址，由维护者单独发布。PR 和打包工作流只读公开资源，不配置写权限；安装包的版本清理不处理此前缀。
 
-### 2. 先准备 VPS，再切换
+### 2. 历史方案：VPS 刷新（Pages 方案不启用）
 
 将脚本安装到 `/opt/libzora/download-mirror.py`，由普通服务账号运行，只有该账号可写 `/var/lib/libzora-downloads`，Nginx 只读。脚本只访问公开 GitHub API 和下载域名，无需 SSH 部署凭据或 GitHub Token。先各运行一次以下命令，确认文件可读；每个通道使用独立锁。建议用户 crontab 每四分钟刷新，错开两个通道（共约 30 次 GitHub API 请求/小时）：
 
@@ -62,7 +70,7 @@ location ~ ^/dl/(v[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?)/((?:Libzora-|libzora_
 location /dl/ { return 410; }
 ```
 
-### 3. 迁移、检查和回退
+### 3. 历史 VPS 方案的迁移、检查和回退
 
 1. 在可信发布机上，从 GitHub 对应的已发布标签准备八个原包和 `SHA256SUMS.txt` 到单独的新目录，不在下载目录里执行脚本。使用安全凭据注入，与 Actions 同名设置账号、桶和摘要，访问密钥映射到 `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`。从受信任的仓库运行 `python3 -I scripts/download-mirror.py publish --tag "$TAG" --packages "$PACKAGES"`（标签含 `v`）。可先补当前正式版、开发版，再按需补历史版；首次不加 `--prune`。失败重试同一命令，无需重发 GitHub Release。校验不符时停止，先调查原包、对象和缓存，不自动覆盖。
 2. 部署新版官网、运行刷新，核对两个通道清单、官网 `_release.json`、旧链接 307、下载域名 206 和完整文件 SHA-256，确认自动更新、断点续传及 GitHub 备用下载；检查三网速度和 CDN 命中。确认配置与现有安全响应头兼容，`nginx -t` 通过后再平滑切换。停用旧安装包同步及基于日志的每日下载配额任务；验证完成、备份可恢复后另行确认清理 VPS 旧文件。

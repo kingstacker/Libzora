@@ -22,6 +22,7 @@ enum CloudStoreKitLogicTests {
         for nonCloud in [nil, "free", "trial", "lifetime", "invalid"] as [String?] {
             precondition(NativeCloudStoreKitProduct.forPlan(nonCloud) == nil)
         }
+        precondition(NativeCloudStoreKitProduct.sandboxProducts.allSatisfy { $0.quotaBytes == 1_000_000_000 })
         let config = NativeCloudStoreKitConfiguration(enabled: true, products: NativeCloudStoreKitProduct.sandboxProducts.reversed(), appAccountToken: token, transactionEnvironment: "sandbox")
         guard let offer = config.offer(for: original, deployment: "full-beta") else { fatalError("missing exact offer") }
         precondition(offer != config.offer(for: scope(1, sandbox, token, 4), deployment: "full-beta"))

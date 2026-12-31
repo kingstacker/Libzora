@@ -51,7 +51,7 @@ internal sealed partial class IOSNativeFrontend
         if (cloud && command == "settings.sync.official")
         {
             var until = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds();
-            result = Data(("state", "available"), ("quotaBytes", 500_000_000L), ("remainingBytes", 500_000_000L),
+            result = Data(("state", "available"), ("quotaBytes", 1_000_000_000L), ("remainingBytes", 1_000_000_000L),
                 ("usedBytes", 0L), ("pendingBytes", 0L), ("plan", "cloud"), ("syncOffered", true),
                 ("expiresAtMs", until), ("sessionExpiresAtMs", until), ("syncUntil", until));
             return true;

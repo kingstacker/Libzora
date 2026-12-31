@@ -41,12 +41,12 @@ public static class MemberEntitlements
     {
         var days = Math.Max(1, (int)Math.Ceiling((expiry.ToUniversalTime() - now.ToUniversalTime()).TotalDays));
         return days <= 1
-            ? UiText.Get("试用订阅将于 {0:yyyy/MM/dd} 到期（不足 1 天）。到期后 S3 / WebDAV 多端同步将停用，本地书库及自备存储中的数据不会删除。购买买断订阅可永久使用。", expiry.LocalDateTime)
-            : UiText.Get("试用订阅将于 {0:yyyy/MM/dd} 到期（剩余 {1} 天）。到期后 S3 / WebDAV 多端同步将停用，本地书库及自备存储中的数据不会删除。购买买断订阅可永久使用。", expiry.LocalDateTime, days);
+            ? UiText.Get("试用将于 {0:yyyy/MM/dd} 到期（最后 1 天）。届时多端同步将暂停，你仍可离线阅读。本机和自备存储中的数据不会删除。", expiry.LocalDateTime)
+            : UiText.Get("试用将于 {0:yyyy/MM/dd} 到期（剩余 {1} 天）。届时多端同步将暂停，你仍可离线阅读。本机和自备存储中的数据不会删除。", expiry.LocalDateTime, days);
     }
 
     public static string TrialExpiryMessage(DateTimeOffset expiry, DateTimeOffset now) =>
-        UiText.Get("试用订阅已于 {0:yyyy/MM/dd} 到期，S3 / WebDAV 多端同步已停用。本地书库及自备存储中的数据不会删除；购买买断订阅可永久恢复同步功能。", expiry.LocalDateTime);
+        UiText.Get("试用已于 {0:yyyy/MM/dd} 到期，多端同步已暂停。你仍可离线阅读，本机和自备存储中的数据不会删除。", expiry.LocalDateTime);
 
     /// <summary>Whole days remaining on a time-limited trial, or null when expired/absent.</summary>
     public static int? TrialRemainingDays(DateTimeOffset? expiry, DateTimeOffset now)

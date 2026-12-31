@@ -47,12 +47,28 @@ public sealed class OfficialCloudStorageTests : IDisposable
         else Assert.Null(result.Usage);
     }
 
+    private sealed class OfferTransport(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (!AccountServerEndpoints.IsFullBetaBuild) return await base.SendAsync(request, token);
+            const string marker = "X-Libzora-Full-Beta";
+            Assert.Equal("1", Assert.Single(request.Headers.GetValues(marker)));
+            var reply = request.RequestUri!.AbsolutePath == "/api/accounts/full-beta"
+                ? new HttpResponseMessage(HttpStatusCode.NoContent) : await base.SendAsync(request, token);
+            reply.Headers.Add(marker, "1");
+            return reply;
+        }
+    }
+
     [Theory]
     [InlineData("unclaimed", 5_000_000_000L, true)]
     [InlineData("unclaimed", 5_000_000_001L, false)]
     [InlineData("internal", 5_000_000_000L, false)]
     [InlineData(null, 5_000_000_000L, false)]
-    [InlineData("internal", 500_000_000L, true)]
+    [InlineData("internal", 500_000_000L, false)]
+    [InlineData("internal", 1_000_000_000L, true)]
+    [InlineData("internal", 1_000_000_001L, false)]
     public async Task BetaOfferIsDisplayOnlyAndNeverRaisesStoreKitCaps(string? betaState, long bytes, bool show)
     {
         using var handler = new AccountHttpHandler { OfficialCloudReply = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
@@ -61,7 +77,7 @@ public sealed class OfficialCloudStorageTests : IDisposable
                 hasHistory = false, trialEnabled = true, betaState, trialOfferQuotaBytes = bytes,
                 paidPlanQuotas = new { cloud = 5_000_000_000L, cloud_plus = 5_000_000_000L } })
         }) };
-        using var client = new HttpClient(handler);
+        using var client = new HttpClient(new OfferTransport(handler));
         var origin = OfficialCloudEndpoints.Control(true);
         using var accounts = new AccountService(new(_path), new Protector(), client,
             dataRegion: AccountRegion.International, defaultServerUrl: _ => origin,

@@ -9,6 +9,10 @@ python3 -m http.server --bind 127.0.0.1 -d website 8765
 # http://127.0.0.1:8765/
 ```
 
+## 独立托管
+
+现网站点由 Cloudflare Pages 提供，不依赖账号或 Beta 服务器。保留域名验证文件、插件、404 页面、响应安全头与可回退的公开版本快照。构建到全新目录并核对资产后，再更新已有 Pages 项目。不要把仓库根目录、私有配置、旧安装包目录或开发预览页面作为上传目录。稳定版与开发版的四个公开清单路径及旧下载重定向由[独立更新 Worker](../docs/client-release.md#官网与更新清单的边缘部署)处理，不随静态站发布改变。
+
 ## 发布构建
 
 ```bash
@@ -23,7 +27,7 @@ bash scripts/build_website.sh artifacts/website
 2. 只把公开稳定版快照对应的更新日志写入 `website/index.html`，不提前嵌入开发版本日志；
 3. 更新站点地图，复制可部署文件（排除 `dev/` 和 `README.md`），并在输出的首页注入无 JavaScript 下载列表。
 
-静态部署保留随站点构建的 `_release.json` 和无 JavaScript 的 GitHub 直链。启用[桌面双源下载](../docs/client-release.md#桌面下载双源按需启用)后，线上 `/_release.json` 由服务器映射至已验证的稳定版清单，不覆盖构建产物。页面先显示同源快照，再向 GitHub 复核最新稳定版；同版本保留镜像和每个安装包的 GitHub 备用链接，更新版本尚未镜像时直链 GitHub。GitHub API 被限流或暂时不可用时保留快照并显示提示。源码归档和原版清单仍取自 GitHub。macOS 分别提供 Apple Silicon（ARM64）与 Intel（x64）的 DMG；Linux 仅展示 Debian / Ubuntu 的 `.deb` 安装包，区分 amd64（Intel / AMD x64）和 ARM64。
+静态部署保留随站点构建的 `_release.json` 和无 JavaScript 的 GitHub 直链。启用[桌面双源下载](../docs/client-release.md#桌面下载双源按需启用)后，线上 `/_release.json` 由独立 Worker 映射至已验证的稳定版清单，不覆盖构建产物。页面先显示同源快照，再向 GitHub 复核最新稳定版；同版本保留镜像和每个安装包的 GitHub 备用链接，更新版本尚未镜像时直链 GitHub。GitHub API 被限流或暂时不可用时保留快照并显示提示。源码归档和原版清单仍取自 GitHub。macOS 分别提供 Apple Silicon（ARM64）与 Intel（x64）的 DMG；Linux 仅展示 Debian / Ubuntu 的 `.deb` 安装包，区分 amd64（Intel / AMD x64）和 ARM64。
 
 ## 图片资源
 

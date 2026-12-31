@@ -13,12 +13,14 @@ public sealed partial class OfficialCloudQaObjectStoreTests
 
     private static CloudStoreKitConfiguration AppleCloudConfiguration(Guid token) => new(true,
     [
-        new(AppleCloudPlus, "cloud_plus", 500_000_000),
-        new(AppleCloudBasic, "cloud", 500_000_000)
+        new(AppleCloudPlus, "cloud_plus", 1_000_000_000),
+        new(AppleCloudBasic, "cloud", 1_000_000_000)
     ], token, "sandbox");
 
     [Theory]
     [InlineData("enabled", true)]
+    [InlineData("old_cap", false)]
+    [InlineData("mixed_cap", false)]
     [InlineData("disabled", false)]
     [InlineData("old_server", false)]
     [InlineData("wrong_account", false)]
@@ -41,6 +43,8 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             var config = AppleCloudConfiguration(id);
             return Task.FromResult(shape switch
             {
+                "old_cap" => Reply(config with { Products = config.Products.Select(x => x with { QuotaBytes = 500_000_000L }).ToArray() }),
+                "mixed_cap" => Reply(config with { Products = [config.Products[0], config.Products[1] with { QuotaBytes = 500_000_000L }] }),
                 "old_server" => new HttpResponseMessage(HttpStatusCode.NotFound),
                 "disabled" => Reply(new CloudStoreKitConfiguration(false, [], null)),
                 "wrong_account" => Reply(config with { AppAccountToken = Guid.NewGuid() }),
@@ -111,9 +115,9 @@ public sealed partial class OfficialCloudQaObjectStoreTests
                     }
                     return ack switch
                     {
-                        "cloud" => Reply(new CloudStoreKitEntitlement("cloud", 500_000_000, end, true)),
-                        "cloud_plus" => Reply(new CloudStoreKitEntitlement("cloud_plus", 500_000_000, end, true)),
-                        "trial" => Reply(new CloudStoreKitEntitlement("trial", 500_000_000, end, true)),
+                        "cloud" => Reply(new CloudStoreKitEntitlement("cloud", 1_000_000_000, end, true)),
+                        "cloud_plus" => Reply(new CloudStoreKitEntitlement("cloud_plus", 1_000_000_000, end, true)),
+                        "trial" => Reply(new CloudStoreKitEntitlement("trial", 1_000_000_000, end, true)),
                         "inactive" => Reply(new CloudStoreKitEntitlement(null, 0, null, true)),
                         "bad_reply" => Reply(new CloudStoreKitEntitlement("cloud_plus", 5_000_000_000, end, false)),
                         "server_disabled" => Refusal(HttpStatusCode.Forbidden, "cloud_storekit_disabled"),

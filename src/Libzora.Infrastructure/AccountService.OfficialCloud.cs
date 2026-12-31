@@ -11,7 +11,7 @@ public sealed partial class AccountService
     // A scoped server-observed downgrade can revoke a local cache immediately.
     // Called under the session lock; observers must not re-enter AccountService.
     public event Action<AccountChangeScope, OfficialCloudStorageStatus>? OfficialCloudChecked;
-    private const long FullBetaCloudQuotaBytes = 500_000_000;
+    private const long FullBetaCloudQuotaBytes = 1_000_000_000;
     private const long InvitedBetaOfferBytes = 5_000_000_000;
     private static readonly OfficialCloudStorageStatus CloudNotApplicable = new(OfficialCloudStorageState.NotApplicable);
     private static readonly OfficialCloudStorageStatus CloudUnavailable = new(OfficialCloudStorageState.Unavailable);
@@ -314,10 +314,10 @@ public sealed partial class AccountService
         var invitedOffer = reply is { BetaState: "unclaimed", TrialOfferQuotaBytes: InvitedBetaOfferBytes,
             QuotaBytes: 0, Plan: null, HasHistory: false };
         var trialOffer = allowProduct && trialEnabled && reply.TrialOfferQuotaBytes is > 0 &&
-            (!sandbox || reply.TrialOfferQuotaBytes <= FullBetaCloudQuotaBytes || invitedOffer) ? reply.TrialOfferQuotaBytes : null;
+            (!sandbox || reply.TrialOfferQuotaBytes == FullBetaCloudQuotaBytes || invitedOffer) ? reply.TrialOfferQuotaBytes : null;
         var configuredQuotas = allowProduct && reply.PaidPlanQuotas is { Count: 2 } limits &&
             limits.TryGetValue("cloud", out var basic) && limits.TryGetValue("cloud_plus", out var plus) &&
-            basic > 0 && plus > 0 && (!sandbox || basic <= FullBetaCloudQuotaBytes && plus <= FullBetaCloudQuotaBytes)
+            basic > 0 && plus > 0 && (!sandbox || basic == FullBetaCloudQuotaBytes && plus == FullBetaCloudQuotaBytes)
                 ? new Dictionary<string, long> { ["cloud"] = basic, ["cloud_plus"] = plus } : null;
         var offered = allowProduct && OfficialCloudEndpoints.SupportsWorker(reply.UploadEnabled, reply.UploadTransport,
             reply.UploadHost, reply.MaxObjectBytes, sandbox);

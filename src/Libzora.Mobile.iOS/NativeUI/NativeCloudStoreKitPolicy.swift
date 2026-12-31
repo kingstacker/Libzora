@@ -8,7 +8,7 @@ struct NativeCloudStoreKitProduct: Decodable, Equatable {
     static let basic = Self(productId: "com.kingstacker.libzora.cloud.annual", plan: "cloud", quotaBytes: 5_000_000_000)
     static let plus = Self(productId: "com.kingstacker.libzora.cloud.plus.annual", plan: "cloud_plus", quotaBytes: 20_000_000_000)
     static let all = [basic, plus]
-    static let sandboxQuotaBytes: Int64 = 500_000_000
+    static let sandboxQuotaBytes: Int64 = 1_000_000_000
     static let sandboxProducts = all.map { Self(productId: $0.productId, plan: $0.plan, quotaBytes: sandboxQuotaBytes) }
     static func forPlan(_ plan: String?) -> Self? { all.first { $0.plan == plan } }
     var name: String { plan == Self.basic.plan ? "Cloud" : "Cloud Plus" }

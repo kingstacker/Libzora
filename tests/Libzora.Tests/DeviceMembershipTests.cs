@@ -143,6 +143,26 @@ public sealed class DeviceMembershipTests
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => scope.Membership.EnsureFeatureAsync(DeviceFeature.AccountCloudSync));
     }
 
+    [Theory]
+    [InlineData(3, "剩余 3 天", "多端同步将暂停")]
+    [InlineData(1, "最后 1 天", "多端同步将暂停")]
+    [InlineData(-1, "已于", "多端同步已暂停")]
+    public void TrialNoticeExplainsLocalReadingWithoutNamingProvidersOrPromisingLifetimeCloud(int days, string timing, string sync)
+    {
+        var now = new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+        var expiry = now.AddDays(days);
+        var message = days > 0 ? MemberEntitlements.TrialRenewalMessage(expiry, now)
+            : MemberEntitlements.TrialExpiryMessage(expiry, now);
+        Assert.Contains(expiry.LocalDateTime.ToString("yyyy/MM/dd"), message);
+        Assert.Contains(timing, message);
+        Assert.Contains(sync, message);
+        Assert.Contains("仍可离线阅读", message);
+        Assert.Contains("本机和自备存储中的数据不会删除", message);
+        Assert.DoesNotContain("S3", message);
+        Assert.DoesNotContain("WebDAV", message);
+        Assert.DoesNotContain("买断", message);
+    }
+
     [Fact]
     public async Task TrialExpiryIsAnnouncedOnceAcrossRestartsWithoutSigningTheAccountOut()
     {

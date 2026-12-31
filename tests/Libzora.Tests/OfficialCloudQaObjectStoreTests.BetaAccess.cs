@@ -10,6 +10,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
     [Theory]
     [InlineData("internal", "internal")]
     [InlineData("unclaimed", "unclaimed")]
+    [InlineData("prior_trial", "unclaimed")]
     [InlineData("missing_days", null)]
     [InlineData("active", "active")]
     [InlineData("read_only", "read_only")]
@@ -39,9 +40,10 @@ public sealed partial class OfficialCloudQaObjectStoreTests
             return Task.FromResult(Reply(new
             {
                 trialDays = state == "missing_days" ? (int?)null : 14,
-                betaState = state == "missing_days" ? "unclaimed" : state is "past" or "malformed" ? "active" : state,
-                betaExpiresAt = state is "internal" or "unclaimed" or "missing_days" ? (DateTimeOffset?)null : now.AddHours(state == "past" ? -2 : 1),
-                betaExportUntil = state is "internal" or "malformed" or "unclaimed" or "missing_days" ? (DateTimeOffset?)null : now.AddHours(state == "past" ? -1 : 2)
+                trialExpiresAt = state == "prior_trial" ? (DateTimeOffset?)now.AddDays(2) : null,
+                betaState = state is "prior_trial" or "missing_days" ? "unclaimed" : state is "past" or "malformed" ? "active" : state,
+                betaExpiresAt = state is "internal" or "unclaimed" or "prior_trial" or "missing_days" ? (DateTimeOffset?)null : now.AddHours(state == "past" ? -2 : 1),
+                betaExportUntil = state is "internal" or "malformed" or "unclaimed" or "prior_trial" or "missing_days" ? (DateTimeOffset?)null : now.AddHours(state == "past" ? -1 : 2)
             }));
         });
         using var accounts = new AccountService(new(_root), new TestHelpers.PlaintextSecretProtector(), client,
@@ -60,6 +62,7 @@ public sealed partial class OfficialCloudQaObjectStoreTests
         {
             var reply = await accounts.GetBetaAccessAsync(scope, default);
             Assert.Equal(expected, reply.BetaState);
+            if (state == "prior_trial") Assert.Null(reply.TrialExpiresAt);
             Assert.Equal(expected is "active" or "read_only", reply.MayExport(DateTimeOffset.UtcNow));
         }
         Assert.True((await accounts.GetStatusAsync()).IsLoggedIn);

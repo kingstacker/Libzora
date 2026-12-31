@@ -1,6 +1,11 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <x:String x:Key="Sync.ServerMaintenance">Some sync features and new purchases are unavailable during maintenance. You can read and edit offline. Keep your local data. If you already paid, do not purchase again.</x:String>
     <x:String x:Key="Sync.ServerAvailable">The server is back online. Devices with automatic sync enabled will retry.</x:String>
+    <x:String x:Key="Ui.Auto.1CD7CCCC17AA025C">We couldn’t confirm your beta access. Refresh your account status later.</x:String>
+    <x:String x:Key="Ui.Auto.9592132457B7E701">Trial ending soon</x:String>
+    <x:String x:Key="Ui.Auto.B6BCA60CF39360CB">Your trial ends on {0:yyyy/MM/dd} (last day). Sync across devices will pause, but you can still read offline. Data on this device and in your own storage will not be deleted.</x:String>
+    <x:String x:Key="Ui.Auto.AF85179B1793CE46">Your trial ends on {0:yyyy/MM/dd} ({1} days left). Sync across devices will pause, but you can still read offline. Data on this device and in your own storage will not be deleted.</x:String>
+    <x:String x:Key="Ui.Auto.68F8AFD753C18BE7">Your trial ended on {0:yyyy/MM/dd}. Sync across devices is paused, but you can still read offline. Data on this device and in your own storage are not deleted.</x:String>
     <x:String x:Key="Sync.KeyConfigured">Sync key is set.</x:String>
     <x:String x:Key="Sync.ChangeKey">Change sync key</x:String>
     <x:String x:Key="Sync.CancelKeyEdit">Cancel change</x:String>

@@ -92,16 +92,21 @@ public sealed partial class AccountService
         return ParseBetaAccess(value);
     }
 
+    private static InvalidDataException InvalidBetaReply() =>
+        new(UiText.Get("无法确认测试资格，请稍后刷新账号状态。"));
+
     private BetaAccess ParseBetaAccess(BetaAccess value)
     {
         var now = _clock.GetUtcNow();
-        if (value.TrialDays is < 1 or > 30) throw new InvalidDataException("Invalid trial length.");
-        if (value is { BetaState: "internal", BetaExpiresAt: null, BetaExportUntil: null }
-            or { BetaState: "unclaimed", TrialDays: not null, TrialExpiresAt: null,
-                 BetaExpiresAt: null, BetaExportUntil: null }) return value;
+        if (value.TrialDays is < 1 or > 30) throw InvalidBetaReply();
+        if (value is { BetaState: "internal", BetaExpiresAt: null, BetaExportUntil: null }) return value;
+        // Older servers leaked the separate account trial deadline into an unstarted invitation.
+        // It must never become proof of an active invitation, internal role or export window.
+        if (value is { BetaState: "unclaimed", TrialDays: not null, BetaExpiresAt: null, BetaExportUntil: null })
+            return value with { TrialExpiresAt = null };
         if (value.BetaExpiresAt is not { } expires || value.BetaExportUntil is not { } end
             || end <= expires || value.BetaState is not ("active" or "read_only"))
-            throw new InvalidDataException("Invalid Beta access.");
+            throw InvalidBetaReply();
         if (now >= end) return value with { BetaState = "expired" };
         return now >= expires ? value with { BetaState = "read_only" } : value;
     }

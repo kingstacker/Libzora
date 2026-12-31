@@ -174,7 +174,7 @@ import Foundation
         let offer = Model(state: .notEnrolled, quotaBytes: 0, remainingBytes: 0, expiresAtMs: nil,
                           sessionExpiresAtMs: wire(200), trialEnabled: true)
         precondition(offer.trial(at: checked, checkedAt: checked, eligible: true, activeMembership: false)
-            == .offer(bytes: 500_000_000))
+            == .offer(bytes: 1_000_000_000))
         precondition(offer.trial(at: checked, checkedAt: checked, eligible: false, activeMembership: false) == .notOffered)
         precondition(offer.trial(at: checked, checkedAt: checked, eligible: false, activeMembership: true) == .unavailable)
         precondition(offer.trial(at: time(120), checkedAt: checked, eligible: true, activeMembership: false) == .unavailable)
@@ -200,7 +200,7 @@ import Foundation
         let disabled = Model(state: .disabled, quotaBytes: 0, remainingBytes: 0, expiresAtMs: nil,
                              sessionExpiresAtMs: wire(200), trialEnabled: true)
         precondition(disabled.trial(at: checked, checkedAt: checked, eligible: true, activeMembership: false) == .unavailable)
-        precondition(Model.formatBytes(Model.trialOfferBytes, locale: en) == "500\u{00A0}MB")
+        precondition(Model.formatBytes(Model.trialOfferBytes, locale: en) == "1\u{00A0}GB")
         let paidFixture: [String: Any] = [
             "state":"available", "plan":"cloud", "quotaBytes":5_000_000_000 as Int64,
             "usedBytes":1_000_000_000 as Int64, "pendingBytes":500_000_000 as Int64,

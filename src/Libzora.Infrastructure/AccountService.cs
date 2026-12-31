@@ -67,6 +67,7 @@ public sealed partial class AccountService : IDisposable
         var sidecars = FullBeta || _productionAccounts || _appleStoreKitSandbox
             ? new AppPaths(Path.Combine(paths.Root, "account-local", FullBeta ? "full-beta" : _productionAccounts ? "production" : "apple-sandbox"))
             : paths;
+        _personalSync = new(sidecars, protector);
         _deletionReceipts = new(sidecars, protector);
         _identity = new(paths, protector);
         _registrationStore = new(sidecars, protector);
@@ -715,9 +716,12 @@ public sealed partial class AccountService : IDisposable
     private async Task<HttpResponseMessage> SendControlWithoutCaptchaAsync(HttpRequestMessage request, CancellationToken token)
     {
         try { return await SendControlAsync(request, token); }
+        catch (HttpRequestException e) when (e.StatusCode is null && e.HttpRequestError is
+            HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded or HttpRequestError.Unknown)
+        { throw new InvalidOperationException("无法连接账号服务，请检查服务地址和网络。", new TemporaryAccountOutage()); }
         catch (HttpRequestException) { throw new InvalidOperationException("无法连接账号服务，请检查服务地址和网络。"); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }
+        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。", new TemporaryAccountOutage()); }
     }
 
     private void EnsureSuccess(HttpResponseMessage response, AccountErrorContext context)
@@ -758,13 +762,16 @@ public sealed partial class AccountService : IDisposable
                 ?? throw new InvalidOperationException("账号服务返回了无效的响应。");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。"); }
+        { throw new InvalidOperationException("账号服务连接超时，请稍后重试。", new TemporaryAccountOutage()); }
+        catch (HttpRequestException e) when (e.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded)
+        { throw new InvalidOperationException("账号服务返回了无效的响应。", new TemporaryAccountOutage()); }
         catch (Exception exception) when (exception is JsonException or HttpRequestException or NotSupportedException)
         { throw new InvalidOperationException("账号服务返回了无效的响应。"); }
     }
 
     private void AdvanceAccountSession()
     {
+        if (_loaded && _session is not null) _personalSync.Clear();
         _sessionGeneration++;
     }
 

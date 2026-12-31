@@ -102,6 +102,24 @@ public sealed class SyncBuyoutSession : IDisposable
         var scope = new AccountChangeScope(_initial.User!.Id, _initial.Region, _initial.ServerUrl, _initial.SessionGeneration);
         var checkBeta = _accounts.RequireInternalBetaForCloudSync && _feature is (DeviceFeature.ICloud or DeviceFeature.OfficialR2Sync);
         VerifiedOfficialCloud = null;
+        var personal = _feature is DeviceFeature.ICloud or DeviceFeature.CustomS3 or DeviceFeature.CustomWebDav;
+        if (personal && !checkBeta)
+        {
+            // Never bypass an independent internal-Beta gate, nor reuse personal proof for R2.
+            if (await _accounts.ReadPersonalSyncAsync(scope, Token) is { } cached) return UsePersonalGrant(cached);
+            try
+            {
+                var live = await _membership.RefreshAsync(Token, scope);
+                if (!Allows(live.Membership, live)) throw new DeviceFeatureRequiredException(Requirement);
+                Token.ThrowIfCancellationRequested();
+                return live.Membership.EntitlementExpiresAt;
+            }
+            catch (InvalidOperationException e) when (e.InnerException is AccountService.TemporaryAccountOutage)
+            {
+                if (await _accounts.ReadPersonalSyncAsync(scope, Token) is { } grace) return UsePersonalGrant(grace);
+                throw;
+            }
+        }
         // Run live server preflight checks concurrently to avoid serial RTT latency while
         // preserving identical fail-closed authorization order and error messages.
         var betaTask = checkBeta ? _accounts.HasInternalBetaCloudSyncAccessAsync(scope, Token) : null;
@@ -141,6 +159,15 @@ public sealed class SyncBuyoutSession : IDisposable
         VerifiedOfficialCloud = grant;
         Token.ThrowIfCancellationRequested();
         return expiry;
+    }
+
+    private DateTimeOffset? UsePersonalGrant(PersonalSyncGrant proof)
+    {
+        _verifiedCloud = proof.Tier == "pro";
+        var until = _initial.ExpiresAt is { } end && end < proof.Until ? end : proof.Until;
+        LimitTo(until);
+        Token.ThrowIfCancellationRequested();
+        return until;
     }
 
     private void LimitTo(DateTimeOffset? expiry)

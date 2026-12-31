@@ -21,6 +21,13 @@ public sealed class ReadingCompanionArtworkView : Control
     public static readonly StyledProperty<string?> AppearanceIdProperty =
         AvaloniaProperty.Register<ReadingCompanionArtworkView, string?>(nameof(AppearanceId));
 
+    public static readonly StyledProperty<int> StageIndexProperty =
+        AvaloniaProperty.Register<ReadingCompanionArtworkView, int>(nameof(StageIndex), defaultValue: 6);
+
+    public static readonly StyledProperty<bool> ShowGrowthDetailsProperty =
+        AvaloniaProperty.Register<ReadingCompanionArtworkView, bool>(nameof(ShowGrowthDetails), defaultValue: false);
+
+    private const double AnimalPawLine = 454.0 / 512.0;
     private static readonly ConcurrentDictionary<string, Bitmap?> AnimalBitmapCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<Color, ImmutableSolidColorBrush> BrushCache = new();
     private static readonly ConcurrentDictionary<(Color Color, double Thickness), ImmutablePen> PenCache = new();
@@ -28,7 +35,8 @@ public sealed class ReadingCompanionArtworkView : Control
 
     static ReadingCompanionArtworkView()
     {
-        AffectsRender<ReadingCompanionArtworkView>(CompanionIdProperty, AppearanceIdProperty);
+        AffectsRender<ReadingCompanionArtworkView>(
+            CompanionIdProperty, AppearanceIdProperty, StageIndexProperty, ShowGrowthDetailsProperty);
     }
 
     public string? CompanionId
@@ -43,6 +51,18 @@ public sealed class ReadingCompanionArtworkView : Control
         set => SetValue(AppearanceIdProperty, value);
     }
 
+    public int StageIndex
+    {
+        get => GetValue(StageIndexProperty);
+        set => SetValue(StageIndexProperty, value);
+    }
+
+    public bool ShowGrowthDetails
+    {
+        get => GetValue(ShowGrowthDetailsProperty);
+        set => SetValue(ShowGrowthDetailsProperty, value);
+    }
+
     public override void Render(DrawingContext context)
     {
         if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
@@ -50,6 +70,7 @@ public sealed class ReadingCompanionArtworkView : Control
         var side = Math.Min(Bounds.Width, Bounds.Height);
         var offsetX = (Bounds.Width - side) * 0.5;
         var offsetY = (Bounds.Height - side) * 0.5;
+        var stage = Math.Clamp(StageIndex, 0, 6);
 
         if (role.IsAnimal())
         {
@@ -58,9 +79,15 @@ public sealed class ReadingCompanionArtworkView : Control
             if (bitmap is null && portrait != role.RawValue()) bitmap = LoadAnimalBitmap(role.RawValue());
             if (bitmap is not null)
             {
-                var inset = side * 0.04;
-                var target = new Rect(offsetX + inset, offsetY + inset, side - inset * 2, side - inset * 2);
-                context.DrawImage(bitmap, target);
+                if (!ShowGrowthDetails)
+                {
+                    var inset = side * 0.04;
+                    var target = new Rect(offsetX + inset, offsetY + inset, side - inset * 2, side - inset * 2);
+                    context.DrawImage(bitmap, target);
+                    return;
+                }
+
+                DrawAnimalWithGrowth(context, role, bitmap, stage, offsetX, offsetY, side);
                 return;
             }
         }
@@ -69,15 +96,207 @@ public sealed class ReadingCompanionArtworkView : Control
         var transform = Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(offsetX, offsetY);
         using (context.PushTransform(transform))
         {
-            switch (role)
+            DrawGround(context);
+            var plantScale = ShowGrowthDetails ? ReadingCompanionCatalog.GrowthScale(stage) : 1.0;
+            var plantTransform = Matrix.CreateTranslation(-32, -55.5)
+                * Matrix.CreateScale(plantScale, plantScale)
+                * Matrix.CreateTranslation(32, 55.5);
+            using (context.PushTransform(plantTransform))
             {
-                case ReadingCompanionRole.Plum: DrawPlum(context); break;
-                case ReadingCompanionRole.Orchid: DrawOrchid(context); break;
-                case ReadingCompanionRole.Bamboo: DrawBamboo(context); break;
-                case ReadingCompanionRole.Chrysanthemum: DrawChrysanthemum(context); break;
-                default: DrawTree(context); break;
+                switch (role)
+                {
+                    case ReadingCompanionRole.Plum: DrawPlum(context); break;
+                    case ReadingCompanionRole.Orchid: DrawOrchid(context); break;
+                    case ReadingCompanionRole.Bamboo: DrawBamboo(context); break;
+                    case ReadingCompanionRole.Chrysanthemum: DrawChrysanthemum(context); break;
+                    default: DrawTree(context); break;
+                }
             }
         }
+    }
+
+    private static void DrawAnimalWithGrowth(
+        DrawingContext ctx,
+        ReadingCompanionRole role,
+        Bitmap bitmap,
+        int stage,
+        double offsetX,
+        double offsetY,
+        double side)
+    {
+        var growth = ReadingCompanionCatalog.GrowthScale(stage);
+        var inner = side * 0.96;
+        var originX = offsetX + (side - inner) * 0.5;
+        var originY = offsetY + (side - inner) * 0.5;
+        var frameSize = inner * growth;
+        var frameX = originX + (inner - frameSize) * 0.5;
+        var frameY = originY + inner * AnimalPawLine * (1.0 - growth);
+        var pawY = frameY + frameSize * AnimalPawLine;
+
+        // Ground shadow and baseline anchored beneath the paws
+        ctx.DrawEllipse(Brush(Color.FromArgb(46, 0x97, 0x88, 0x72)), null,
+            new Point(frameX + frameSize * 0.5, pawY - frameSize * 0.002),
+            frameSize * 0.42, frameSize * 0.018);
+        ctx.DrawLine(Pen(Color.FromArgb(140, 0x86, 0x7E, 0x64), Math.Max(0.75, frameSize * 0.006)),
+            new Point(frameX + frameSize * 0.07, pawY),
+            new Point(frameX + frameSize * 0.93, pawY));
+
+        if (stage <= 1)
+        {
+            ctx.DrawEllipse(Brush(Color.FromArgb(205, 0xE6, 0xD7, 0xBC)), null,
+                new Point(frameX + frameSize * 0.5, pawY + frameSize * 0.002),
+                frameSize * 0.40, frameSize * 0.046);
+            ctx.DrawEllipse(null, Pen(Color.FromArgb(110, 0xB8, 0x9F, 0x7B), Math.Max(0.7, frameSize * 0.008)),
+                new Point(frameX + frameSize * 0.5, pawY),
+                frameSize * 0.32, frameSize * 0.026);
+        }
+
+        var tiltDegrees = stage == 0 ? -2.5 : stage == 1 ? 1.8 : 0.0;
+        var tiltMatrix = tiltDegrees == 0.0
+            ? Matrix.Identity
+            : Matrix.CreateTranslation(-(frameX + frameSize * 0.5), -pawY)
+              * Matrix.CreateRotation(tiltDegrees * Math.PI / 180.0)
+              * Matrix.CreateTranslation(frameX + frameSize * 0.5, pawY);
+
+        using (ctx.PushTransform(tiltMatrix))
+        {
+            ctx.DrawImage(bitmap, new Rect(frameX, frameY, frameSize, frameSize));
+            if (role == ReadingCompanionRole.Cat && stage >= 3)
+            {
+                DrawCatMilestoneCollar(ctx, stage, frameX, frameY, frameSize);
+            }
+        }
+
+        DrawAnimalMilestoneProps(ctx, stage, growth, originX, originY, inner);
+    }
+
+    private static void DrawCatMilestoneCollar(DrawingContext ctx, int stage, double fx, double fy, double size)
+    {
+        var isScholar = stage >= 6;
+        var isStarred = stage >= 4;
+        var primary = isScholar ? Color.FromRgb(0x4E, 0x61, 0x78)
+            : isStarred ? Color.FromRgb(0xB8, 0x62, 0x50)
+            : Color.FromRgb(0x6E, 0x8B, 0x63);
+        var shade = isScholar ? Color.FromRgb(0x38, 0x48, 0x5C)
+            : isStarred ? Color.FromRgb(0x94, 0x48, 0x3A)
+            : Color.FromRgb(0x55, 0x70, 0x4C);
+        var cx = fx + size * 0.458;
+        var cy = fy + size * 0.434;
+        var span = size * 0.22;
+        var loopW = span * 0.24;
+        var loopH = size * 0.034;
+
+        ctx.DrawLine(Pen(shade, Math.Max(1.0, size * 0.018)),
+            new Point(cx - span * 0.34, fy + size * 0.406),
+            new Point(cx + span * 0.34, fy + size * 0.406));
+        ctx.DrawEllipse(Brush(primary), null, new Point(cx - loopW * 0.55, cy), loopW * 0.55, loopH * 0.52);
+        ctx.DrawEllipse(Brush(primary), null, new Point(cx + loopW * 0.55, cy), loopW * 0.55, loopH * 0.52);
+        if (isStarred)
+        {
+            DrawStar(ctx, cx, cy + size * 0.002, size * 0.023, Color.FromRgb(0xF0, 0xC5, 0x65));
+        }
+        else
+        {
+            ctx.DrawEllipse(Brush(shade), null, new Point(cx, cy), size * 0.013, size * 0.013);
+        }
+    }
+
+    private static void DrawAnimalMilestoneProps(
+        DrawingContext ctx,
+        int stage,
+        double growth,
+        double ox,
+        double oy,
+        double inner)
+    {
+        if (stage == 4 || stage == 6)
+        {
+            var glow = Color.FromArgb(205, 0xE8, 0xB9, 0x55);
+            DrawStar(ctx, ox + inner * 0.16, oy + inner * 0.25, inner * (stage == 6 ? 0.028 : 0.024), glow);
+            DrawStar(ctx, ox + inner * 0.22, oy + inner * 0.19, inner * 0.014, Color.FromArgb(160, 0xE8, 0xB9, 0x55));
+        }
+        if (stage <= 0) return;
+
+        var propWidth = inner * 0.22;
+        var center = Math.Max(0.15, 0.5 - (0.21 + 0.14 * growth));
+        var px = ox + inner * center - propWidth * 0.5;
+        var py = oy + inner * AnimalPawLine - propWidth * 0.82;
+        var scale = propWidth / 100.0;
+
+        using (ctx.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(px, py)))
+        {
+            void ClosedBook(double y, double width, double height, Color cover, Color spine, double dx = 0)
+            {
+                var x = 50 - width * 0.5 + dx;
+                ctx.DrawRectangle(Brush(cover), null, new Rect(x, y, width, height), 4.5, 4.5);
+                ctx.DrawRectangle(Brush(Color.FromRgb(0xF5, 0xEC, 0xD7)), null,
+                    new Rect(x + 8, y + height * 0.26, width - 13, height * 0.48), 2, 2);
+                ctx.DrawRectangle(Brush(spine), null, new Rect(x + 2, y + 2, 6, height - 4), 2, 2);
+            }
+
+            ctx.DrawEllipse(Brush(Color.FromArgb(55, 0x5E, 0x4B, 0x3E)), null, new Point(50, 81), 38, 7);
+
+            switch (stage)
+            {
+                case 1:
+                    ClosedBook(66, 62, 16, Color.FromRgb(0x7E, 0x9C, 0x6B), Color.FromRgb(0x5A, 0x76, 0x4A));
+                    ctx.DrawRectangle(Brush(Color.FromRgb(0xC9, 0x66, 0x52)), null, new Rect(61, 74, 7, 11));
+                    break;
+                case 2:
+                case 3:
+                    var lift = stage == 3 ? 13.0 : 0.0;
+                    if (stage == 3)
+                        ClosedBook(67, 70, 15, Color.FromRgb(0x79, 0x96, 0x67), Color.FromRgb(0x57, 0x72, 0x48), -1);
+                    ctx.DrawRectangle(Brush(Color.FromRgb(0xB8, 0x66, 0x52)), null, new Rect(12, 65 - lift, 76, 17), 4, 4);
+                    ctx.DrawRectangle(Brush(Color.FromRgb(0xFB, 0xF4, 0xE4)), null, new Rect(16, 64 - lift, 34, 15), 2, 2);
+                    ctx.DrawRectangle(Brush(Color.FromRgb(0xF3, 0xE9, 0xD2)), null, new Rect(50, 64 - lift, 34, 15), 2, 2);
+                    ctx.DrawLine(Pen(Color.FromRgb(0xBD, 0xA9, 0x8B), 2), new Point(50, 64 - lift), new Point(50, 79 - lift));
+                    break;
+                case 4:
+                    ClosedBook(66, 70, 16, Color.FromRgb(0x79, 0x96, 0x67), Color.FromRgb(0x57, 0x72, 0x48), -1);
+                    ClosedBook(52, 62, 15, Color.FromRgb(0xDF, 0xAC, 0x58), Color.FromRgb(0xB8, 0x82, 0x33), 3);
+                    break;
+                case 5:
+                    ClosedBook(67, 72, 15, Color.FromRgb(0x5B, 0x73, 0x8A), Color.FromRgb(0x41, 0x56, 0x6B), -1);
+                    ClosedBook(53, 66, 15, Color.FromRgb(0x79, 0x96, 0x67), Color.FromRgb(0x57, 0x72, 0x48), 2);
+                    ClosedBook(40, 58, 14, Color.FromRgb(0xC6, 0x6B, 0x56), Color.FromRgb(0x9E, 0x4B, 0x3B), -2);
+                    var goldPen = Pen(Color.FromRgb(0xD8, 0xA2, 0x43), 2.6);
+                    var lensFill = Brush(Color.FromArgb(90, 0xFF, 0xFD, 0xF5));
+                    ctx.DrawEllipse(lensFill, goldPen, new Point(37, 33.5), 10, 6.5);
+                    ctx.DrawEllipse(lensFill, goldPen, new Point(61, 33.5), 10, 6.5);
+                    ctx.DrawLine(goldPen, new Point(47, 33), new Point(51, 33));
+                    break;
+                default:
+                    ClosedBook(67, 72, 15, Color.FromRgb(0x5B, 0x73, 0x8A), Color.FromRgb(0x41, 0x56, 0x6B), -1);
+                    ClosedBook(53, 66, 15, Color.FromRgb(0x79, 0x96, 0x67), Color.FromRgb(0x57, 0x72, 0x48), 2);
+                    ClosedBook(40, 58, 14, Color.FromRgb(0xC6, 0x6B, 0x56), Color.FromRgb(0x9E, 0x4B, 0x3B), -1);
+                    ctx.DrawRectangle(Brush(Color.FromRgb(0x3B, 0x49, 0x5E)), null, new Rect(34, 28, 32, 13), 4, 4);
+                    ctx.DrawGeometry(Brush(Color.FromRgb(0x4E, 0x60, 0x78)), null,
+                        Geo("scholar-cap", "M 50,16 L 80,26 L 50,34 L 20,26 Z"));
+                    ctx.DrawLine(Pen(Color.FromRgb(0xEB, 0xB9, 0x54), 2.5), new Point(50, 25), new Point(75, 31));
+                    ctx.DrawLine(Pen(Color.FromRgb(0xEB, 0xB9, 0x54), 2.5), new Point(75, 31), new Point(75, 46));
+                    ctx.DrawEllipse(Brush(Color.FromRgb(0xEB, 0xB9, 0x54)), null, new Point(75, 47), 3.2, 4.2);
+                    break;
+            }
+        }
+    }
+
+    private static void DrawStar(DrawingContext ctx, double cx, double cy, double radius, Color color)
+    {
+        var geometry = new StreamGeometry();
+        using (var gc = geometry.Open())
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                var angle = i * Math.PI / 5.0 - Math.PI / 2.0;
+                var r = i % 2 == 0 ? radius : radius * 0.46;
+                var pt = new Point(cx + Math.Cos(angle) * r, cy + Math.Sin(angle) * r);
+                if (i == 0) gc.BeginFigure(pt, true);
+                else gc.LineTo(pt);
+            }
+            gc.EndFigure(true);
+        }
+        ctx.DrawGeometry(Brush(color), null, geometry);
     }
 
     private static Bitmap? LoadAnimalBitmap(string id) =>
@@ -105,7 +324,6 @@ public sealed class ReadingCompanionArtworkView : Control
 
     private static void DrawTree(DrawingContext ctx)
     {
-        DrawGround(ctx);
         var trunk = Color.FromRgb(0x52, 0x3D, 0x2F);
         var leafDark = Color.FromRgb(0x4E, 0x6E, 0x45);
         var leafMid = Color.FromRgb(0x6D, 0x8F, 0x58);
@@ -130,7 +348,6 @@ public sealed class ReadingCompanionArtworkView : Control
 
     private static void DrawPlum(DrawingContext ctx)
     {
-        DrawGround(ctx);
         var wood = Color.FromRgb(0x50, 0x39, 0x2C);
         var petal = Color.FromRgb(0xD8, 0x79, 0x72);
         var petalHi = Color.FromRgb(0xE8, 0x9C, 0x94);
@@ -173,7 +390,6 @@ public sealed class ReadingCompanionArtworkView : Control
 
     private static void DrawOrchid(DrawingContext ctx)
     {
-        DrawGround(ctx);
         var green = Color.FromRgb(0x54, 0x67, 0x37);
         var sage = Color.FromRgb(0x74, 0x8D, 0x50);
         var blush = Color.FromRgb(0xDF, 0xB4, 0xB3);
@@ -203,7 +419,6 @@ public sealed class ReadingCompanionArtworkView : Control
 
     private static void DrawBamboo(DrawingContext ctx)
     {
-        DrawGround(ctx);
         var stalk = Color.FromRgb(0x87, 0x98, 0x52);
         var node = Color.FromRgb(0x54, 0x67, 0x37);
         var leaf = Color.FromRgb(0x69, 0x82, 0x47);
@@ -223,7 +438,6 @@ public sealed class ReadingCompanionArtworkView : Control
 
     private static void DrawChrysanthemum(DrawingContext ctx)
     {
-        DrawGround(ctx);
         var green = Color.FromRgb(0x54, 0x67, 0x37);
         var sage = Color.FromRgb(0x74, 0x8D, 0x50);
         ctx.DrawGeometry(null, Pen(green, 2.3), Geo("mum-stem", "M 32,55.5 Q 30,41 32,18"));

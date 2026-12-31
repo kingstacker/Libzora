@@ -311,6 +311,7 @@ final class NativeStore: ObservableObject {
     let syncPurchase = NativeSyncPurchase()
     let cloudPurchase = NativeCloudPurchase()
     let membershipReads = NativeAccountMembershipReads()
+    @Published private(set) var serverMaintenance = false
     @Published var syncPurchaseEnabled = false {
         didSet { syncPurchase.bind(self) }
     }
@@ -545,6 +546,13 @@ final class NativeStore: ObservableObject {
             syncPurchase.bind(self)
             cloudPurchase.bind(self)
             if canRefreshAutomatically { validateAppleCredential() }
+        case "maintenance":
+            serverMaintenance = event.enabled == true
+            showToast(event.message ?? "", success: !serverMaintenance)
+            if !serverMaintenance && canRefreshAutomatically {
+                syncPurchase.resumeDelivery()
+                cloudPurchase.resumeDelivery()
+            }
         case "syncPurchase": syncPurchaseEnabled = event.enabled ?? false
         case "accountAvailability":
             if let international = event.international { internationalAccountAvailable = international }

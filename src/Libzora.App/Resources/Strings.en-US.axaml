@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Sync.ServerMaintenance">Sync is paused for maintenance. You can read and edit offline. Keep your local data. If you already paid, do not purchase again.</x:String>
+    <x:String x:Key="Sync.ServerAvailable">The server is back online. Devices with automatic sync enabled will retry.</x:String>
     <x:String x:Key="Sync.KeyConfigured">Sync key is set.</x:String>
     <x:String x:Key="Sync.ChangeKey">Change sync key</x:String>
     <x:String x:Key="Sync.CancelKeyEdit">Cancel change</x:String>

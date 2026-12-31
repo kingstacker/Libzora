@@ -360,6 +360,14 @@ internal sealed partial class IOSNativeFrontend
             ?? throw new InvalidOperationException(UiText.Get("无法绑定 SwiftUI 界面。"));
         window.RootViewController = controller;
         frontend.InitializeMemberPerks();
+        shell.Modules.Accounts.Service.MaintenanceChanged += paused => Dispatcher.UIThread.Post(() =>
+        {
+            if (paused != shell.Modules.Accounts.Service.InMaintenance) return;
+            Publish(Data(("type", "maintenance"), ("enabled", paused),
+                ("message", UiText.Get(paused ? AccountService.MaintenanceMessage : AccountService.AvailableMessage))));
+            if (!paused && !shell.Services.NetworkPermit.IsCancellationRequested)
+                _ = frontend.RefreshMemberPerksAsync(force: true);
+        });
         window.BackgroundColor = UIColor.SystemBackground;
         // The managed preferences are already loaded. Publish them before the
         // first frame, so an early native tap never saves Swift's placeholders

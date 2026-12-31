@@ -551,6 +551,13 @@ struct NativeForm<Content: View>: View {
     let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
+        if #available(iOS 17, *), UIDevice.current.userInterfaceIdiom == .pad {
+            form.contentMargins(.horizontal, NativeAdaptiveLayout.pageInset, for: .scrollContent)
+        } else {
+            form
+        }
+    }
+    private var form: some View {
         List {
             content
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))

@@ -26,7 +26,10 @@ struct NativeStoragePage: View {
     @State private var clearing = false
     @State private var message: String?
 
-    private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
+    private var cardOuterInset: CGFloat {
+        NativeAdaptiveLayout.cardInset(isTablet: UIDevice.current.userInterfaceIdiom == .pad,
+                                       isRegularWidth: sizeClass == .regular)
+    }
     private var detailColor: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private var secondaryColor: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
 

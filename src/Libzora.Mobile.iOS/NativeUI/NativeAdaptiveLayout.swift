@@ -46,6 +46,15 @@ enum NativeAdaptiveLayout {
     /// standalone overlays have independent width limits.
     static func pageWidth(viewportWidth: CGFloat) -> CGFloat { finiteWidth(viewportWidth) }
 
+    static func cardInset(isTablet: Bool, isRegularWidth: Bool) -> CGFloat {
+        isTablet || isRegularWidth ? pageInset : 16
+    }
+
+    /// The chart scrolls only when equal, contiguous targets no longer fit.
+    static func chartBucketWidth(availableWidth: CGFloat, count: Int) -> CGFloat {
+        max(44, finiteWidth(availableWidth) / CGFloat(max(1, count)))
+    }
+
     static func dashboardColumns(pageWidth: CGFloat) -> Int {
         let available = max(1, finiteWidth(pageWidth) - pageInset * 2)
         // Keep all six cards in complete rows, allowing at least 150 pt per card.
@@ -98,6 +107,14 @@ enum NativeAdaptiveLayout {
         guard viewportSize.width.isFinite, viewportSize.height.isFinite,
               viewportSize.width >= 760, viewportSize.height > 0 else { return false }
         return viewportSize.width > viewportSize.height
+    }
+
+    // Preserve fractional points: 519.5 → 520 and 759.5 → 760 cross native spread thresholds.
+    struct ReaderViewport: Equatable {
+        let session: String
+        let left, top, right, bottom: CGFloat
+        let viewportLeft: CGFloat
+        let size: CGSize
     }
 
     static func noteWidth(viewportWidth: CGFloat) -> CGFloat {

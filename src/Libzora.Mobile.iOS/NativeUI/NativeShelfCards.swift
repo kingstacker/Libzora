@@ -511,10 +511,10 @@ struct NativeFolderCard: View {
                 }
             }.frame(maxWidth: .infinity).frame(height: width * 1.06)
             VStack(alignment: .leading, spacing: 3) {
-                Text(folder.name).font(NativeTheme.font(15)).lineLimit(1)
+                Text(folder.name).font(NativeTheme.font(15)).lineLimit(2)
                 Text(L("{0} 本", folder.count)).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
             }.padding(.horizontal, 16).padding(.bottom, 15)
-        }.frame(maxWidth: .infinity).frame(height: width * 1.48, alignment: .top)
+        }.frame(maxWidth: .infinity).frame(minHeight: width * 1.48, alignment: .top)
             .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 18))
     }
 }

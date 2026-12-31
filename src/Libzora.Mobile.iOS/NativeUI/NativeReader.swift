@@ -13,11 +13,9 @@ private extension ReaderPanel {
     }
 }
 
-private struct ReaderSurfaceInsets: Equatable {
-    let left: CGFloat
-    let top: CGFloat
-    let right: CGFloat
-    let bottom: CGFloat
+private struct ReaderInsetsTask: Equatable {
+    let viewport: NativeAdaptiveLayout.ReaderViewport
+    let ready: Bool
 }
 
 /// A note being written or edited in the reader's floating card.
@@ -78,7 +76,7 @@ struct NativeReaderPage: View {
     @State private var bodyFontName = "KingHwaOldSong"
     @State private var systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var acknowledgedFrameRevision: Int64?
-    @State private var acknowledgedInsetGeometryKey: String?
+    @State private var acknowledgedInsetGeometryKey: NativeAdaptiveLayout.ReaderViewport?
     @State private var readerEntryPrepared = false
     @State private var surfaceHasRenderedOnce = false
     private var entryInteractive: Bool { readerEntryPrepared || openAnimation == .cover }
@@ -98,9 +96,9 @@ struct NativeReaderPage: View {
             || book.syncStatus == 2)
     }
 
-    private func effectiveAcknowledgedRevision(for insetGeometryKey: String) -> Int64? {
+    private func effectiveAcknowledgedRevision(for insetGeometryKey: NativeAdaptiveLayout.ReaderViewport) -> Int64? {
         guard acknowledgedInsetGeometryKey == insetGeometryKey,
-              let ack = acknowledgedFrameRevision else { return acknowledgedFrameRevision }
+              let ack = acknowledgedFrameRevision else { return nil }
         return reader.presentationFrameRevision >= ack ? reader.presentationFrameRevision : ack
     }
 
@@ -327,13 +325,15 @@ struct NativeReaderPage: View {
                 isTwoPage: isLandscapeSpread
             )
             let sideColumnInset = max(0, (readingViewportWidth - readingWidth) / 2)
-            let surfaceInsets = ReaderSurfaceInsets(
+            let insetGeometryKey = NativeAdaptiveLayout.ReaderViewport(
+                session: appearanceSessionId,
                 left: safeInsets.leading + sideColumnInset,
                 top: surfaceTopInset,
                 right: safeInsets.trailing + sideColumnInset + layoutSidebarWidth,
-                bottom: surfaceBottomInset
+                bottom: surfaceBottomInset,
+                viewportLeft: safeInsets.leading,
+                size: CGSize(width: readingViewportWidth, height: readingViewportHeight)
             )
-            let insetGeometryKey = "\(appearanceSessionId)|\(surfaceInsets)|\(Int(readingViewportWidth.rounded()))x\(Int(readingViewportHeight.rounded()))"
             let resolvedAcknowledgedRevision = effectiveAcknowledgedRevision(for: insetGeometryKey)
             let coverFrameReady = isReaderCoverFrameReady(acknowledgedRevision: resolvedAcknowledgedRevision)
             NativeBookOpenTransitionHost(
@@ -433,14 +433,14 @@ struct NativeReaderPage: View {
                         cachedTopInsetByOrientation[isLandscape] = safeInsets.top
                     }
                 }
-                .onChange(of: fullGeometry.size) { _ in
+                .onChange(of: CGSize(width: contentWidth, height: safeHeight)) { _ in
                     viewportWidth = contentWidth
                     viewportHeight = safeHeight
                     if safeInsets.top > 0 {
                         cachedTopInsetByOrientation[isLandscape] = safeInsets.top
                     }
                 }
-                .task(id: "\(insetGeometryKey)|\(reader.ready)") {
+                .task(id: ReaderInsetsTask(viewport: insetGeometryKey, ready: reader.ready)) {
                     if acknowledgedInsetGeometryKey == insetGeometryKey, acknowledgedFrameRevision != nil {
                         return
                     }
@@ -448,10 +448,10 @@ struct NativeReaderPage: View {
                     acknowledgedInsetGeometryKey = nil
                     let reply: NativeReaderInsetsAcknowledgement? = try? await store.request("reader.insets", [
                         "sessionId": appearanceSessionId,
-                        "left": Double(surfaceInsets.left),
-                        "top": Double(surfaceInsets.top),
-                        "right": Double(surfaceInsets.right),
-                        "bottom": Double(surfaceInsets.bottom),
+                        "left": Double(insetGeometryKey.left),
+                        "top": Double(insetGeometryKey.top),
+                        "right": Double(insetGeometryKey.right),
+                        "bottom": Double(insetGeometryKey.bottom),
                         "viewportLeft": Double(safeInsets.leading),
                         "viewportWidth": Double(readingViewportWidth),
                         "viewportHeight": Double(readingViewportHeight)
@@ -820,6 +820,7 @@ struct NativeReaderPage: View {
                                 applySelectionHighlight(style: NativeHighlightStyle.marker.rawValue, color: option.hex)
                             }
                         )
+                        .frame(maxWidth: min(360, max(0, geometry.size.width - 16)))
                         .position(NativeSelectionToolbarLayout.palettePosition(bounds: bounds,
                             in: geometry.size, chromeVisible: reader.chromeVisible,
                             speechVisible: speechBarVisible, bottomInset: readerBottomInset))
@@ -836,7 +837,8 @@ struct NativeReaderPage: View {
                    !showingSearchResults, reader.selectedText == nil {
                     let layout = NativeFootnoteCardLayout(
                         footnote, cardHeight: footnoteCardHeight, in: geometry.size,
-                        bodyInset: bodyInset, bottomInset: readerBottomInset, chromeVisible: reader.chromeVisible)
+                        bodyInset: bodyInset, surfaceTop: surfaceTop,
+                        bottomInset: readerBottomInset, chromeVisible: reader.chromeVisible)
                     ZStack {
                         Button(action: dismissFootnote) {
                             Color.clear.contentShape(Rectangle())
@@ -1456,14 +1458,14 @@ struct NativeReaderPage: View {
                    hasError: reader.error != nil,
                    loadingChromeVisible: loadingChromeVisible
                ) {
-                topBar
+                topBar.layoutPriority(1)
             }
             if !speechPlayerPresented, let id = searchCursor.hitId, !searching, let index = searchResults.hits.firstIndex(where: { $0.id == id }) {
                 searchNavigationBar(index: index)
                     .padding(.top, reader.chromeVisible ? 0 : 8)
                     .transition(.opacity)
             }
-            if !speechPlayerPresented && reader.footnoteReturnVisible {
+            if !speechPlayerPresented && !showingSearchResults && reader.footnoteReturnVisible {
                 Button(action: returnFromFootnote) {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.uturn.backward")
@@ -1488,11 +1490,12 @@ struct NativeReaderPage: View {
                                           isPdf: reader.isPdf, scanned: searchResults.scanned, total: searchResults.total,
                                           error: searchResults.error, jumping: jumpingToSearch,
                                           pick: jumpToSearch, loadMore: continueSearch, close: dismissSearchResults)
-                    .frame(height: searchResults.hits.isEmpty ? 58 : min(340, CGFloat(searchResults.hits.count) * 96 + (searchResults.hasMore ? 96 : 38)))
+                    .frame(maxHeight: searchResults.hits.isEmpty ? 58 : min(340, CGFloat(searchResults.hits.count) * 96 + (searchResults.hasMore ? 96 : 38)))
                     .modifier(NativeFloatingSurface()).padding(.horizontal, 12)
             }
             Spacer(minLength: 0)
         }
+        .padding(.bottom, showingSearchResults ? keyboardHeight : 0)
         .frame(maxWidth: NativeAdaptiveLayout.readerToolsMaxWidth)
         .frame(width: readingViewportWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -1509,7 +1512,7 @@ struct NativeReaderPage: View {
     ) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            if openTransition == nil {
+            if openTransition == nil && !showingSearchResults {
                 // Toasts sit above whichever reader toolbars are showing instead of covering them.
                 NativeToast(message: store.toast, bottomInset: 12)
                 if speechPlayerPresented || speechBarVisible {

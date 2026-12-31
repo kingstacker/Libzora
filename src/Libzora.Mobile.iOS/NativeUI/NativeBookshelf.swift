@@ -428,7 +428,7 @@ struct NativeLibraryPage: View {
                         Image(systemName: "plus").font(.system(size: 20, weight: .regular))
                             .frame(width: 44, height: 44).background(NativeTheme.sunk, in: Circle())
                         Text(L("新建收藏夹")).font(NativeTheme.font(13)).foregroundStyle(mutedText)
-                    }.frame(maxWidth: .infinity).frame(height: cardWidth * 1.48)
+                    }.frame(maxWidth: .infinity).frame(minHeight: cardWidth * 1.48)
                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(NativeTheme.strong, style: StrokeStyle(lineWidth: 1.4, dash: [3, 3])))
                 }.buttonStyle(.plain).accessibilityIdentifier("collection.create")
             }.accessibilityElement(children: .contain).accessibilityIdentifier("collections.grid")

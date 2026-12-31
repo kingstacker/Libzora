@@ -262,12 +262,16 @@ iOS 左右分页另有阅读会话内的双向排版窗口：当前章就绪后�
   封面预加载与实际书架共用尺寸策略，收藏夹卡片不会随横屏拉成半屏宽。
 - 书库、阅读资料、阅读数据与「我的」复用同一页头：26 点标题、44 点标题行、
   16 点顶部留白和 24 点页面左右边界。列表、资料、设置表单与书籍详情随窗口铺满，
-  不对整页居中限宽；四张统计卡在宽窗口中排成一行，窄窗口保持两列或一列。
-- 书籍详情在窗口宽度不少于 760 点时将封面与简介、信息并排展示；较窄时恢复
-  纵向布局，底部阅读按钮最大宽度为 420 点。旋转不会关闭详情或重置展开状态。
-- EPUB 正文视口最大宽度为 840 点，阅读工具栏最大宽度为 720 点，笔记卡最大宽度
-  为 560 点；PDF 的缩放与适页继续使用整个窗口。正文视口变更由现有排版引擎重排并
-  保留阅读位置，不改写用户的字号、字体、页边距或阅读偏好。
+  不对整页居中限宽；六张统计卡在宽窗口中排成一行，窄窗口按三列、两列或一列显示。
+  日期柱按至少 44 点宽分配点击区；空间不足时可横向滚动，旋转后保留选中日期。
+- 书籍详情在横向窗口宽度不少于 760 点时将封面与简介、信息并排展示；其余窗口恢复
+  纵向布局，简介与书籍信息仍与书库边界对齐，底部阅读按钮最大宽度为 420 点。
+- EPUB 单栏最大宽度为 840 点，横屏双栏最大宽度为 1240 点，阅读工具栏最大宽度为
+  720 点，笔记卡最大宽度为 560 点；PDF 的缩放与适页继续使用整个窗口。视口变更时
+  重排并保留阅读位置，不改写用户的偏好。开书期间改变窗口也会在加载完成时核对布局；
+  PDF 双页 520 点、正文及漫画双栏 760 点的阈值按实际尺寸判断，不取整。
+- 搜索结果避让停靠键盘，窄栏批注样式和色块分行。阅读区域变化会取消旧脚注预览，
+  不沿用重排前的锚点。
 - 长按与设置选项菜单按实际安全区和标签栏位置约束。旋转或调整窗口时收起已过期
   的锚点菜单，不重建页面；系列面板限制在可用高度内，并允许滚动查看全部内容。
   笔记键盘避让使用所属窗口中的键盘交集，浮动键盘不产生整条底部留白。
@@ -285,6 +289,8 @@ python3 -I tests/Libzora.Mobile.iOS.UITests/run-tests.py \
   --only testProfileAndBookDetailsRetainNavigationAcrossRotation \
   --only testReaderReflowsWithoutResettingProgress \
   --only testPdfRetainsFullLandscapeViewport \
+  --only testLiveSearchLeavesRoomForTheDockedKeyboard \
+  --only testReaderSurvivesMultitaskingAppSwitch \
   --only testReadingDataPagesUseShelfBoundaries \
   --only testTopLevelPagesUseShelfHeadersAndEdges
 ```

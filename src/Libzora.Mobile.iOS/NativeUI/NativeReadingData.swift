@@ -326,6 +326,7 @@ struct NativeReadingDashboard: View {
     @State private var value: DashboardSnapshot?
     @State private var period = 0
     @State private var picked: String?
+    @ScaledMetric(relativeTo: .caption2) private var chartLabelHeight: CGFloat = 18
     @State private var allMedals = false
     @State private var loadRevision = 0
     private var dashboard: ReadingDashboard? { value?.dashboard }
@@ -429,28 +430,57 @@ struct NativeReadingDashboard: View {
         let periodKey = snapshot.period == 0 ? "thisWeek" : snapshot.period == 1 ? "thisMonth" : "thisYear"
         let detail = (selected?.startDate ?? "") > snapshot.today ? L("尚未到来") : readingDuration(selected?.activeSeconds ?? 0)
         return VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Text(NativeLocalization.compact(periodKey, fallback: title))
-                    .font(NativeTheme.font(16, relativeTo: .headline))
-                    .lineLimit(2).minimumScaleFactor(0.85).accessibilityLabel(Text(title))
-                Spacer(minLength: 0)
-                Picker(L("阅读周期"), selection: $period) { Text(L("周")).tag(0); Text(L("月")).tag(1); Text(L("年")).tag(2) }
-                    .pickerStyle(.segmented)
-                    .frame(width: NativeLocalization.isCjk ? 120 : 182)
-                    .accessibilityIdentifier("dashboard.period")
+            let heading = Text(NativeLocalization.compact(periodKey, fallback: title))
+                .font(NativeTheme.font(16, relativeTo: .headline)).accessibilityLabel(Text(title))
+            let picker = Picker(L("阅读周期"), selection: $period) { Text(L("周")).tag(0); Text(L("月")).tag(1); Text(L("年")).tag(2) }
+                .pickerStyle(.segmented).accessibilityIdentifier("dashboard.period")
+            if #available(iOS 16, *) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        heading.fixedSize()
+                        Spacer(minLength: 0)
+                        picker.frame(width: NativeLocalization.isCjk ? 120 : 182)
+                    }
+                    VStack(alignment: .leading, spacing: 10) { heading; picker }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) { heading; picker }
             }
             Text("\(bucketLabel(selected, yearly: snapshot.period == 2)) · \(detail)")
                 .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
-            HStack(alignment: .bottom, spacing: 5) {
-                ForEach(values) { day in
-                    Button { picked = day.id } label: {
-                        VStack { Spacer(minLength: 0); RoundedRectangle(cornerRadius: 4).fill(day.activeSeconds > 0 ? NativeTheme.ink : NativeTheme.strong)
-                            .frame(maxWidth: 16).frame(height: max(3, 124 * Double(day.activeSeconds) / Double(maximum))) }
-                            .frame(maxWidth: .infinity).frame(height: 124).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("\(bucketLabel(day, yearly: snapshot.period == 2))，\(readingDuration(day.activeSeconds))")
-                }
-            }
-            HStack { Text(values.first?.startDate ?? ""); Spacer(); Text(values.last?.endDate ?? "") }.font(NativeTheme.font(11, relativeTo: .caption2)).foregroundStyle(NativeTheme.secondary)
+            GeometryReader { proxy in
+                let slot = NativeAdaptiveLayout.chartBucketWidth(availableWidth: proxy.size.width, count: values.count)
+                ScrollViewReader { scroll in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .bottom, spacing: 0) {
+                            ForEach(values) { day in
+                                let label = bucketLabel(day, yearly: snapshot.period == 2)
+                                Button { picked = day.id } label: {
+                                    VStack(spacing: 6) {
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(day.activeSeconds > 0 ? NativeTheme.ink : NativeTheme.strong)
+                                            .frame(width: 16, height: max(3, 124 * Double(day.activeSeconds) / Double(maximum)))
+                                            .frame(height: 124, alignment: .bottom)
+                                        Text(verbatim: String(label.suffix(2)))
+                                            .font(NativeTheme.font(11, relativeTo: .caption2).monospacedDigit())
+                                            .foregroundStyle(selected?.id == day.id ? NativeTheme.ink : NativeTheme.secondary)
+                                    }
+                                    .frame(width: slot).contentShape(Rectangle())
+                                    .background(selected?.id == day.id ? NativeTheme.ink.opacity(0.07) : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: 8))
+                                }.buttonStyle(.plain).id(day.id)
+                                .accessibilityLabel("\(label)，\(readingDuration(day.activeSeconds))")
+                                .accessibilityAddTraits(selected?.id == day.id ? .isSelected : [])
+                                .accessibilityIdentifier("dashboard.bucket.\(day.id)")
+                            }
+                        }
+                    }
+                    .onAppear { if let id = selected?.id { scroll.scrollTo(id, anchor: .center) } }
+                    .onChange(of: proxy.size.width) { _ in
+                        if let id = selected?.id { scroll.scrollTo(id, anchor: .center) }
+                    }
+                }.id(snapshot.period)
+            }.frame(height: 130 + chartLabelHeight)
         }.padding(16).background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 18))
     }
     private func bucketLabel(_ bucket: ReadingPeriodBucket?, yearly: Bool) -> String {

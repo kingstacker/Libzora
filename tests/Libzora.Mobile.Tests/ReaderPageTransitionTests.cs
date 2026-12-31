@@ -276,6 +276,49 @@ public sealed partial class ReaderPageTransitionTests(MobileUiSession session, X
     }, CancellationToken.None);
 
     [Fact]
+    public Task TabletOpeningUsesTheLastViewportEvenWithoutAnotherResizeEvent() =>
+        session.Session.Dispatch(async () =>
+        {
+            var root = Directory.CreateTempSubdirectory();
+            try
+            {
+                var paths = new AppPaths(root.FullName);
+                var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
+                    new UnavailableBookFormatConverter(), new NoFileImportSource());
+                using var modules = MobileComposition.Create(services);
+                var store = new MobilePreferencesStore(paths);
+                var shell = new MobileShell(modules, services, store);
+                store.Update(p => p with { ReaderFlowMode = 1, ReaderTwoPageInLandscape = true });
+                var reader = new ReaderPage(new Book { Id = Guid.NewGuid(), Title = "Viewport" }, modules, shell);
+                reader.UseNativeFrontend(isTablet: true);
+                SetField(reader, "_started", true);
+                ReaderLayoutSettings Layout() => GetField<ReaderLayoutSettings>(reader, "_layout");
+                var reconcile = typeof(ReaderPage).GetMethod("ReconcileViewportLayoutAsync",
+                    BindingFlags.NonPublic | BindingFlags.Instance)!.CreateDelegate<Func<Task>>(reader);
+                reader.NativeSetViewportHint(1194, 834);
+                await reader.NativeApplySettingsAsync();
+                Assert.True(Layout().TwoPageMode);
+                foreach (var (width, height, spread) in new[] { (834d, 1194d, false), (1194, 834, true),
+                    (504, 400, false), (760, 500, true), (759.5, 500, false), (760, 500, true) })
+                {
+                    SetField(reader, "_ready", false);
+                    reader.NativeSetSurfaceInsets(default, width, height);
+                    Assert.NotEqual(spread, Layout().TwoPageMode);
+                    SetField(reader, "_ready", true);
+                    await reconcile();
+                    Assert.Equal(spread, Layout().TwoPageMode);
+                    Assert.Equal(1, Layout().FlowMode);
+                    Assert.True(store.Current.ReaderTwoPageInLandscape);
+                }
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                root.Delete(recursive: true);
+            }
+        }, CancellationToken.None);
+
+    [Fact]
     public Task MangaPreferencesFollowFileAndTabletViewportWithoutSavingProseDetection() =>
         session.Session.Dispatch(async () =>
         {

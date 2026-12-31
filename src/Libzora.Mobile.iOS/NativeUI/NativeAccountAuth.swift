@@ -8,6 +8,7 @@ struct NativeAccountAuthView: View {
     let serverUrl: String
     let loading: Bool
     var loadError = ""
+    var showDeletionProgress: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var register = false
@@ -93,6 +94,11 @@ struct NativeAccountAuthView: View {
                         .padding(.top, 20)
                     appleButton
                         .padding(.top, 16)
+                }
+                if let showDeletionProgress, !register, !resetMode {
+                    Button(L("注销进度"), action: showDeletionProgress)
+                        .frame(minHeight: 44).disabled(busy || loading)
+                        .accessibilityIdentifier("account.deletion.status")
                 }
                 legalFooter
                     .padding(.top, 18)

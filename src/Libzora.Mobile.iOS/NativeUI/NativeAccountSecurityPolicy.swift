@@ -128,7 +128,7 @@ struct NativePasswordResetFlow {
 
 enum NativeDeletionProgressPolicy {
     static func canRefresh(hasLocalResult: Bool, status: String?) -> Bool {
-        hasLocalResult && status != "deleted"
+        hasLocalResult && status != "deleted" && status != "rejected" && status != "finished"
     }
 
     /// An accepted receipt can sign out its original account. It can never

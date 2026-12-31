@@ -293,6 +293,28 @@ class IOSTestFlightPackagingTests(unittest.TestCase):
         )
         return app_dir
 
+    def test_data_use_is_checked_in_both_packaged_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._create_valid_synthetic_app(Path(tmp))
+            main = app / "PrivacyInfo.xcprivacy"
+            widget = app / "PlugIns/LibzoraWidgets.appex/PrivacyInfo.xcprivacy"
+            original = main.read_bytes()
+            def check():
+                return IPA_VERIFIER.verify_app_bundle(app, allow_unsigned=True, check_macho=False)
+            self.assertEqual([], check())
+            for key, value in [("NSPrivacyTracking", True), ("NSPrivacyTrackingDomains", ["example.invalid"]),
+                               ("NSPrivacyCollectedDataTypes", []), ("NSPrivacyCollectedDataTypeLinked", False),
+                               ("NSPrivacyCollectedDataTypeTracking", True), ("NSPrivacyCollectedDataTypePurposes", [])]:
+                with self.subTest(key=key):
+                    manifest = plistlib.loads(original)
+                    target = manifest if key in manifest else manifest["NSPrivacyCollectedDataTypes"][0]
+                    target[key] = value
+                    main.write_bytes(plistlib.dumps(manifest))
+                    self.assertTrue(any("Main app PrivacyInfo" in e for e in check()))
+            main.write_bytes(original)
+            widget.write_bytes(original)
+            self.assertTrue(any("Widget PrivacyInfo" in e for e in check()))
+
     def test_export_declaration_is_approved_and_typed_in_the_main_app(self):
         source = plistlib.loads((ROOT / "src/Libzora.Mobile.iOS/Info.plist").read_bytes())
         flag = "ITSAppUsesNonExemptEncryption"

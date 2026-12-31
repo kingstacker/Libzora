@@ -4275,4 +4275,10 @@
     <x:String x:Key="Ui.Auto.B3EE72B23F2799ED">樱花粉</x:String>
     <x:String x:Key="Ui.Auto.5E0CC73D7D71523A">暖灰色</x:String>
     <x:String x:Key="Ui.Auto.BDA7495941B439A0">系统媒体控制</x:String>
+    <x:String x:Key="Ui.Auto.BB7B8E5C604E4560">注册暂未上线，仍可使用本地阅读和备份。</x:String>
+    <x:String x:Key="Ui.Auto.66D35C41D472C75B">请先用已绑定的 Apple 账户重新登录，再申请注销。</x:String>
+    <x:String x:Key="Ui.Auto.4E0D76B6AC5E5DBE">正在处理 Apple 解绑，请稍后再申请注销。</x:String>
+    <x:String x:Key="Ui.Auto.3B6D414AFB834CB7">正在清理云数据，请稍后再申请注销。</x:String>
+    <x:String x:Key="Ui.Auto.8FC3AE3656D1EF47">注销申请未获批准，账号未删除。请重新登录查看账号状态。</x:String>
+    <x:String x:Key="Ui.Auto.D01A1E965FFAE67B">注销尚未完成，需要进一步核查。请在本机查询后续结果，无需重复提交。</x:String>
 </ResourceDictionary>

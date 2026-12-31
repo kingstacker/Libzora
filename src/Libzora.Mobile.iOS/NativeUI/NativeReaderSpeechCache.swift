@@ -16,6 +16,7 @@ struct NativeReaderSpeechCache: View {
     @State private var lastProgress: NativeSpeechCacheProgress?
     @State private var quickSelectionTarget: Int?
     @State private var showCacheList = false
+    @State private var managingAudio = false
     @State private var batchIDs = Set<Int>()
     @State private var selected = Set<Int>()
     @State private var action: Action?
@@ -113,6 +114,11 @@ struct NativeReaderSpeechCache: View {
         } message: { request in
             confirmationMessage(request)
         }
+        .sheet(isPresented: $managingAudio, onDismiss: { action = .refresh }) {
+            if let configuration = snapshot?.configurationId {
+                NativeAudioStorage(store: store, configuration: configuration)
+            }
+        }
         .task { await refresh() }
         .onReceive(store.session.$state.map { $0.speechState != 0 && $0.speechState != 4 }
             .removeDuplicates().dropFirst()) { _ in
@@ -196,11 +202,11 @@ struct NativeReaderSpeechCache: View {
                     .font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
                     .lineLimit(2)
                 if status.available {
-                    Label(L("已缓存 {0} / {1} 章", count, status.chapters.count), systemImage: "arrow.down.circle")
+                    Label(L("当前音色已缓存 {0} / {1} 章", count, status.chapters.count), systemImage: "arrow.down.circle")
                         .foregroundStyle(count > 0 ? NativeTheme.success : NativeTheme.secondary)
                 }
                 if let bytes = status.cachedBytes, bytes > 0 {
-                    Text(L("全部音色共占用 {0}", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))
+                    Text(L("本书听书缓存共 {0}", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))
                         .foregroundStyle(NativeTheme.secondary)
                 }
             }
@@ -305,7 +311,17 @@ struct NativeReaderSpeechCache: View {
         if chapters.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "headphones").font(.system(size: 30, weight: .light))
-                Text(showCacheList ? L("当前音色暂无缓存") : L("本书没有可缓存的章节。"))
+                if showCacheList && status.hasAudio {
+                    Text(L("当前朗读设置下暂无完整缓存"))
+                    Text(L("本书还有其他音色、其他朗读设置或未缓存成整章的音频。"))
+                        .font(NativeTheme.font(13, relativeTo: .footnote))
+                        .multilineTextAlignment(.center)
+                    Button(L("管理听书缓存")) { managingAudio = true }
+                        .buttonStyle(.bordered).disabled(!canDelete(status))
+                        .accessibilityIdentifier("reader.speech.cache.manageAudio")
+                } else {
+                    Text(showCacheList ? L("当前音色暂无缓存") : L("本书没有可缓存的章节。"))
+                }
             }
             .foregroundStyle(NativeTheme.secondary)
             .frame(maxWidth: .infinity)
@@ -444,6 +460,9 @@ struct NativeReaderSpeechCache: View {
 
     private func managementMenu(_ status: NativeSpeechCacheStatus) -> some View {
         Menu {
+            Button { managingAudio = true } label: {
+                Label(L("管理听书缓存"), systemImage: "headphones")
+            }
             Button(role: .destructive) {
                 if let id = status.configurationId { confirmation = .clearBook(configuration: id) }
             } label: {
@@ -590,9 +609,13 @@ struct NativeReaderSpeechCache: View {
             Text([title, stop ? L("开始缓存所选章节将停止当前播放。") : nil, online ? onlineDisclosure : nil]
                 .compactMap { $0 }.joined(separator: "\n\n"))
         case .deleteChapter(_, let title, _):
-            Text(L("仅删除「{0}」在当前音色下的离线音频。", title))
+            if snapshot?.onlineEngine == true {
+                Text(L("仅删除「{0}」在当前音色下的离线音频。重新生成在线语音可能产生费用。", title))
+            } else {
+                Text(L("仅删除「{0}」在当前音色下的离线音频。", title))
+            }
         case .clearBook:
-            Text(L("将删除本书所有音色的离线音频，不会影响书籍和阅读进度。"))
+            Text(L("将删除本书所有音色的听书缓存，保留书籍和阅读进度。重新生成在线语音可能产生费用。"))
         default: EmptyView()
         }
     }

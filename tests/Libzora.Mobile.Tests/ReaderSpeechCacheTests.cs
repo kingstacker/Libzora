@@ -16,6 +16,29 @@ public sealed class ReaderSpeechCacheTests(MobileUiSession session)
     private static TtsSettings Settings => new() { Voice = "test-voice", AudioFormat = "wav" };
 
     [Fact]
+    public Task VoiceCleanupRescansTheReaderAndCannotClearOtherBooks() => WithReaderAsync(
+        ["<p>已缓存。</p>"], async (reader, file, root) =>
+        {
+            Start(reader, [0], new Engine(root));
+            Assert.Equal(1, (await FinishedAsync(reader)).Completed);
+            var cache = new TtsCacheManager(Path.Combine(root, "audio"));
+            var snapshot = await cache.InspectAudioAsync(file.Id.ToString("N"), default);
+            var group = Assert.Single(snapshot.Groups);
+            var other = Settings;
+            other.Voice = "another-voice";
+            Assert.False(Assert.Single(await reader.NativeGetSpeechCacheChaptersAsync(other, Provider, default)).Cached);
+            Assert.True(await reader.NativeBookAudioBytesAsync(default) > 0);
+            await Assert.ThrowsAsync<IOException>(() => reader.NativeDeleteSpeechCacheAsync(null, other,
+                Provider, default, new(snapshot.Revision, "all")));
+            Assert.True(Assert.Single(await ChaptersAsync(reader)).Cached);
+            await reader.NativeDeleteSpeechCacheAsync(null, other, Provider, default,
+                new(snapshot.Revision, "voice", group.BookId, group.VoiceId));
+            Assert.Equal(0, await reader.NativeBookAudioBytesAsync(default));
+            Assert.False(Assert.Single(await ChaptersAsync(reader)).Cached);
+            Assert.Empty(State(reader).Chapters);
+        });
+
+    [Fact]
     public Task BackgroundJobSurvivesChapterNavigationButNotDocumentReplacement() => WithReaderAsync(
         ["<p>第一章。</p>", "<p>第二章。</p>"], async (reader, _, root) =>
         {

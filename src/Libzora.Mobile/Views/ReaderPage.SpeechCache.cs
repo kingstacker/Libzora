@@ -70,7 +70,8 @@ public partial class ReaderPage
         return book is null ? Task.FromResult(0L) : Task.Run(() => _modules.Reader.TtsCache.GetBookAudioBytes(book, token), token);
     }
 
-    public async Task NativeDeleteSpeechCacheAsync(int? chapterIndex, TtsSettings settings, string provider, CancellationToken token)
+    public async Task NativeDeleteSpeechCacheAsync(int? chapterIndex, TtsSettings settings, string provider,
+        CancellationToken token, TtsAudioRemoval? removal = null)
     {
         if (_disposed || _bookFile is not { } file || !NativeSpeechCacheIndexReady || NativeSpeechCacheIsPlaybackActive)
             throw new InvalidOperationException(UiText.Get("请先停止听书和缓存任务。"));
@@ -86,9 +87,18 @@ public partial class ReaderPage
         try
         {
             if (chapterIndex is null)
-                await Task.Run(() => cache.DeleteBookAsync(scope.Book, token), token).ConfigureAwait(false);
+            {
+                await Task.Run(async () =>
+                {
+                    // The existing clear-book shortcut uses the same guarded audio-only path.
+                    var request = removal ?? new TtsAudioRemoval(
+                        (await cache.InspectAudioAsync(scope.Book, token)).Revision, "book", TtsCacheManager.AudioBookId(scope.Book));
+                    await cache.RemoveAudioAsync(scope.Book, request, token);
+                }, token).ConfigureAwait(false);
+            }
             else
             {
+                if (removal is not null) throw new InvalidOperationException();
                 var chapter = SpeechCacheChapters().SingleOrDefault(item => item.Index == chapterIndex)
                     ?? throw new InvalidOperationException(UiText.Get("选中的章节不可用。"));
                 await Task.Run(() => TtsService.DeleteOfflineChapterAsync(cache, scope.Book, chapter.Key,

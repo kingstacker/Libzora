@@ -7,6 +7,108 @@ namespace Libzora.Tests;
 public sealed class TtsOfflineChapterCacheTests
 {
     [Fact]
+    public async Task AudioStorageSeparatesVoicesBooksAndUnpublishedSegments()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(root);
+            var voice = new TtsOptions { Voice = "first", AudioFormat = "wav" };
+            var alternate = voice with { Voice = "second" };
+            var source = Path.Combine(root, "source.wav");
+            File.WriteAllBytes(source, [1, 2, 3]);
+            var complete = await cache.WriteAsync("a", "0", "ready", voice, source);
+            var fragment = await cache.WriteAsync("a", "0", "partial", voice, source);
+            var another = await cache.WriteAsync("a", "0", "ready", alternate, source);
+            var other = await cache.WriteAsync("b", "1", "loose", voice, source);
+            await cache.MarkChapterPreparedAsync("a", "0", voice, [complete], default, "old");
+            await cache.MarkChapterPreparedAsync("a", "0", voice, [complete], default, "new");
+            await cache.MarkChapterPreparedAsync("a", "0", alternate, [another], default);
+            Assert.False(cache.IsChapterPrepared("a", "0", voice with { Voice = "third" }));
+            var snapshot = await cache.InspectAudioAsync("a", default);
+            Assert.Equal(9, cache.GetBookAudioBytes("a", default));
+            Assert.Equal(2, snapshot.Groups.Length);
+            var first = Assert.Single(snapshot.Groups, g => g.Voice == "first");
+            Assert.Equal((6L, 3L), (first.Bytes, first.FragmentBytes));
+            Assert.Equal(0, Assert.Single(snapshot.Groups, g => g.Voice == "second").FragmentBytes);
+            await Assert.ThrowsAsync<IOException>(() => cache.RemoveAudioAsync("a", new(snapshot.Revision, "all"), default));
+            await Assert.ThrowsAsync<IOException>(() => cache.RemoveAudioAsync(null, new(snapshot.Revision, "all"), default));
+            await cache.RemoveAudioAsync("a", new(snapshot.Revision, "fragments", first.BookId), default);
+            Assert.False(File.Exists(fragment));
+            Assert.Null(await cache.TryGetMetadataAsync("a", "0", "partial", voice));
+            Assert.True(cache.IsChapterPrepared("a", "0", voice, "old"));
+            Assert.True(cache.IsChapterPrepared("a", "0", voice, "new"));
+            var remove = new TtsAudioRemoval(snapshot.Revision, "voice", first.BookId, first.VoiceId);
+            await Assert.ThrowsAsync<IOException>(() => cache.RemoveAudioAsync("a", remove, default));
+            remove = remove with { Revision = (await cache.InspectAudioAsync("a", default)).Revision };
+            using (cache.PinFile(complete))
+                await Assert.ThrowsAsync<IOException>(() => cache.RemoveAudioAsync("a", remove, default));
+            Assert.True(cache.IsChapterPrepared("a", "0", voice, "old"));
+            await cache.RemoveAudioAsync("a", remove, default);
+            Assert.False(File.Exists(complete));
+            Assert.True(cache.IsChapterPrepared("a", "0", alternate));
+            Assert.True(File.Exists(other));
+            var global = await cache.InspectAudioAsync(null, default);
+            Assert.Equal(2, global.Groups.Length);
+            await cache.RemoveAudioAsync(null, new(global.Revision, "book", first.BookId), default);
+            Assert.False(File.Exists(another));
+            Assert.True(File.Exists(other));
+            global = await cache.InspectAudioAsync(null, default);
+            await cache.RemoveAudioAsync(null, new(global.Revision, "all"), default);
+            Assert.Empty((await cache.InspectAudioAsync(null, default)).Groups);
+            Assert.False(File.Exists(other));
+            Assert.True(File.Exists(source));
+            Assert.True(File.Exists(cache.MetadataDatabasePath));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
+    public async Task AudioCleanupKeepsNewlyPublishedAndUnrelatedFilesAndRejectsLinks()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var cache = new TtsCacheManager(root);
+            var voice = new TtsOptions { AudioFormat = "wav" };
+            var audio = cache.GetCachePath("a", "1", "old", voice);
+            var folder = Path.GetDirectoryName(audio)!;
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(audio, [1, 2]);
+            var unrelated = Path.Combine(folder, "original.wav");
+            File.WriteAllBytes(unrelated, [3]);
+            var snapshot = await cache.InspectAudioAsync(null, default);
+            Assert.Equal(2, Assert.Single(snapshot.Groups).FragmentBytes);
+            await Assert.ThrowsAsync<IOException>(() => cache.RemoveAudioAsync(null, new(snapshot.Revision, "fragments"), default));
+            await cache.MarkChapterPreparedAsync("a", "1", voice, [audio], default);
+            await Assert.ThrowsAsync<IOException>(() => cache.RemoveAudioAsync(null, new(snapshot.Revision, "allFragments"), default));
+            Assert.True(cache.IsChapterPrepared("a", "1", voice));
+            if (!OperatingSystem.IsWindows())
+            {
+                var link = Path.Combine(root, "book_0000000000000000");
+                Directory.CreateSymbolicLink(link, Path.GetDirectoryName(folder)!);
+                await Assert.ThrowsAsync<IOException>(() => cache.InspectAudioAsync(null, default));
+                Directory.Delete(link);
+            }
+            var loose = cache.GetCachePath("a", "1", "unfinished", voice);
+            File.WriteAllBytes(loose, [3, 4]);
+            var outside = cache.GetCachePath("b", "2", "unfinished", voice);
+            Directory.CreateDirectory(Path.GetDirectoryName(outside)!);
+            File.WriteAllBytes(outside, [5]);
+            snapshot = await cache.InspectAudioAsync(null, default);
+            await cache.RemoveAudioAsync(null, new(snapshot.Revision, "allFragments"), default);
+            Assert.False(File.Exists(loose));
+            Assert.False(File.Exists(outside));
+            Assert.True(cache.IsChapterPrepared("a", "1", voice));
+            snapshot = await cache.InspectAudioAsync(null, default);
+            await cache.RemoveAudioAsync(null, new(snapshot.Revision, "all"), default);
+            Assert.True(File.Exists(unrelated));
+            Assert.False(File.Exists(audio));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
     public async Task RemovingChapterPreservesSharedAudioAndOtherBooks()
     {
         var root = TestHelpers.CreateTempDirectory();

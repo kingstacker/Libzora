@@ -1,5 +1,5 @@
 {
-  "服务器正在维护，暂时无法同步。可继续本地阅读和编辑，请保留本机数据，已付款无需重复购买。": "Sync is paused for maintenance. You can read and edit offline. Keep your local data. If you already paid, do not purchase again.",
+  "服务器正在维护，部分同步功能和新购买暂不可用。可继续本地阅读和编辑，请保留本机数据，已付款无需重复购买。": "Some sync features and new purchases are unavailable during maintenance. You can read and edit offline. Keep your local data. If you already paid, do not purchase again.",
   "服务器已恢复，已开启自动同步的设备将重试。": "The server is back online. Devices with automatic sync enabled will retry.",
   "跟随排版": "Preset",
   "段落与间距": "Paragraphs & Spacing",

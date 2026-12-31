@@ -97,6 +97,11 @@ public sealed partial class SyncBuyoutTests
         route.Failure = HttpStatusCode.ServiceUnavailable;
         using var restarted = Reopen(http);
         await Gated(restarted).EnsureFeatureAsync(DeviceFeature.ICloud);
+        Assert.True(restarted.InMaintenance);
+        var paused = await Assert.ThrowsAsync<AccountApiException>(() => Gated(restarted).RefreshAsync());
+        Assert.Equal("maintenance", paused.Code);
+        Assert.Equal(600, paused.RetryAfterSeconds);
+        Assert.Equal(2, route.Requests);
         _clock.Advance(TimeSpan.FromMinutes(9));
         await Gated(restarted).EnsureFeatureAsync(DeviceFeature.CustomWebDav);
         Assert.Equal(2, route.Requests);
@@ -141,7 +146,8 @@ public sealed partial class SyncBuyoutTests
         var scope = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration);
         Assert.NotNull(await current.PersonalSyncDisplayDeadlineAsync(scope, default));
         _clock.Advance(TimeSpan.FromDays(5));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.TestConnectionAsync(profile));
+        var expired = await Assert.ThrowsAsync<AccountApiException>(() => service.TestConnectionAsync(profile));
+        Assert.Equal("maintenance", expired.Code);
         Assert.Null(await current.PersonalSyncDisplayDeadlineAsync(scope, default));
         Assert.Equal(1, _store.Opens);
         Assert.Equal(profile, (await service.LoadSettingsAsync()).Settings);

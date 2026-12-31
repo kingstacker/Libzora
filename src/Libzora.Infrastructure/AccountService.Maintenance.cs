@@ -5,7 +5,7 @@ namespace Libzora.Infrastructure;
 
 public sealed partial class AccountService
 {
-    public const string MaintenanceMessage = "服务器正在维护，暂时无法同步。可继续本地阅读和编辑，请保留本机数据，已付款无需重复购买。";
+    public const string MaintenanceMessage = "服务器正在维护，部分同步功能和新购买暂不可用。可继续本地阅读和编辑，请保留本机数据，已付款无需重复购买。";
     public const string AvailableMessage = "服务器已恢复，已开启自动同步的设备将重试。";
     private sealed record Outage(Uri Origin, string Region, DateTimeOffset RetryAt);
     private readonly object _maintenanceLock = new();
@@ -14,8 +14,13 @@ public sealed partial class AccountService
     public event Action<bool>? MaintenanceChanged;
     public bool InMaintenance { get { lock (_maintenanceLock) return _outage != null; } }
 
-    private AccountApiException MaintenanceError(Outage outage) => new(MaintenanceMessage, "maintenance",
-        Math.Max(1, (int)Math.Ceiling((outage.RetryAt - _clock.GetUtcNow()).TotalSeconds)));
+    private AccountApiException MaintenanceError(Outage outage)
+    {
+        // Maintenance intercepts the 503 before device verification sees it.
+        // Preserve the typed outage for personal sync, without forwarding the response.
+        var retry = (int)Math.Clamp(Math.Ceiling((outage.RetryAt - _clock.GetUtcNow()).TotalSeconds), 1, 86400);
+        return new(MaintenanceMessage, "maintenance", retry, new TemporaryAccountOutage(retry));
+    }
 
     private async Task<HttpResponseMessage> SendControlAsync(HttpRequestMessage request, CancellationToken token,
         HttpClient? transport = null)

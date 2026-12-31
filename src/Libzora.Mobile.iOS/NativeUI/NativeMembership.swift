@@ -470,7 +470,7 @@ struct NativeMembershipSections<MiddleSections: View>: View {
         }
         return NativeMembershipPlanDetail(plan: plan, trialBytes: trialBytes) {
             if store.serverMaintenance {
-                Section { Text(L("服务器正在维护，暂时无法同步。可继续本地阅读和编辑，请保留本机数据，已付款无需重复购买。")) }
+                Section { Text(L("服务器正在维护，部分同步功能和新购买暂不可用。可继续本地阅读和编辑，请保留本机数据，已付款无需重复购买。")) }
             } else if let product = plan.cloudProduct, officialCloudPlans.contains(plan), let scope = cloudScope {
                 let authorized = !signingOut && fullBeta && paidCatalogAvailable
                 let showExistingRestore = !signingOut && fullBeta && store.cloudPurchase.restorePresentation(for: scope)

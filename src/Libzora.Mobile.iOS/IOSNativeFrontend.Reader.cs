@@ -39,6 +39,8 @@ internal sealed partial class IOSNativeFrontend
 
     private async Task<object> DispatchReaderAsync(string command, JsonElement args, CancellationToken token)
     {
+        if (command is "reader.audioStorage" or "reader.removeAudio")
+            return await AudioStorageAsync(args, true, command == "reader.removeAudio", token);
         if (command == "reader.speechCacheProgress")
             return SpeechCacheProgress(Text(args, "expectedConfigurationId", ""));
         if (command == "reader.speechCacheJob")

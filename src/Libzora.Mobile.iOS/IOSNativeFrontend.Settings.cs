@@ -360,6 +360,9 @@ internal sealed partial class IOSNativeFrontend
                     ("kindle", emailProfile.IsConfigured ? UiText.Get("已设置") : UiText.Get("未设置")),
                     ("storage", profileStorage.TotalText),
                     ("account", profileAccount));
+            case "settings.storage.audio":
+            case "settings.storage.removeAudio":
+                return await AudioStorageAsync(args, false, command == "settings.storage.removeAudio", token);
             case "settings.storage.get":
                 return await Task.Run(() => ComputeStorageBreakdown(modules.Paths, modules.Reader.TtsCache.CacheRoot, token), token);
             case "settings.storage.clearCache":

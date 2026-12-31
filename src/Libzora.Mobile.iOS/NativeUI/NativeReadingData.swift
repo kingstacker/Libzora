@@ -466,8 +466,6 @@ struct NativeReadingDashboard: View {
                                             .foregroundStyle(selected?.id == day.id ? NativeTheme.ink : NativeTheme.secondary)
                                     }
                                     .frame(width: slot).contentShape(Rectangle())
-                                    .background(selected?.id == day.id ? NativeTheme.ink.opacity(0.07) : Color.clear,
-                                                in: RoundedRectangle(cornerRadius: 8))
                                 }.buttonStyle(.plain).id(day.id)
                                 .accessibilityLabel("\(label)，\(readingDuration(day.activeSeconds))")
                                 .accessibilityAddTraits(selected?.id == day.id ? .isSelected : [])

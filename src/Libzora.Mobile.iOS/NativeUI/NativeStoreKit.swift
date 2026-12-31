@@ -188,6 +188,7 @@ final class NativeSyncPurchase: ObservableObject {
                 result = .unavailable
                 return
             }
+            guard !store.serverMaintenance && current(offer.scope) else { return }
             let purchase = try await product.purchase(options: [.appAccountToken(offer.token)])
             guard current(offer.scope) else { return }
             let outcome: NativeStoreKitOutcome

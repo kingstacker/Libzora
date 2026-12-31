@@ -643,6 +643,66 @@ public sealed class AccountSecurityRegressionTests : IDisposable
             }, AccountJsonContext.Default.AccountSessionResponse)
         };
 
+    private sealed class MaintenanceClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task MaintenancePausesWritesAndOnlyAnExplicitReadyProbeResumesWithoutReplayingAnything()
+    {
+        var clock = new MaintenanceClock();
+        var user = new AccountUser(Guid.NewGuid(), "fixture_reader");
+        var probes = 0;
+        var handler = new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/login")) return Session(user);
+            if (request.RequestUri.AbsolutePath == "/api/accounts/availability")
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Null(request.Headers.Authorization);
+                Assert.Null(request.Content);
+                var online = new HttpResponseMessage(HttpStatusCode.NoContent);
+                if (++probes == 2) online.Headers.Add("X-Libzora-Available", "1");
+                return online;
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            response.Headers.Add("X-Libzora-Error", "maintenance");
+            response.Headers.Add("Retry-After", "90");
+            return response;
+        });
+        using var http = new HttpClient(handler);
+        var paths = new AppPaths(_root);
+        using var service = new AccountService(paths, new Protector(), http, clock);
+        var events = new List<bool>();
+        service.MaintenanceChanged += events.Add;
+        await service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var error = await Assert.ThrowsAsync<AccountApiException>(() => service.GetStatusAsync(validateSession: true));
+        Assert.Equal("maintenance", error.Code);
+        Assert.Equal(90, error.RetryAfterSeconds);
+        await Assert.ThrowsAsync<AccountApiException>(() => service.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password"));
+        Assert.Equal(2, handler.Requests);
+        Assert.True((await service.GetStatusAsync()).IsLoggedIn);
+        using var restarted = new AccountService(paths, new Protector(), http, clock);
+        Assert.True((await restarted.GetStatusAsync()).IsLoggedIn);
+        clock.Now = clock.Now.AddSeconds(91);
+        using var stop = new CancellationTokenSource();
+        var watching = service.WatchAvailabilityAsync(stop.Token);
+        await service.WatchAvailabilityAsync(stop.Token);
+        Assert.True(service.InMaintenance);
+        await stop.CancelAsync();
+        await watching;
+        Assert.Equal(1, probes);
+        clock.Now = clock.Now.AddSeconds(6);
+        await service.WatchAvailabilityAsync(default).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(service.InMaintenance);
+        Assert.Equal(new[] { true, false }, events);
+        Assert.Equal(4, handler.Requests);
+        Assert.True((await service.GetStatusAsync()).IsLoggedIn);
+    }
+
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public int Requests { get; private set; }

@@ -14,7 +14,7 @@ public sealed partial class AccountService
     // The old Apple-only and R2-only sandboxes share this host. Probe without
     // credentials before the first real request; reject unmarked replies even
     // after a successful probe. The marker selects a route, not authorization.
-    private async Task<HttpResponseMessage> SendControlAsync(HttpRequestMessage request, CancellationToken token,
+    private async Task<HttpResponseMessage> SendRoutedControlAsync(HttpRequestMessage request, CancellationToken token,
         HttpClient? transport = null)
     {
         var client = transport ?? _http;
@@ -68,6 +68,7 @@ public sealed partial class AccountService
         probe.Headers.Add("X-Libzora-Region", "international");
         probe.Headers.Add(BetaHeader, "1");
         using var result = await _http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, token);
+        if (IsBetaResponse(result)) CheckMaintenance(result, new Uri(AccountServerEndpoints.AppleStoreKitSandboxServerUrl), "international");
         if (result.StatusCode != HttpStatusCode.NoContent || !IsBetaResponse(result))
         {
             var error = new HttpRequestException(HttpRequestError.InvalidResponse,

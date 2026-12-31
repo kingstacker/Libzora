@@ -43,6 +43,8 @@ public partial class MainWindow
         }
         if (_accountNetworkPermit is null || _accountNetworkPermit.IsCancellationRequested)
             _accountNetworkPermit = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+        if (_modules.Accounts.Service.InMaintenance)
+            _ = _modules.Accounts.Service.WatchAvailabilityAsync(GetAccountNetworkPermit());
     }
 
     private void RestartApplicationForAccountRegionChange()
@@ -104,6 +106,8 @@ public partial class MainWindow
             }
         };
         _modules.Accounts.Service.DeviceInvalidated += OnDeviceInvalidated;
+        _modules.Accounts.Service.MaintenanceChanged += OnMaintenanceChanged;
+        Closed += (_, _) => _modules.Accounts.Service.MaintenanceChanged -= OnMaintenanceChanged;
         _modules.Accounts.Monitor.MembershipExpired += OnMembershipExpired;
         _modules.Accounts.Monitor.MembershipExpiring += OnMembershipExpiring;
         _modules.Accounts.Monitor.Start(GetAccountNetworkPermit);
@@ -115,6 +119,22 @@ public partial class MainWindow
             _ = CheckAppleCredentialRevocationAsync();
         }
     }
+
+    private void OnMaintenanceChanged(bool paused) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+    {
+        if (_lifetimeCancellation.IsCancellationRequested || paused != _modules.Accounts.Service.InMaintenance) return;
+        var message = paused ? AccountService.MaintenanceMessage : AccountService.AvailableMessage;
+        SetS3SyncStatus(() => UiText.Get(message), silent: false);
+        ShowSettingsCapsule(UiText.Get(message), paused ? 8000 : 4000);
+        if (paused)
+        {
+            _ = _modules.Accounts.Service.WatchAvailabilityAsync(GetAccountNetworkPermit());
+            return;
+        }
+        if (!_appSettings.NetworkEnabled) return;
+        _ = RefreshAccountSummaryAsync();
+        OnOfficialCloudRemoteChange(new OfficialCloudChangeSignal(0, 0, null, "reconnect"));
+    });
 
     private void OnAppleCredentialRevoked(object? sender, EventArgs e) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = CheckAppleCredentialRevocationAsync());

@@ -469,7 +469,9 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                            activeMembership: currentPlan == .trial, accountPresentation: true).capacity
         }
         return NativeMembershipPlanDetail(plan: plan, trialBytes: trialBytes) {
-            if let product = plan.cloudProduct, officialCloudPlans.contains(plan), let scope = cloudScope {
+            if store.serverMaintenance {
+                Section { Text(L("服务器正在维护，部分同步功能和新购买暂不可用。可继续本地阅读和编辑，请保留本机数据，已付款无需重复购买。")) }
+            } else if let product = plan.cloudProduct, officialCloudPlans.contains(plan), let scope = cloudScope {
                 let authorized = !signingOut && fullBeta && paidCatalogAvailable
                 let showExistingRestore = !signingOut && fullBeta && store.cloudPurchase.restorePresentation(for: scope)
                 let pending = upgradeDeadline(at: max(.now, cloudPresentationClock)) != nil
@@ -516,12 +518,12 @@ struct NativeMembershipSections<MiddleSections: View>: View {
                     }
                 }
             }
-            if let scope = lifetimeScope {
+            if let scope = lifetimeScope, !store.serverMaintenance {
                 NativeStoreKitSection(purchase: store.syncPurchase, scope: scope,
                                       member: verifiedMember,
                                       username: store.account?.user?.username ?? "",
                                       region: store.account?.regionName ?? "") {}
-            } else if plan == .lifetime, currentPlan != .lifetime {
+            } else if !store.serverMaintenance, plan == .lifetime, currentPlan != .lifetime {
                 Section {
                     Text(L("当前暂未开放购买。"))
                         .font(NativeTheme.font(13, relativeTo: .subheadline))

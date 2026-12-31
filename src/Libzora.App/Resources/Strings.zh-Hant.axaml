@@ -1,4 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <x:String x:Key="Sync.ServerMaintenance">伺服器正在維護，部分同步功能與新購買暫時無法使用。可繼續在本機閱讀和編輯，請保留本機資料，已付款無需重複購買。</x:String>
+    <x:String x:Key="Sync.ServerAvailable">伺服器已恢復，已開啟自動同步的裝置將重試。</x:String>
     <x:String x:Key="Sync.KeyConfigured">同步金鑰已設定。</x:String>
     <x:String x:Key="Sync.ChangeKey">更改同步金鑰</x:String>
     <x:String x:Key="Sync.CancelKeyEdit">取消更改</x:String>

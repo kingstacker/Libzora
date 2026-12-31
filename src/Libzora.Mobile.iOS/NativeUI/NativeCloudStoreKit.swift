@@ -372,6 +372,7 @@ final class NativeCloudPurchase: ObservableObject {
                 if current(expected) { result = outcome }
                 return
             }
+            guard store?.serverMaintenance == false && current(expected) else { return }
             let purchase = try await product.purchase(options: [.appAccountToken(offer.token)])
             guard current(expected) else { return }
             let outcome: NativeStoreKitOutcome

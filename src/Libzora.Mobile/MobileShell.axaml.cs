@@ -78,6 +78,7 @@ public partial class MobileShell : UserControl
         modules.Library.Books.DataChanged += OnLocalSyncDataChanged;
         modules.Reader.Data.DataChanged += OnLocalSyncDataChanged;
         modules.Accounts.Service.StatusChanged += OnAutomaticSyncAccountChanged;
+        modules.Accounts.Service.MaintenanceChanged += OnMaintenanceChanged;
         InitializeComponent();
         SheetPanel.SizeChanged += (_, _) =>
         {

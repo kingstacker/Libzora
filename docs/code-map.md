@@ -11,6 +11,7 @@ the two or three files a task actually needs. Design rationale lives in
 | --- | --- |
 | `src/Libzora.Core/` | Domain models and platform contracts. No UI, no I/O. |
 | `src/Libzora.Layout/` | EPUB parsing (`IO/`), CSS hints (`MicroCss`), pagination and text composition. |
+| `src/Libzora.Infrastructure/AccountService.Maintenance.cs` | Account API maintenance responses, retry delay and credential-free recovery checks. Desktop and mobile resume through the existing automatic sync scheduler. |
 | `src/Libzora.Infrastructure/` | SQLite library, S3/WebDAV sync, backups, device scanning, networking. |
 | `src/Libzora.Application/` | Application services and TTS coordination (`Libzora.ApplicationServices`). |
 | `Sync/LocalSyncChanges.cs`, `Sync/SyncScheduleTarget.cs` | Desktop sync deadlines and shared target checks for delayed desktop/mobile requests. |

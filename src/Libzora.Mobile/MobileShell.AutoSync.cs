@@ -110,16 +110,38 @@ public partial class MobileShell
         RefreshRealtimeSyncListener();
     }
 
+    private CancellationTokenSource? _maintenanceWatch;
+
+    private void OnMaintenanceChanged(bool paused) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_modules.IsDisposed || !_realtimeForeground || !CanRunAutomaticServices || _backupBlocked
+            || paused != _modules.Accounts.Service.InMaintenance) return;
+        if (paused) StartMaintenanceWatch();
+        else OnOfficialCloudRemoteChange(new OfficialCloudChangeSignal(0, 0, null, "reconnect"));
+    });
+
+    private void StartMaintenanceWatch()
+    {
+        if (!CanRunAutomaticServices || !_modules.Accounts.Service.InMaintenance) return;
+        if (_maintenanceWatch is not { IsCancellationRequested: false })
+            _maintenanceWatch = CancellationTokenSource.CreateLinkedTokenSource(_services.NetworkPermit);
+        _ = _modules.Accounts.Service.WatchAvailabilityAsync(_maintenanceWatch.Token);
+    }
+
     public void SetRealtimeSyncForeground(bool foreground)
     {
         _realtimeForeground = foreground;
         if (!foreground)
         {
+            _maintenanceWatch?.Cancel();
+            _maintenanceWatch?.Dispose();
+            _maintenanceWatch = null;
             Interlocked.Increment(ref _realtimeConfigRevision);
             _automaticOfficialCloud = false;
             _officialCloudChangeListener?.Configure(false, null, null);
             return;
         }
+        StartMaintenanceWatch();
         RefreshRealtimeSyncListener();
     }
 

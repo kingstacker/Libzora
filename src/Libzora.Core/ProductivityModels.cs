@@ -403,6 +403,8 @@ public sealed record ReadingDashboard(
     public long TotalWords { get; init; }
     public double AverageWordsPerMinute { get; init; }
     public int StreakDays { get; init; }
+    public int? PeakReadingHour { get; init; }
+    public int? PeakListeningHour { get; init; }
     public IReadOnlyList<ReadingDashboardBook> Books { get; init; } = RecentBooks;
     public IReadOnlyList<ReadingDashboardBook> MostReadBooks { get; init; } = RecentBooks;
 }
@@ -412,6 +414,7 @@ public sealed record ReadingDashboardBook(Guid BookId, Guid BookFileId, double P
     public long ListeningSeconds { get; init; }
     public bool HasFinished { get; init; }
     public string Title { get; init; } = string.Empty;
+    public string Author { get; init; } = string.Empty;
     public bool IsInLibrary { get; init; }
     public string? CoverPath { get; init; }
 }

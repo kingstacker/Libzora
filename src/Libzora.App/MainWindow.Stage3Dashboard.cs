@@ -316,8 +316,38 @@ public partial class MainWindow
     private async void ExportReadingDashboardButton_Click(object? sender, RoutedEventArgs e)
     {
         await RefreshReadingDashboardAsync();
+        var dashboard = _readingMedalsDashboard;
+        if (dashboard is null) return;
+
+        var companion = BuildCurrentReadingReportCompanion(dashboard.TotalSeconds);
+        var window = new ReadingReportWindow(
+            dashboard,
+            _readingDashboardPeriod,
+            _paths.Data,
+            companion,
+            () => ExportReadingDashboardCsvAsync(dashboard));
+        await window.ShowDialog(this);
+    }
+
+    private ReadingReportCompanion BuildCurrentReadingReportCompanion(long totalReadingSeconds)
+    {
+        var effective = _selectedReadingCompanion.Effective(IsMacCompanionPerksUnlocked);
+        var stage = ReadingCompanionCatalog.ResolveStage(effective, totalReadingSeconds);
+        var appearance = _companionAppearances.GetValueOrDefault(effective);
+        var displayName = CompanionDisplayName(effective);
+        return new ReadingReportCompanion(
+            effective.RawValue(),
+            appearance,
+            displayName,
+            totalReadingSeconds,
+            stage.Index,
+            stage.StageTitle);
+    }
+
+    private async Task<string?> ExportReadingDashboardCsvAsync(ReadingDashboard dashboard)
+    {
         var topLevel = TopLevel.GetTopLevel(this);
-        if (topLevel is null) return;
+        if (topLevel is null) return null;
         var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = T("导出阅读数据"),
@@ -325,27 +355,15 @@ public partial class MainWindow
             FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
         });
         var path = file?.TryGetLocalPath();
-        if (string.IsNullOrWhiteSpace(path)) return;
+        if (string.IsNullOrWhiteSpace(path)) return null;
 
-        var csv = new StringBuilder(T("书名,进度,阅读秒数,听书秒数,最近阅读") + "\r\n");
-        foreach (var item in _readingDashboardItems)
-        {
-            csv.Append('"')
-                .Append(item.Title.Replace("\"", "\"\"", StringComparison.Ordinal))
-                .Append("\",")
-                .Append(item.ProgressPercent.ToString("0.##", CultureInfo.InvariantCulture))
-                .Append(',')
-                .Append(item.Seconds.ToString(CultureInfo.InvariantCulture))
-                .Append(',')
-                .Append(item.ListeningSeconds.ToString(CultureInfo.InvariantCulture))
-                .Append(',')
-                .AppendLine(item.UpdatedAt == default ? string.Empty : item.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
-        }
-        await File.WriteAllTextAsync(path, csv.ToString(), new UTF8Encoding(true), _lifetimeCancellation.Token);
-        var exportedCount = _readingDashboardItems.Count;
+        var csv = ReadingReportCsvBuilder.Build(dashboard);
+        await File.WriteAllTextAsync(path, csv, new UTF8Encoding(true), _lifetimeCancellation.Token);
+        var exportedCount = dashboard.Books.Count > 0 ? dashboard.Books.Count : dashboard.RecentBooks.Count;
         SetLocalizedStatusText(DashboardStatusText,
             () => T("已导出 {0} 条阅读数据到 {1}", exportedCount, path));
         DashboardStatusText.IsVisible = true;
+        return path;
     }
 
     private static string FormatReadingTime(long seconds)

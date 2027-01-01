@@ -341,6 +341,7 @@ struct MaterialRecord: Decodable, Identifiable, Equatable {
 struct DashboardBook: Decodable, Identifiable {
     let bookId: String
     let title: String
+    let author: String?
     let progressPercent: Double
     let cumulativeSeconds: Int64
     let listeningSeconds: Int64?
@@ -367,6 +368,8 @@ struct ReadingDashboard: Decodable {
     let averageProgress: Double
     let bookmarkCount: Int
     let annotationCount: Int
+    let peakReadingHour: Int?
+    let peakListeningHour: Int?
     let recentBooks: [DashboardBook]
     let dailyReading: [ReadingDay]
     let books: [DashboardBook]

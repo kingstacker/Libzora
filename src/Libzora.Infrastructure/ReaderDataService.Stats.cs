@@ -123,11 +123,12 @@ public sealed partial class ReaderDataService
             1 => coverParts[0],
             _ => $"COALESCE({string.Join(", ", coverParts)})"
         };
+        var authorExpr = hasLibrary ? "b.Authors" : "''";
         var inLibraryExpr = "EXISTS(SELECT 1 FROM ActiveReadingFiles WHERE Id=i.BookFileId)";
         using var history = connection.CreateCommand();
         history.CommandText = await ReadingIdentitySqlAsync(connection, cancellationToken) + $"""
             SELECT i.BookId, i.BookFileId, s.ProgressPercent, s.CumulativeSeconds, s.ListeningSeconds, s.UpdatedAt,
-                   {titleExpr}, {inLibraryExpr}, s.HasFinished, {coverExpr}
+                   {titleExpr}, {inLibraryExpr}, s.HasFinished, {coverExpr}, {authorExpr}
             FROM ReaderReadingStats s
             JOIN ReadingIdentities i ON i.SourceFileId=s.BookFileId
             LEFT JOIN ReaderReadingHistory h ON h.BookFileId = s.BookFileId
@@ -146,7 +147,8 @@ public sealed partial class ReaderDataService
                     Title = reader.GetString(6),
                     IsInLibrary = reader.GetInt32(7) != 0,
                     HasFinished = reader.GetInt32(8) != 0 || reader.GetDouble(2) >= 99.5,
-                    CoverPath = reader.IsDBNull(9) ? null : reader.GetString(9)
+                    CoverPath = reader.IsDBNull(9) ? null : reader.GetString(9),
+                    Author = reader.IsDBNull(10) ? string.Empty : reader.GetString(10)
                 });
         }
         // A book can have several formats. Sum their time, but use the most
@@ -161,6 +163,7 @@ public sealed partial class ReaderDataService
                     .ThenByDescending(item => item.UpdatedAt).ThenBy(item => item.BookFileId).First().BookFileId,
                 HasFinished = group.Any(item => item.HasFinished),
                 Title = group.Select(item => item.Title).FirstOrDefault(title => !string.IsNullOrWhiteSpace(title)) ?? string.Empty,
+                Author = group.Select(item => item.Author).FirstOrDefault(author => !string.IsNullOrWhiteSpace(author)) ?? string.Empty,
                 CoverPath = group.Select(item => item.CoverPath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path))
             })
             .OrderByDescending(item => item.UpdatedAt).ThenBy(item => item.BookId).ToArray();
@@ -266,16 +269,69 @@ public sealed partial class ReaderDataService
         }
 
         var pace = await ReadPaceAsync(connection, cancellationToken);
+        var (peakReadingHour, peakListeningHour) = await ReadPeakHoursAsync(connection, firstDay, cancellationToken);
         return new ReadingDashboard(started, finished, seconds, average, bookmarks, annotations, recentBooks, dailyReading)
         {
             TotalWords = pace.TotalWords,
             AverageWordsPerMinute = pace.AverageWordsPerMinute,
             ListeningSeconds = listeningSeconds,
             StreakDays = streakDays,
+            PeakReadingHour = peakReadingHour,
+            PeakListeningHour = peakListeningHour,
             Books = books,
             MostReadBooks = books.OrderByDescending(item => item.CumulativeSeconds)
                 .ThenByDescending(item => item.UpdatedAt).Take(8).ToArray()
         };
+    }
+
+    private static async Task<(int? PeakReadingHour, int? PeakListeningHour)> ReadPeakHoursAsync(
+        SqliteConnection connection,
+        DateOnly cutoffDay,
+        CancellationToken cancellationToken)
+    {
+        if (!await TableExistsAsync(connection, "ReaderReadingSessions", cancellationToken))
+            return (null, null);
+
+        var readingByHour = new long[24];
+        var listeningByHour = new long[24];
+        var cutoff = new DateTimeOffset(cutoffDay.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT RecordedAt, ActiveSeconds, ListeningSeconds
+            FROM ReaderReadingSessions
+            WHERE ActiveSeconds > 0 AND RecordedAt >= $cutoff;
+            """;
+        command.Parameters.AddWithValue("$cutoff", cutoff.ToString("O"));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            if (!DateTimeOffset.TryParse(reader.GetString(0), out var recordedAt)) continue;
+            var active = Math.Max(0L, reader.GetInt64(1));
+            var listening = Math.Clamp(reader.GetInt64(2), 0L, active);
+            var visual = active - listening;
+            var localHour = recordedAt.ToLocalTime().Hour;
+            if (localHour is < 0 or >= 24) continue;
+            readingByHour[localHour] += visual;
+            listeningByHour[localHour] += listening;
+        }
+
+        static int? PickPeak(long[] buckets)
+        {
+            var bestHour = -1;
+            long bestSeconds = 0;
+            for (var h = 0; h < buckets.Length; h++)
+            {
+                if (buckets[h] > bestSeconds)
+                {
+                    bestSeconds = buckets[h];
+                    bestHour = h;
+                }
+            }
+            return bestSeconds >= 60 ? bestHour : null;
+        }
+
+        return (PickPeak(readingByHour), PickPeak(listeningByHour));
     }
 
     private static async Task<bool> TableExistsAsync(

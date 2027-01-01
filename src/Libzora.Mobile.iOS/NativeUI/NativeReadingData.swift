@@ -329,6 +329,7 @@ struct NativeReadingDashboard: View {
     @ScaledMetric(relativeTo: .caption2) private var chartLabelHeight: CGFloat = 18
     @State private var allMedals = false
     @State private var loadRevision = 0
+    @State private var showingReportSheet = false
     private var dashboard: ReadingDashboard? { value?.dashboard }
     private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private var secondaryText: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
@@ -341,6 +342,20 @@ struct NativeReadingDashboard: View {
                 HStack(spacing: 0) {
                     NativePageTitle(title: L("阅读数据"), identifier: "page.dashboard")
                     Spacer(minLength: 0)
+                    Button {
+                        showingReportSheet = true
+                    } label: {
+                        Text(L("分享报告"))
+                            .font(NativeTheme.font(14))
+                            .foregroundStyle(value != nil ? NativeTheme.ink : Color(uiColor: .tertiaryLabel))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 8)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .disabled(value == nil)
+                    .accessibilityLabel(L("分享阅读报告"))
+                    .accessibilityIdentifier("dashboard.shareReport")
                 }.modifier(NativePageMasthead())
             VStack(alignment: .leading, spacing: 28) {
                 if let value {
@@ -408,6 +423,15 @@ struct NativeReadingDashboard: View {
                 }
                 .onChange(of: store.readingMaterialsRevision) { _ in
                     if store.activeTab == 2 { Task { await load() } }
+                }
+                .sheet(isPresented: $showingReportSheet) {
+                    if let snapshot = value {
+                        NativeReadingReportSheet(
+                            store: store,
+                            dashboardSnapshot: snapshot,
+                            initialPeriod: period
+                        )
+                    }
                 }
         }
     }

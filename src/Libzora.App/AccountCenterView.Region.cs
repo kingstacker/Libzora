@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Libzora.Core;
 
 namespace Libzora;
@@ -13,6 +14,32 @@ public partial class AccountCenterView
 
     private bool IsRegistrationAvailable =>
         IsRegionAccountAvailable && (_registrationAvailableOverride ?? AccountAvailability.IsRegistrationAvailable(CurrentRegion));
+
+    internal event Action? LocalReadingRequested;
+
+    private bool ShowInvitationNotice =>
+        (ForceBetaUiForTest ?? AccountServerEndpoints.IsFullBetaBuild)
+        && _status is { IsLoggedIn: false, Region: AccountRegion.International }
+        && !_resetMode && (!Register || IsRegistrationAvailable);
+
+    private void PresentAdmissionNotice()
+    {
+        var inviteOnly = ShowInvitationNotice;
+        RegistrationNoticeBorder.IsVisible = inviteOnly || (IsRegionAccountAvailable && Register && !_resetMode && _status?.IsLoggedIn != true);
+        RegistrationNoticeText.Text = inviteOnly
+            ? UiText.Get("账号仅向受邀用户开放，无需登录即可本地阅读。")
+            : IsRegistrationAvailable
+                ? UiText.Get("国际区注册内测中。")
+                : UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。");
+        ContinueLocalReadingButton.IsVisible = inviteOnly;
+        AppleInvitationHint.IsVisible = inviteOnly && _appleSignIn?.IsSupported == true;
+        AppleSignInHint.IsVisible = !inviteOnly;
+    }
+
+    private void OnContinueLocalReadingClick(object? sender, RoutedEventArgs e)
+    {
+        if (!_busy && ShowInvitationNotice) LocalReadingRequested?.Invoke();
+    }
 
     // China has a notice action, not an enabled authentication action.
     private bool CanSubmitCurrentAuthAction =>

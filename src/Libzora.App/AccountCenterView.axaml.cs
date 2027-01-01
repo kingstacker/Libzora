@@ -435,6 +435,7 @@ public partial class AccountCenterView : UserControl, IDisposable
     private void ApplyResetMode()
     {
         var regionAvailable = IsRegionAccountAvailable;
+        PresentAdmissionNotice();
         ResetPanel.IsVisible = _resetMode;
         RegistrationCodePanel.IsVisible = !_resetMode && Register;
         SubmitButton.IsVisible = !_resetMode && _status?.IsLoggedIn != true;
@@ -564,10 +565,6 @@ public partial class AccountCenterView : UserControl, IDisposable
         var registrationAvailable = IsRegistrationAvailable;
         SignInHeading.IsVisible = !Register;
         RegisterHeading.IsVisible = Register;
-        RegistrationNoticeBorder.IsVisible = regionAvailable && Register;
-        RegistrationNoticeText.Text = registrationAvailable
-            ? UiText.Get("国际区注册内测中。")
-            : UiText.Get("注册暂未上线。当前版本无需注册即可免费使用全部功能。");
         RegistrationEmailPanel.IsVisible = !_resetMode && Register;
         RegistrationCodePanel.IsVisible = !_resetMode && Register;
         LoginIdentifierLabel.Text = UiText.Get(Register ? "用户名" : "用户名或邮箱");

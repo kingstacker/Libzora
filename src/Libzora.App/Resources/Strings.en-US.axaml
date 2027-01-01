@@ -3942,6 +3942,13 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio model {0} is unavailable or your account lacks access. Check the model and API key; no automatic model switch will occur.</x:String>
     <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
     <x:String x:Key="Ui.Account.AppleSignIn">Sign in with Apple</x:String>
+    <x:String x:Key="Ui.Auto.BF9646FEDB30AE62">Accounts are by invitation only. You can read on this device without signing in.</x:String>
+    <x:String x:Key="Ui.Account.AppleInvitationHint">If you sign up with Apple’s Hide My Email, the relay address must match the invited address. We recommend signing up with your invited email first, then linking your Apple ID.</x:String>
+    <x:String x:Key="Ui.Account.ContinueLocalReading">Continue Reading Locally</x:String>
+    <x:String x:Key="Ui.Auto.053C959EFF7B290E">This beta is full. You can still read on this device.</x:String>
+    <x:String x:Key="Ui.Auto.B3FDB415E8DBEE3D">Your beta access has expired. You can still read on this device.</x:String>
+    <x:String x:Key="Ui.Auto.910CA033D1087F7C">Only invited email addresses can be used to sign up. Please contact the administrator.</x:String>
+    <x:String x:Key="Ui.Auto.7A6C2CFC7DC20C94">Syncing with iCloud or Libzora Cloud requires active access to the closed or public beta.</x:String>
     <x:String x:Key="Ui.Account.AppleSignInHint">Sign in with Apple ID or create an account for this region, or link it after signing in.</x:String>
     <x:String x:Key="Ui.Account.BindApple">Link Apple ID</x:String>
     <x:String x:Key="Ui.Account.UnbindApple">Unlink Apple ID</x:String>

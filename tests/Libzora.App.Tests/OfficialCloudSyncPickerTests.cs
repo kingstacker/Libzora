@@ -183,7 +183,9 @@ public sealed partial class SettingsTests
         var account = new AccountStatus(OfficialCloudQaProviderFactory.SandboxEndpoint,
             new AccountUser(Guid.NewGuid(), "fresh_default_reader"), DateTimeOffset.UtcNow.AddHours(1)) { SessionGeneration = 2 };
         scope.Call("PresentAccountSummary", account, null);
-        scope.Set("_internalBetaSyncScope", new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, 2));
+        var end = DateTimeOffset.UtcNow.AddHours(1);
+        scope.Set("_betaSyncAccess", (new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, 2),
+            new BetaAccess("active", end, end.AddDays(7))));
         scope.Call("UpdateCloudSyncAvailability");
         Assert.Equal(SyncProvider.OfficialCloud, Selected());
         Assert.False(scope.Get<ToggleSwitch>("S3SyncEnabledCheck").IsChecked);

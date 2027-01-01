@@ -98,7 +98,7 @@ public partial class MainWindow
             _s3SyncStoredSettings = current;
             if (!IsDesktopCloudSyncAllowed(current.Settings.Provider))
             {
-                if (!silent) SetS3SyncStatus(() => T(AccountService.InternalBetaSyncRequirement), silent: false);
+                if (!silent) SetS3SyncStatus(() => AccountService.BetaSyncRequirement, silent: false);
                 return false;
             }
             if (silent) _localSyncChanges.AutomaticStarted(DateTimeOffset.UtcNow);

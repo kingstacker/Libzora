@@ -58,10 +58,10 @@ function getStoredLanguage() {
 async function loadTranslations(language) {
   if (translationCache.has(language)) return translationCache.get(language);
   try {
-    const response = await fetch(`i18n/${language}.json?v=downloads3`, { cache: "no-cache" });
+    const response = await fetch(`i18n/${language}.json?v=downloads4`, { cache: "no-cache" });
     if (response.ok) {
       const copy = await response.json();
-      if (language !== "en-US" && (!copy.membershipPreviewTitle || !copy.featureGuideHeading || !copy.editionDesktop)) {
+      if (language !== "en-US" && (!copy.membershipPreviewTitle || !copy.featureGuideHeading || !copy.editionDesktop || !copy.editionBetaTitle)) {
         // Deferred language catalogs retain their existing translations. New
         // launch details and guides fall back to English until localized.
         const english = await loadTranslations("en-US");
@@ -390,6 +390,70 @@ async function loadLatestRelease() {
   }
 }
 
+// Match the complete inventory and URL pairs verified by scripts/public-updates.mjs.
+// A valid development manifest alone does not authorize a public beta.
+function matchesBetaManifest(release, tag) {
+  const base = `https://github.com/${REPOSITORY}/releases`;
+  if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== true
+      || typeof release.published_at !== "string" || !Number.isFinite(Date.parse(release.published_at))
+      || release.html_url !== `${base}/tag/${tag}` || !Array.isArray(release.assets)) return false;
+
+  const version = tag.slice(1);
+  const names = new Set([
+    ...["win-x64-setup.exe", "win-x64-portable.zip", "osx-arm64.dmg", "osx-x64.dmg",
+      "linux-arm64.tar.gz", "linux-x64.tar.gz"].map(suffix => `Libzora-${version}-${suffix}`),
+    `libzora_${version}_arm64.deb`, `libzora_${version}_amd64.deb`, "SHA256SUMS.txt", "update-manifest.json"
+  ]);
+  for (const asset of release.assets) {
+    if (!names.delete(asset?.name) || !Number.isSafeInteger(asset.size) || asset.size <= 0) return false;
+    const github = `${base}/download/${tag}/${asset.name}`;
+    if (asset.browser_download_url === github && asset.mirror_urls === undefined) continue;
+    if (asset.name === "update-manifest.json" || asset.browser_download_url !== `https://dl.libzora.org/${tag}/${asset.name}`
+        || !Array.isArray(asset.mirror_urls) || asset.mirror_urls.length !== 1 || asset.mirror_urls[0] !== github) return false;
+  }
+  return names.size === 0;
+}
+
+async function loadPublicBeta() {
+  const beta = document.querySelector("#beta");
+  if (!beta) return;
+  const { desktopTag: tag, testflightUrl } = beta.dataset;
+  if (/^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]{8}$/.test(testflightUrl)) {
+    const link = document.querySelector("#beta-ios");
+    link.href = testflightUrl;
+    link.hidden = false;
+    document.querySelector("#beta-ios-pending").hidden = true;
+  }
+
+  if (!/^v(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}-dev\.[1-9]\d{0,8}$/.test(tag)) return;
+  let release;
+  try {
+    const response = await fetch("/update-manifest-dev.json", {
+      cache: "no-store", mode: "same-origin", redirect: "error"
+    });
+    if (!response.ok) return;
+    release = await response.json();
+  } catch {
+    // Never substitute the stable snapshot or another development build.
+    return;
+  }
+  if (!matchesBetaManifest(release, tag)) return;
+  for (const link of document.querySelectorAll("[data-beta-key]")) {
+    const asset = findReleaseAsset(link.dataset.betaKey, release.assets);
+    link.href = asset.browser_download_url;
+    if (asset.mirror_urls) {
+      const backup = link.nextElementSibling;
+      backup.href = asset.mirror_urls[0];
+      backup.setAttribute("aria-label", `GitHub · ${asset.name}`);
+      backup.hidden = false;
+    }
+  }
+  const version = document.querySelector("#beta-version");
+  version.removeAttribute("data-i18n");
+  version.textContent = tag;
+  document.querySelector("#beta-files").hidden = false;
+}
+
 function syncLanguagePicker() {
   const select = document.querySelector("#language-select");
   const trigger = document.querySelector("#language-trigger");
@@ -705,4 +769,5 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   window.addEventListener("hashchange", resyncHashTarget);
   loadLatestRelease();
+  loadPublicBeta();
 });

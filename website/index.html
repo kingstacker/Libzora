@@ -39,7 +39,7 @@
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=20261113" />
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
     <script src="theme.js?v=edition2"></script>
-    <link rel="stylesheet" href="styles.css?v=downloads3" />
+    <link rel="stylesheet" href="styles.css?v=downloads4" />
     <title>Libzora — 开源电子书阅读器与书库管理软件</title>
     <script type="application/ld+json">
       {
@@ -231,7 +231,7 @@
           </div></div>
               </details>
               <span class="desktop-note" data-i18n="editionFree">免费使用 · GPL-3.0</span>
-              <span class="mobile-note" data-i18n="mobileDownloadsNote">iOS 和 Android 暂未开放下载</span>
+              <a class="beta-link" href="#beta"><span data-i18n="editionBetaTitle">公开 Beta 下载</span> <span aria-hidden="true">↓</span></a>
             </div>
           </div>
 
@@ -335,6 +335,38 @@
         </div>
       </section>
 
+      <!-- Set each value only after approval. A new dev manifest needs a new, explicit tag. -->
+      <section class="public-beta" id="beta" aria-labelledby="beta-heading" data-desktop-tag="" data-testflight-url="">
+        <div class="wrap">
+          <div class="beta-copy">
+            <h2 id="beta-heading" data-i18n="editionBetaTitle">公开 Beta 下载</h2>
+            <p data-i18n="editionBetaAccess">安装测试版即可用游客身份导入书籍、离线阅读。下载或加入 TestFlight 不会获得账号资格。</p>
+            <p data-i18n="editionBetaInvite">本轮国际区 Beta 仅限受邀用户注册和登录，累计限 50 个受邀账号。请先用受邀邮箱验证，再绑定 Apple。若直接使用 Apple 隐藏邮箱，该地址也须在邀请名单中。</p>
+            <p data-i18n="editionBetaCloud">受邀用户可主动领取 30 天、5 GB 的官方云试用，到期后有 7 天可只读导出。</p>
+          </div>
+          <div class="beta-downloads" aria-live="polite">
+            <div class="beta-row">
+              <strong data-i18n="editionBetaDesktop">桌面测试版</strong>
+              <span id="beta-version" data-i18n="editionBetaPending">待开放</span>
+            </div>
+            <ul id="beta-files" hidden>
+              <li><a data-beta-key="windows-installer">Windows · <span data-i18n="windowsInstaller">安装版 · x64</span></a><a hidden>GitHub ↗</a></li>
+              <li><a data-beta-key="windows-portable">Windows · <span data-i18n="windowsPortable">便携版 · x64</span></a><a hidden>GitHub ↗</a></li>
+              <li><a data-beta-key="mac-arm64">macOS · <span data-i18n="macArm64">DMG · Apple Silicon（ARM64）</span></a><a hidden>GitHub ↗</a></li>
+              <li><a data-beta-key="mac-x64">macOS · <span data-i18n="macX64">DMG · Intel（x64）</span></a><a hidden>GitHub ↗</a></li>
+              <li><a data-beta-key="linux-deb-x64">Linux · <span data-i18n="linuxDebX64">.deb · Intel / AMD（x64）</span></a><a hidden>GitHub ↗</a></li>
+              <li><a data-beta-key="linux-deb-arm64">Linux · <span data-i18n="linuxDebArm64">.deb · ARM64</span></a><a hidden>GitHub ↗</a></li>
+              <li><a data-beta-key="checksums"><span data-i18n="checksum">SHA-256 校验值</span></a><a hidden>GitHub ↗</a></li>
+            </ul>
+            <div class="beta-row">
+              <strong>iOS · TestFlight</strong>
+              <span id="beta-ios-pending" data-i18n="editionBetaPending">待开放</span>
+              <a id="beta-ios" rel="noopener noreferrer" data-i18n="editionBetaJoin" hidden></a>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="section feature-guide" id="features" aria-labelledby="guide-heading">
         <div class="wrap">
           <div class="section-head">
@@ -420,7 +452,7 @@
             <div class="guide-mobile-head">
               <p class="label" data-i18n="featureGuideMobileKicker">iOS 测试版</p>
               <h3 data-i18n="featureGuideMobileHeading">iPhone 阅读与听书</h3>
-              <p class="body-copy" data-i18n="featureGuideMobileLead">在 iPhone 上管理书库、阅读电子书或朗读正文。iOS 版正在测试，暂未开放公开下载。</p>
+              <p class="body-copy" data-i18n="featureGuideMobileLead">在 iPhone 上管理书库、阅读电子书或朗读正文。测试版安装方式见「公开 Beta 下载」。</p>
             </div>
             <figure class="guide-phones">
               <div class="ios-device-stage">
@@ -481,7 +513,7 @@
           <div class="section-head">
             <p class="label" data-i18n="membershipKicker">会员方案</p>
             <h2 id="plans-heading" data-i18n="membershipPreviewTitle">免费版与会员权益</h2>
-            <p class="lead" data-i18n="membershipPreviewLead">会员方案预览，暂未开放购买或试用。</p>
+            <p class="lead" data-i18n="membershipPreviewLead">以下为正式版会员方案预览，暂未开放购买或试用。本轮公测权益另行说明。</p>
           </div>
 
           <div class="region-tabs" role="tablist" aria-label="服务器区域" data-i18n-label="membershipRegionLabel">
@@ -940,6 +972,6 @@
     </footer>
 
     <script src="gallery.js?v=edition2" defer></script>
-    <script src="app.js?v=downloads3" defer></script>
+    <script src="app.js?v=downloads4" defer></script>
   </body>
 </html>

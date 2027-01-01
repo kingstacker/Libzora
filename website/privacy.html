@@ -66,7 +66,7 @@
           <p>在 iOS / iPadOS 平台上，桌面小组件展示的阅读信息仅在本机的应用与小组件之间共享，不会离开你的设备。</p>
 
           <h2>三、何时会联网，以及传输什么</h2>
-          <p><strong>检查更新与资源下载。</strong>当应用检查新版本，或下载你选择的朗读语音模型、Calibre 安装指引等资源时，会向 GitHub 和 Libzora 官网发起请求。与访问常规网站相同，目标服务器会收到你的 IP 地址及基础请求信息（如应用版本和系统类型）。此类请求不包含你的书库内容或任何阅读数据。</p>
+          <p><strong>检查更新与资源下载。</strong>当应用检查新版本，或下载你选择的朗读语音模型、Calibre 安装指引等资源时，可能向 GitHub、Libzora 官网或官方下载镜像发起请求。与访问常规网站相同，目标服务器会收到你的 IP 地址及基础请求信息（如应用版本和系统类型）。此类请求不包含你的书库内容或任何阅读数据。</p>
           <p><strong>可选阅读字体。</strong>在国际区点击下载字体时，应用会向账号服务发送专用于字体下载的随机安装标识。为限制下载次数和流量、防止滥用，游客按安装标识和来源 IP 或网段计量，已登录用户按账号和有效权益计量。下载时，账号服务会短期处理字体编号和请求编号；由 Cloudflare 提供的分发服务会收到来源 IP、字体编号和临时下载凭证，不会收到你的登录令牌。下载不发送书名、正文或阅读进度。浏览字体列表、预览和使用已安装字体无需联网。</p>
           <p><strong>自备存储和 iCloud。</strong>选择 S3、WebDAV 或个人 iCloud 时，设备直接与相应服务通信，书库内容不经 Libzora 中转。存储商可能看到文件数量、大小和同步时间。</p>
           <p><strong>Libzora 官方云。</strong>登录不会自动开启同步。启用后，书籍、封面、进度、书签和批注在设备端加密，通过 Cloudflare Workers 上传到私有 R2 存储。下载使用限时授权。账号服务处理账号和设备标识、加密对象标识、版本、大小、同步时间和用量，用于授权、同步、冲突处理和防滥用。Cloudflare 处理传输所需的 IP 地址、请求信息和密文。我们不持有同步密钥，不能解密书库或找回密钥。</p>
@@ -92,7 +92,7 @@
           <p><strong>可选的 Apple 退款审核信息。</strong> 如果此功能已开放，仅在你于 iOS「隐私授权」明确同意、Apple 请求退款审核信息，且相关交易及服务交付情况可核实的情况下，Libzora 才可能向 Apple 提供交易标识、服务交付情况、购买前是否提供试用或样本，以及退款建议。不提供书籍、阅读内容或同步密钥。若启用自动建议，符合条件的每次提交都会附上不退款建议；最终由 Apple 决定。拒绝或撤回授权不影响正常使用或申请退款；撤回后不会发起新的提交，已发送的信息无法收回。</p>
 
           <h2>五、官网</h2>
-          <p>Libzora 官网为纯静态页面，不使用广告或第三方统计分析脚本，也不设置用于跟踪的 Cookie。页面仅在你的浏览器本地保存语言偏好，并向 GitHub 查询最新版本信息；安装包直接从 GitHub 下载。</p>
+          <p>官网不使用广告或第三方统计分析脚本，也不设置跟踪 Cookie。浏览器会在本地保存你选择的语言和明暗主题。首页读取本站的稳定版清单，并向 GitHub 查询最新稳定版。桌面公测开放时，首页还会读取本站独立的开发版清单。桌面安装包和校验文件可从 Libzora 官方镜像（dl.libzora.org）或 GitHub 下载。点击 iOS 公测链接会前往 Apple 的 TestFlight。相应服务会收到你的 IP 地址和基本请求信息。</p>
 
           <h2>六、我们如何共享信息</h2>
           <p>我们不会出售或出租你的个人信息，也不会将其用于广告投放或用户画像。除以下情形外，我们不会向第三方提供账号信息：</p>
@@ -152,7 +152,7 @@
           <p>On iOS / iPadOS, the reading information shown in Home Screen widgets is shared only between the app and its widgets on the same device and never leaves your device.</p>
 
           <h2>3. When the app goes online and what it sends</h2>
-          <p><strong>Update checks and resource downloads.</strong> When the app checks for a new version, or downloads resources you choose such as voice models or Calibre setup information, it contacts GitHub and the Libzora website. As with any web request, those servers receive your IP address and basic request details such as the app version and operating system. These requests contain nothing from your library or reading data.</p>
+          <p><strong>Update checks and resource downloads.</strong> When the app checks for a new version, or downloads resources you choose such as voice models or Calibre setup information, it may contact GitHub, the Libzora website or its official download mirror. As with any web request, those servers receive your IP address and basic request details such as the app version and operating system. These requests contain nothing from your library or reading data.</p>
           <p><strong>Optional reading fonts.</strong> In the International region, requesting a font download sends a random, font-specific installation ID to the account service to check your daily allowance. To limit downloads and data transfer and prevent abuse, the service meters guests by installation and source IP address or network, and signed-in users by account and current entitlements. It briefly processes the font and request IDs for downloads. Our delivery provider, Cloudflare, receives your IP address, the font ID and a temporary download ticket, not your sign-in token. Downloads do not include book titles, text or reading progress. Browsing, previewing and using installed fonts work offline.</p>
           <p><strong>Your own storage and iCloud.</strong> With S3, WebDAV or personal iCloud, your device communicates directly with that service. Libzora does not relay your library. The provider may see file counts, sizes and sync times.</p>
           <p><strong>Libzora Cloud.</strong> Signing in does not turn on sync. If you enable it, books, covers, progress, bookmarks and annotations are encrypted on your device and uploaded through Cloudflare Workers to private R2 storage. Downloads use short-lived authorization. The account service processes account and device IDs, opaque object IDs, versions, sizes, sync times and usage for access control, synchronization, conflict resolution and abuse prevention. Cloudflare processes IP addresses, request metadata and ciphertext for transfers. We do not hold your sync key and cannot decrypt your library or recover the key.</p>
@@ -178,7 +178,7 @@
           <p><strong>Optional Apple refund review information.</strong> If this feature is available, Libzora may send information to Apple only when you explicitly opt in in iOS Privacy Permissions, Apple requests the information for a refund review, and we can verify the transaction and the service delivery status. This may include the transaction ID, service delivery status, whether a trial or sample was offered before purchase, and a refund recommendation. We do not send books, reading content, or sync keys. If automatic recommendations are enabled, every eligible submission includes a recommendation to decline the refund. Apple makes the final decision. Declining or withdrawing permission does not affect normal use or your ability to request a refund. Withdrawing stops new submissions; information already sent cannot be recalled.</p>
 
           <h2>5. Website</h2>
-          <p>The Libzora website is a static site. It uses no advertising or third-party analytics scripts and sets no tracking cookies. It stores only your language preference locally in your browser and queries GitHub for the latest release information; installers are downloaded directly from GitHub.</p>
+          <p>The website uses no ads, third-party analytics scripts or tracking cookies. Your browser stores your language and light or dark theme preferences locally. The homepage reads the stable release manifest from this site and checks GitHub for the latest stable release. When desktop beta downloads are enabled, it also reads a separate development manifest from this site. Desktop installers and checksums are served by the official Libzora mirror (dl.libzora.org) or GitHub. Following an iOS beta link takes you to Apple’s TestFlight. Each service you contact receives your IP address and basic request information.</p>
 
           <h2>6. How we share information</h2>
           <p>We do not sell or rent your personal information or use it for advertising or profiling. We do not provide account information to third parties except:</p>
@@ -238,7 +238,7 @@
           <p>在 iOS / iPadOS 平臺上，桌面小組件展示的閱讀資訊僅在本機的應用與小組件之間共享，不會離開你的設備。</p>
 
           <h2>三、何時會聯網，以及傳輸什麼</h2>
-          <p><strong>檢查更新與資源下載。</strong>當應用檢查新版本，或下載你選擇的朗讀語音模型、Calibre 安裝指引等資源時，會向 GitHub 和 Libzora 官網發起請求。與訪問常規網站相同，目標伺服器會收到你的 IP 地址及基礎請求資訊（如應用版本和系統類型）。此類請求不包含你的書庫內容或任何閱讀資料。</p>
+          <p><strong>檢查更新與資源下載。</strong>當應用檢查新版本，或下載你選擇的朗讀語音模型、Calibre 安裝指引等資源時，可能向 GitHub、Libzora 官網或官方下載鏡像站發起請求。與訪問常規網站相同，目標伺服器會收到你的 IP 地址及基礎請求資訊（如應用版本和系統類型）。此類請求不包含你的書庫內容或任何閱讀資料。</p>
           <p><strong>選用閱讀字型。</strong>在國際區點選下載字型時，應用程式會向帳號服務傳送專用於字型下載的隨機安裝識別碼。為限制下載次數和流量並防範濫用，訪客依安裝識別碼及來源 IP 位址或網段計量，已登入的使用者依帳號及有效權益計量。下載時，帳號服務會短期處理字型與請求識別碼；由 Cloudflare 提供的傳遞服務會收到來源 IP 位址、字型識別碼和臨時下載憑證，不會收到登入權杖。下載不會傳送書名、正文或閱讀進度。瀏覽字型清單、預覽和使用已安裝的字型均可離線進行。</p>
           <p><strong>自備儲存空間與 iCloud。</strong>選用 S3、WebDAV 或個人 iCloud 時，裝置直接與該服務通訊，書庫內容不經 Libzora 中轉。儲存服務商可能看到檔案數量、大小和同步時間。</p>
           <p><strong>Libzora 官方雲端。</strong>登入不會自動開啟同步。啟用後，書籍、封面、進度、書籤與註記會在裝置端加密，經 Cloudflare Workers 上傳至私有 R2 儲存空間。下載使用限時授權。帳號服務處理帳號與裝置識別碼、加密物件識別碼、版本、大小、同步時間和用量，用於授權、同步、解決衝突及防範濫用。Cloudflare 處理傳輸所需的 IP 位址、請求資訊及密文。我們不持有同步金鑰，無法解密書庫或找回金鑰。</p>
@@ -264,7 +264,7 @@
           <p><strong>選用的 Apple 退款審核資訊。</strong> 如果此功能已開放，僅在你於 iOS「隱私授權」明確同意、Apple 要求提供退款審核資訊，且相關交易及服務交付情況可核實時，Libzora 才可能向 Apple 提供交易識別碼、服務交付情況、購買前是否提供試用或樣本，以及退款建議。不提供書籍、閱讀內容或同步金鑰。若啟用自動建議，符合條件的每次提交都會附上不退款建議；最終由 Apple 決定。拒絕或撤回授權不影響正常使用或申請退款；撤回後不會發起新的提交，已傳送的資訊無法收回。</p>
 
           <h2>五、官網</h2>
-          <p>Libzora 官網爲純靜態頁面，不使用廣告或第三方統計分析腳本，也不設定用於跟蹤的 Cookie。頁面僅在你的瀏覽器本地儲存語言偏好，並向 GitHub 查詢最新版本資訊；安裝包直接從 GitHub 下載。</p>
+          <p>官網不使用廣告或第三方統計分析指令碼，也不設定追蹤用的 Cookie。瀏覽器會在本機儲存你選擇的語言和明暗主題。首頁會讀取本站的穩定版清單，並向 GitHub 查詢最新穩定版。桌面公測開放時，首頁還會讀取本站獨立的開發版清單。桌面安裝套件與校驗檔案可從 Libzora 官方鏡像站（dl.libzora.org）或 GitHub 下載。點選 iOS 公測連結會前往 Apple 的 TestFlight。相應服務會收到你的 IP 位址和基本請求資訊。</p>
 
           <h2>六、我們如何共享資訊</h2>
           <p>我們不會出售或出租你的個人資訊，也不會將其用於廣告投放或使用者畫像。除以下情形外，我們不會向第三方提供帳號資訊：</p>

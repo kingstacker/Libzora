@@ -163,7 +163,8 @@ public sealed class AccountHttpHandler : HttpMessageHandler
 
     private static HttpResponseMessage RegistrationError(string code)
     {
-        var response = new HttpResponseMessage(HttpStatusCode.BadRequest);
+        var response = new HttpResponseMessage(code is "beta_capacity_reached" or "beta_invitation_required" or "registration_not_allowed"
+            ? HttpStatusCode.Forbidden : HttpStatusCode.BadRequest);
         response.Headers.Add("X-Libzora-Error", code);
         return response;
     }

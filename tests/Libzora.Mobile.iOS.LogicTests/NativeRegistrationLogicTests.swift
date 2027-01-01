@@ -63,6 +63,13 @@ struct NativeRegistrationLogicTests {
         precondition(!policy.isResumed)
         policy.update(saved, now: now, resumed: true)
         precondition(policy.resendSeconds(now) == 60)
+        for code in ["registration_expired", "OTP_EXPIRED", "registration_already_completed",
+                     "registration_not_allowed", "beta_invitation_required", "beta_capacity_reached"] {
+            precondition(NativeRegistrationPolicy.endsRegistration(code))
+        }
+        for code in ["registration_limit_reached", "invalid_registration_code", "EMAIL_COOLDOWN", "rate_limited"] {
+            precondition(!NativeRegistrationPolicy.endsRegistration(code))
+        }
         // Regional availability: International is open by default; China and unknown regions fail closed.
         precondition(NativeAccountRegionPolicy.isAccountAvailable(region: NativeAccountRegionPolicy.internationalRegion))
         precondition(NativeAccountRegionPolicy.isRegistrationAvailable(region: NativeAccountRegionPolicy.internationalRegion))

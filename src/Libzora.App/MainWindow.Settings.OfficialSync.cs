@@ -9,7 +9,8 @@ public partial class MainWindow
     private OfficialCloudStorageStatus? _officialSyncOffer;
     private AccountChangeScope? _officialSyncOfferScope;
     private bool _officialSyncActiveDevice;
-    private AccountChangeScope? _internalBetaSyncScope;
+    // Presentation only. Every save or transfer obtains its own live authorization.
+    private (AccountChangeScope Scope, BetaAccess Access)? _betaSyncAccess;
     private OfficialCloudChangeListener? _officialCloudChangeListener;
     private int _remoteAccountProfileRefreshRunning;
     private int _remoteAccountProfileRefreshPending;
@@ -32,11 +33,12 @@ public partial class MainWindow
 
     private bool IsDesktopCloudSyncAllowed(SyncProvider provider) =>
         !RequiresInternalBetaForCloudSync || provider is not (SyncProvider.ICloud or SyncProvider.OfficialCloud)
-        || _internalBetaSyncScope is { } scope && scope == OfficialSyncScope(_syncAccountStatus);
+        || _betaSyncAccess is { } beta && beta.Scope == OfficialSyncScope(_syncAccountStatus)
+            && beta.Access.MaySync(_modules.Accounts.Service.Clock.GetUtcNow());
 
     private bool IsSelectedDesktopCloudSyncRestricted => !IsDesktopCloudSyncAllowed(SelectedSyncProvider);
 
-    // An internal account can see the Beta option before obtaining quota.
+    // Eligible Beta accounts can see the option before obtaining quota.
     private bool ShouldShowOfficialSync =>
         IsDesktopCloudSyncAllowed(SyncProvider.OfficialCloud)
         && _modules.DataRegion == AccountRegion.International && _syncAccountStatus?.Region != AccountRegion.China
@@ -45,7 +47,7 @@ public partial class MainWindow
             || _s3SyncStoredSettings.Settings.Provider == SyncProvider.OfficialCloud);
 
     private bool CanUseSelectedOfficialCloud =>
-        _officialSyncActiveDevice
+        IsDesktopCloudSyncAllowed(SyncProvider.OfficialCloud) && _officialSyncActiveDevice
         && _officialSyncOffer is { SyncAvailable: true } offer
         && (offer.NeverExpires || offer.ExpiresAt > DateTimeOffset.UtcNow)
         && _officialSyncOfferScope is { } scope && scope == OfficialSyncScope(_syncAccountStatus);
@@ -58,7 +60,7 @@ public partial class MainWindow
         _officialSyncOfferScope = null;
         _officialSyncOffer = null;
         _officialSyncActiveDevice = false;
-        _internalBetaSyncScope = null;
+        _betaSyncAccess = null;
         _s3SyncProviderSelectedByUser = false;
         UpdateCloudSyncAvailability();
         UpdateOfficialCloudChangeListener();
@@ -77,17 +79,18 @@ public partial class MainWindow
         try
         {
             var accounts = _modules.Accounts.Service;
-            var allowed = !RequiresInternalBetaForCloudSync;
+            BetaAccess? access = null;
             if (RequiresInternalBetaForCloudSync)
             {
-                try { allowed = await accounts.HasInternalBetaCloudSyncAccessAsync(scope, refresh.Token); }
+                try { access = await accounts.GetBetaCloudSyncAccessAsync(scope, refresh.Token); }
                 catch (OperationCanceledException) when (!refresh.IsCancellationRequested) { }
-                catch (Exception error) when (error is InvalidOperationException or IOException or HttpRequestException or System.Text.Json.JsonException) { }
+                catch (Exception error) when (error is InvalidOperationException or IOException or InvalidDataException
+                    or HttpRequestException or System.Text.Json.JsonException) { }
             }
 
             if (refresh.IsCancellationRequested || scope != OfficialSyncScope(_syncAccountStatus)) return;
-            _internalBetaSyncScope = allowed && RequiresInternalBetaForCloudSync ? scope : null;
-            if (!allowed || !hasOfficialProvider)
+            _betaSyncAccess = access is null ? null : (scope, access);
+            if (!IsDesktopCloudSyncAllowed(SyncProvider.OfficialCloud) || !hasOfficialProvider)
             {
                 _officialSyncOffer = null;
                 _officialSyncOfferScope = null;

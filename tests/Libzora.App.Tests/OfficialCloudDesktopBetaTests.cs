@@ -21,7 +21,8 @@ public sealed partial class SettingsTests
         var account = new AccountStatus(OfficialCloudQaProviderFactory.SandboxEndpoint,
             new AccountUser(Guid.NewGuid(), "fictional_beta_reader"), DateTimeOffset.UtcNow.AddHours(1)) { SessionGeneration = 3 };
         scope.Call("PresentAccountSummary", account, null);
-        scope.Set("_internalBetaSyncScope", new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, 3));
+        scope.Set("_betaSyncAccess", (new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, 3),
+            new BetaAccess("internal", null, null)));
         scope.Call("UpdateCloudSyncAvailability");
         var saved = await scope.Sync.LoadSettingsAsync();
         var picker = scope.Get<ComboBox>("SyncProviderBox");
@@ -48,7 +49,7 @@ public sealed partial class SettingsTests
     [Theory]
     [InlineData(SyncProvider.S3)]
     [InlineData(SyncProvider.WebDav)]
-    public Task DesktopCloudPickerRequiresInternalBetaButPersonalSyncCanSaveWithoutLogin(SyncProvider provider) => Run(async () =>
+    public Task DesktopCloudPickerAllowsActiveInvitationsAndPersonalSyncCanSaveWithoutLogin(SyncProvider provider) => Run(async () =>
     {
         var registry = SyncProviderRegistry.CreateDefault().Register(new ReadinessFactory());
         await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International,
@@ -70,18 +71,32 @@ public sealed partial class SettingsTests
             new AccountUser(Guid.NewGuid(), "fictional_beta_reader"), DateTimeOffset.UtcNow.AddHours(1)) { SessionGeneration = 3 };
         scope.Call("PresentAccountSummary", account, null);
         Assert.Equal(new[] { SyncProvider.S3, SyncProvider.WebDav }, Providers());
-        scope.Set("_internalBetaSyncScope", new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, 3));
+        var owner = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, 3);
+        var end = DateTimeOffset.UtcNow.AddHours(1);
+        var active = new BetaAccess("active", end, end.AddDays(7));
+        scope.Set("_betaSyncAccess", (owner, active));
         scope.Call("UpdateCloudSyncAvailability");
         Assert.Equal(SyncProvider.OfficialCloud, Providers()[0]);
         Assert.Contains(SyncProvider.ICloud, Providers());
         Assert.Equal(provider, Assert.IsType<SyncProviderDescriptor>(Assert.IsType<ComboBoxItem>(picker.SelectedItem).Tag).Provider);
+        // A previously active reply cannot keep providers visible after expiry or revocation.
+        foreach (var denied in new[] { active with { BetaExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) },
+                     active with { BetaState = "read_only" } })
+        {
+            scope.Set("_betaSyncAccess", (owner, denied));
+            scope.Call("UpdateCloudSyncAvailability");
+            Assert.Equal(new[] { SyncProvider.S3, SyncProvider.WebDav }, Providers());
+            scope.Set("_betaSyncAccess", (owner, active));
+            scope.Call("UpdateCloudSyncAvailability");
+            Assert.Contains(SyncProvider.ICloud, Providers());
+        }
         scope.Call("PresentAccountSummary", account with { SessionGeneration = 4 }, null);
         Assert.Equal(new[] { SyncProvider.S3, SyncProvider.WebDav }, Providers());
         Assert.Equal(personal, (await scope.Sync.LoadSettingsAsync()).Settings);
     });
 
     [Fact]
-    public Task SavedCloudSyncStaysPausedWithoutInternalBetaAndDoesNotBecomeAPersonalDraft() => Run(async () =>
+    public Task SavedCloudSyncStaysPausedWithoutBetaAccessAndDoesNotBecomeAPersonalDraft() => Run(async () =>
     {
         var cloud = new S3SyncSettings { Provider = SyncProvider.OfficialCloud, AccountRegion = AccountRegion.International,
             Enabled = true, ProviderChosenByUser = true, EncryptionKey = "fixture-cloud-sync-key" };
@@ -116,15 +131,18 @@ public sealed partial class SettingsTests
     public Task BetaOfficialSyncStillRequiresCurrentAccountDeviceAndServerGrant() => Run(async () =>
     {
         await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International,
-            officialCloud: true, officialCloudSandbox: true);
+            officialCloud: true, officialCloudSandbox: true, requireInternalBetaForCloudSync: true);
         var now = DateTimeOffset.UtcNow;
         var user = new AccountUser(Guid.NewGuid(), "fictional_beta_reader");
         var account = new AccountStatus(OfficialCloudQaProviderFactory.SandboxEndpoint, user, now.AddHours(1))
             { SessionGeneration = 3 };
         scope.Set("_syncAccountStatus", account);
-        scope.Set("_officialSyncOfferScope", new AccountChangeScope(user.Id, account.Region, account.ServerUrl, 3));
+        var owner = new AccountChangeScope(user.Id, account.Region, account.ServerUrl, 3);
+        scope.Set("_betaSyncAccess", (owner, new BetaAccess("active", now.AddDays(1), now.AddDays(8))));
+        scope.Set("_officialSyncOfferScope", owner);
         scope.Set("_officialSyncOffer", new OfficialCloudStorageStatus(OfficialCloudStorageState.Available,
             500_000_000, 0, 0, now.AddDays(1), "trial", SyncOffered: true));
+        scope.Call("UpdateCloudSyncAvailability");
         var picker = scope.Get<ComboBox>("SyncProviderBox");
         picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(item =>
             item.Tag is SyncProviderDescriptor { Provider: SyncProvider.OfficialCloud });

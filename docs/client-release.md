@@ -15,6 +15,14 @@
 - **发布前**按[签名指南](macos-notarization.md)配置 Developer ID、公证及分环境描述文件。将 `client-production` 限定到 `master`，将仓库所有者设为唯一必审人，允许本人审批自己发起的发布，禁止管理员绕过。`client-beta` 限定到 `dev`。保护这两个分支和工作流变更。仅在稳定版准备分支维护中英文变更日志，通过 PR 合入 `dev`，再由维护者合入 `master`。Beta 不检查也不生成变更说明。
 - **正式审批**在 macOS 公证完成后开始。核对 Summary 中的提交、回滚版本、计划摘要与八个文件的 SHA-256，在 45 分钟内打开本次 Actions 运行，点击 **Review deployments**，勾选 `client-production`，再点 **Approve and deploy**。发起和审批可以是同一个人，填写确认词不能代替这一步。发布前重新核对计划、文件、分支和版本。已有标签、已有 Release、并发冲突或分支前移都会停止。若标签已创建但上传失败，人工核查对应提交和草稿，不自动覆盖或移动标签。`Development Build` 仅保留预览，Windows 打包由两个流程共用。
 
+## 公开下载 Beta，账号仅限受邀者
+
+`website/index.html` 的 `#beta` 将两个平台的开放状态分开管理。两项默认留空（待开放），审核和验收前不要填写。它们只控制官网入口，不能授予账号或改变客户端环境。
+
+- 桌面：在 `dev` 完成 Beta 发布、核对签名、校验和与沙盒路由后，把已批准的完整 `vX.Y.Z-dev.N` 标签填入 `data-desktop-tag`。仅当 `/update-manifest-dev.json` 返回该版本且安装包和地址校验通过才展示下载。开发清单改版后须重新验收并更新标签；不得回退到稳定包或自动接受其它开发包。
+- iOS：按[首轮受邀公测](ios-testflight.md#首轮受邀公测)完成外测审核和账号准入验收后，用 App Store Connect 确认的公开加入链接填写 `data-testflight-url`。不使用内部专用构建或个人邀请链接。
+- 发布前运行 `node --test scripts/test-public-updates.mjs scripts/test-website-downloads.mjs`，确认稳定版入口不受影响。要暂停官网分发，清空对应属性并更新静态站点。已分享链接须在对应发布平台另行管理；关闭注册或撤销资格是独立的服务端操作。
+
 ## 桌面下载双源（按需启用）
 
 ### 官网与更新清单的边缘部署

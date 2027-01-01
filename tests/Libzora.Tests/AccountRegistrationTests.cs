@@ -189,26 +189,33 @@ public sealed class AccountRegistrationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("invalid_registration_code", "注册验证码不正确")]
-    [InlineData("registration_expired", "注册验证已过期")]
-    [InlineData("OTP_EXPIRED", "注册验证已过期")]
-    [InlineData("email_rate_limited", "等待冷却")]
-    [InlineData("registration_pending_limit", "待验证的注册过多")]
-    [InlineData("registration_disabled", "注册暂未上线")]
-    [InlineData("registration_not_allowed", "受邀邮箱")]
-    [InlineData("registration_already_completed", "注册已完成")]
-    public async Task RegistrationErrorsUseTheCode_NotTheStatus(string code, string message)
+    [InlineData("invalid_registration_code", "注册验证码不正确", false)]
+    [InlineData("registration_expired", "注册验证已过期", true)]
+    [InlineData("OTP_EXPIRED", "注册验证已过期", true)]
+    [InlineData("email_rate_limited", "等待冷却", false)]
+    [InlineData("registration_pending_limit", "待验证的注册过多", false)]
+    [InlineData("registration_disabled", "注册暂未上线", false)]
+    [InlineData("registration_not_allowed", "当前仅开放受邀邮箱注册，请联系管理员。", true)]
+    [InlineData("beta_invitation_required", "此账号未获公测邀请。", true)]
+    [InlineData("beta_capacity_reached", "本轮测试名额已满，仍可使用本地阅读功能。", true)]
+    [InlineData("registration_already_completed", "注册已完成", true)]
+    public async Task RegistrationErrorsUseTheCode_NotTheStatus(string code, string message, bool endsRegistration)
     {
         var pending = await Begin(); _handler.NextRegistrationError = code;
         var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => _service.ConfirmRegistrationAsync(pending.RegistrationId, AccountHttpHandler.RegistrationCode));
         Assert.Contains(message, error.Message);
-        if (AccountApiException.EndsRegistration(code))
+        Assert.Equal(endsRegistration, AccountApiException.EndsRegistration(code));
+        if (endsRegistration)
         {
+            var rejection = Assert.IsType<AccountApiException>(error);
+            Assert.Equal(code, rejection.Code);
+            Assert.True(rejection.RegistrationEnded);
             Assert.Empty(Directory.EnumerateFiles(RegistrationFolder));
             var requests = _handler.RequestCount;
             await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ResendRegistrationAsync(pending.RegistrationId));
             Assert.Equal(requests, _handler.RequestCount);
         }
+        else Assert.Single(Directory.EnumerateFiles(RegistrationFolder));
         Assert.False((await _service.GetStatusAsync()).IsLoggedIn);
     }
 

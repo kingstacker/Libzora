@@ -8,6 +8,9 @@ namespace Libzora.Infrastructure;
 public sealed record BetaAccess(string BetaState, DateTimeOffset? BetaExpiresAt, DateTimeOffset? BetaExportUntil,
     int? TrialDays = null, DateTimeOffset? TrialExpiresAt = null)
 {
+    internal bool MaySync(DateTimeOffset now) =>
+        BetaState == "internal" || BetaState == "active" && BetaExpiresAt > now && BetaExpiresAt < BetaExportUntil;
+
     internal bool MayExport(DateTimeOffset now) =>
         BetaState is "active" or "read_only" && BetaExpiresAt < BetaExportUntil && BetaExportUntil > now;
 }
@@ -19,12 +22,16 @@ internal sealed partial class BetaAccessJsonContext : JsonSerializerContext;
 public sealed partial class AccountService
 {
     internal bool RequireInternalBetaForCloudSync { get; }
-    internal const string InternalBetaSyncRequirement = "iCloud 和官方云同步仅向内测账号开放。";
+    internal static string BetaSyncRequirement => UiText.Get("iCloud 和官方云同步需要有效的内测或公测资格。");
 
-    internal async Task<bool> HasInternalBetaCloudSyncAccessAsync(AccountChangeScope scope, CancellationToken token) =>
-        FullBeta && OfficialCloudProductConfigured && OfficialCloudUsesSandbox
-        && scope.Region == AccountRegion.International && scope.ServerUrl == OfficialCloudProductOrigin
-        && (await GetBetaAccessAsync(scope, token)).BetaState == "internal";
+    internal async Task<BetaAccess?> GetBetaCloudSyncAccessAsync(AccountChangeScope scope, CancellationToken token)
+    {
+        if (!FullBeta || !OfficialCloudProductConfigured || !OfficialCloudUsesSandbox
+            || scope.Region != AccountRegion.International || scope.ServerUrl != OfficialCloudProductOrigin)
+            return null;
+        var access = await GetBetaAccessAsync(scope, token);
+        return access.MaySync(_clock.GetUtcNow()) ? access : null;
+    }
 
     // Never derive a grant from the local clock, plan or an old server's 404.
     public async Task<BetaAccess> GetBetaAccessAsync(AccountChangeScope scope, CancellationToken token)
@@ -53,18 +60,9 @@ public sealed partial class AccountService
             {
                 result = new("expired", null, null);
             }
-            else if (IsSessionInvalidationFailure(response))
-            {
-                await _gate.WaitAsync(token);
-                try
-                {
-                    if (MatchesAccountScope(boundScope)) await InvalidateAsync(token);
-                }
-                finally { _gate.Release(); }
-                throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
-            }
             else
             {
+                await CheckReadSessionAsync(response, boundScope, token, checkAdmission: true);
                 if (!response.IsSuccessStatusCode) ThrowMemberApiFailure(response, AccountErrorContext.General);
                 var value = await ReadAsync(response, BetaAccessJsonContext.Default.BetaAccess, token, maximumBytes: 4096);
                 result = ParseBetaAccess(value);
@@ -87,6 +85,8 @@ public sealed partial class AccountService
         using var response = await SendControlAsync(request, token);
         if (response.StatusCode == HttpStatusCode.Forbidden && TryGetHeaderErrorCode(response) == "beta_expired")
             return new("expired", null, null);
+        if (BetaAdmissionDenial(response) is { } denial)
+            await InvalidateAsync(token, reason: denial);
         await EnsureMemberSuccessAsync(response, token);
         var value = await ReadAsync(response, BetaAccessJsonContext.Default.BetaAccess, token, maximumBytes: 4096);
         return ParseBetaAccess(value);

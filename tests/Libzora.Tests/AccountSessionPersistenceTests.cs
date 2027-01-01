@@ -299,19 +299,187 @@ public sealed partial class AccountSessionPersistenceTests : IDisposable
         Assert.Equal(corrupt, await File.ReadAllTextAsync(FilePath));
     }
 
-    [Fact]
-    public async Task StaleInvalidationDoesNotClearANewerLogin()
+    private static HttpClient AdmissionClient(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply) =>
+        new(new AsyncHandler(async request =>
+        {
+            var response = request.RequestUri!.AbsolutePath == "/api/accounts/full-beta"
+                ? new HttpResponseMessage(HttpStatusCode.NoContent) : await reply(request);
+            if (AccountServerEndpoints.IsFullBetaBuild) response.Headers.Add("X-Libzora-Full-Beta", "1");
+            return response;
+        }));
+
+    private static HttpResponseMessage Denied(string code, HttpStatusCode status = HttpStatusCode.Forbidden)
     {
-        using var firstHttp = new HttpClient(new Handler(request => Session(request)));
+        var response = new HttpResponseMessage(status);
+        response.Headers.Add("X-Libzora-Error", code);
+        return response;
+    }
+
+    [Theory]
+    [InlineData("beta_invitation_required", "此账号未获公测邀请。")]
+    [InlineData("beta_account_access_expired", "测试资格已到期，仍可使用本地阅读功能。")]
+    public async Task BetaAdmissionDenialClearsOnlyTheValidatedSavedSession(string code, string message)
+    {
+        using var http = AdmissionClient(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/accounts/login") return Task.FromResult(Session(request));
+            Assert.Equal("/api/accounts/session", request.RequestUri.AbsolutePath);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            return Task.FromResult(Denied(code));
+        });
+        using (var first = Create(http))
+            await first.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
+        using var accounts = Create(http);
+        var saved = await accounts.GetStatusAsync();
+        Assert.True(saved.IsLoggedIn);
+        var changes = new List<AccountStatus>();
+        var notices = new List<string>();
+        accounts.StatusChanged += (_, status) => changes.Add(status);
+        accounts.DeviceInvalidated += (_, args) => notices.Add(args.Message);
+
+        var result = await accounts.GetStatusAsync(validateSession: true);
+
+        Assert.False(result.IsLoggedIn);
+        Assert.True(result.SessionGeneration > saved.SessionGeneration);
+        Assert.Equal(result, Assert.Single(changes));
+        Assert.Equal(message, Assert.Single(notices));
+        using var restarted = Create(http);
+        Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelayedBetaDenialCannotClearAnotherAccountOrReusedTokenLogin(bool sameAccount)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var user = _user;
+        using var http = AdmissionClient(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/accounts/login") return Task.FromResult(Session(request, user));
+            started.TrySetResult();
+            return reply.Task;
+        });
+        using var accounts = Create(http);
+        var old = await accounts.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        var notices = 0;
+        accounts.DeviceInvalidated += (_, _) => notices++;
+        var refresh = accounts.GetStatusAsync(validateSession: true);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (!sameAccount) user = user with { Id = Guid.NewGuid(), Username = "another_reader" };
+        var current = await accounts.SignInAsync(AccountService.DefaultServerUrl, user.Username, "fixture-password");
+        Assert.True(current.SessionGeneration > old.SessionGeneration);
+        reply.SetResult(Denied("beta_account_access_expired"));
+
+        Assert.Equal(current, await refresh);
+        Assert.Equal(0, notices);
+        using var restarted = Create(http);
+        Assert.Equal(user, (await restarted.GetStatusAsync()).User);
+    }
+
+    [Theory]
+    [InlineData("beta_invitation_required", "此账号未获公测邀请。")]
+    [InlineData("beta_account_access_expired", "测试资格已到期，仍可使用本地阅读功能。")]
+    [InlineData("beta_capacity_reached", "本轮测试名额已满，仍可使用本地阅读功能。")]
+    [InlineData("registration_not_allowed", "当前仅开放受邀邮箱注册，请联系管理员。")]
+    public async Task RejectedLoginOrProfileChangePreservesCurrentSession(string code, string message)
+    {
+        var reject = false;
+        using var http = AdmissionClient(request => Task.FromResult(reject ? Denied(code) : Session(request)));
+        using var accounts = Create(http);
+        var saved = await accounts.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
+        reject = true;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            accounts.SignInAsync(AccountService.DefaultServerUrl, "another_reader", "fixture-password"));
+        Assert.Equal(message, error.Message);
+        Assert.Equal(saved, await accounts.GetStatusAsync());
+        var denied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            accounts.UpdateProfileAsync("another_reader", "fixture-password"));
+        Assert.Equal(message, denied.Message);
+        Assert.Equal(saved, await accounts.GetStatusAsync());
+        using var restarted = Create(http);
+        Assert.Equal(_user, (await restarted.GetStatusAsync()).User);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "beta_expired")]
+    [InlineData(HttpStatusCode.Forbidden, "beta_read_only")]
+    [InlineData(HttpStatusCode.Forbidden, "beta_capacity_reached")]
+    [InlineData(HttpStatusCode.Forbidden, "registration_not_allowed")]
+    [InlineData(HttpStatusCode.Forbidden, "membership_required")]
+    [InlineData(HttpStatusCode.TooManyRequests, "rate_limited")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "beta_invitation_required")]
+    [InlineData(HttpStatusCode.BadGateway, "beta_account_access_expired")]
+    [InlineData(HttpStatusCode.RequestTimeout, null)]
+    public async Task NonAdmissionFailuresKeepTheValidatedSession(HttpStatusCode status, string? code)
+    {
+        using var http = AdmissionClient(request => Task.FromResult(request.Headers.Authorization is null
+            ? Session(request) : code is null ? throw new HttpRequestException() : Denied(code, status)));
+        using var accounts = Create(http);
+        var saved = await accounts.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
+        var failure = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => accounts.GetStatusAsync(validateSession: true));
+        if (status == HttpStatusCode.TooManyRequests) Assert.Equal(code, Assert.IsType<AccountApiException>(failure).Code);
+        Assert.Equal(saved, await accounts.GetStatusAsync());
+        using var restarted = Create(http);
+        Assert.Equal(_user, (await restarted.GetStatusAsync()).User);
+    }
+
+    [Fact]
+    public async Task BetaAdmissionDenialInvalidatesOnDeviceCheckButNotMembershipSummary()
+    {
+        using var http = AdmissionClient(request => Task.FromResult(request.Headers.Authorization is null
+            ? Session(request) : Denied("beta_invitation_required")));
+        using var accounts = Create(http);
+        var saved = await accounts.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
+        var scope = new AccountChangeScope(_user.Id, saved.Region, saved.ServerUrl, saved.SessionGeneration);
+        var membership = new DeviceMembershipService(accounts);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => membership.ReadSummaryAsync(scope));
+        Assert.Equal(saved, await accounts.GetStatusAsync());
+        var error = await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => membership.RefreshAsync(expectedScope: scope));
+        Assert.Equal("此账号未获公测邀请。", error.Message);
+        Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
+        using var restarted = Create(http);
+        Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task CompiledFullBetaAccessDistinguishesExportExpiryFromAdmissionDenial()
+    {
+        if (!AccountServerEndpoints.IsFullBetaBuild) return;
+        var code = "beta_expired";
+        using var http = AdmissionClient(request => Task.FromResult(request.Headers.Authorization is null
+            ? Session(request) : Denied(code)));
+        using var accounts = new AccountService(_paths, _protector, http, dataRegion: AccountRegion.International,
+            officialCloudProduct: true, officialCloudProductSandbox: true);
+        var saved = await accounts.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
+        var scope = new AccountChangeScope(_user.Id, saved.Region, saved.ServerUrl, saved.SessionGeneration);
+        Assert.Equal("expired", (await accounts.GetBetaAccessAsync(scope, default)).BetaState);
+        Assert.Equal(saved, await accounts.GetStatusAsync());
+        code = "beta_account_access_expired";
+        var error = await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => accounts.GetBetaAccessAsync(scope, default));
+        Assert.Equal("测试资格已到期，仍可使用本地阅读功能。", error.Message);
+        Assert.False((await accounts.GetStatusAsync()).IsLoggedIn);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("beta_invitation_required")]
+    [InlineData("beta_account_access_expired")]
+    public async Task StaleInvalidationDoesNotClearANewerLogin(string? code)
+    {
+        using var firstHttp = AdmissionClient(request => Task.FromResult(Session(request)));
         using var first = Create(firstHttp);
         await first.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
-        using var staleHttp = new HttpClient(new Handler(_ => new(HttpStatusCode.Unauthorized)));
+        using var staleHttp = AdmissionClient(_ => Task.FromResult(code is null
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized) : Denied(code)));
         using var stale = Create(staleHttp);
-        await stale.GetStatusAsync();
+        Assert.True((await stale.GetStatusAsync()).IsLoggedIn);
         await first.SignInAsync(AccountService.DefaultServerUrl, _user.Username, "fixture-password");
-        var latest = await File.ReadAllBytesAsync(FilePath);
+        var path = AccountServerEndpoints.IsFullBetaBuild ? Path.Combine(_paths.Data, AccountRegionPaths.FullBetaSessionFile) : FilePath;
+        var latest = await File.ReadAllBytesAsync(path);
         Assert.False((await stale.GetStatusAsync(validateSession: true)).IsLoggedIn);
-        Assert.Equal(latest, await File.ReadAllBytesAsync(FilePath));
+        Assert.Equal(latest, await File.ReadAllBytesAsync(path));
         using var restarted = Create(firstHttp);
         Assert.True((await restarted.GetStatusAsync()).IsLoggedIn);
     }

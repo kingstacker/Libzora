@@ -213,13 +213,13 @@ public sealed partial class SettingsTests
             {
                 version = 1,
                 plan = "trial",
-                quotaBytes = 500_000_000L,
+                quotaBytes = 1_000_000_000L,
                 usedBytes = 50_000_000L,
                 pendingBytes = 0L,
                 expiresAt = now.AddDays(14),
                 hasHistory = true,
                 trialEnabled = true,
-                trialOfferQuotaBytes = 500_000_000L
+                trialOfferQuotaBytes = 1_000_000_000L
             }
         };
         using var http = new HttpClient(combined);
@@ -232,7 +232,7 @@ public sealed partial class SettingsTests
         await accounts.SignInAsync(AccountServerEndpoints.AppleStoreKitSandboxServerUrl,
             membershipHandler.User.Username, MembershipHttpHandler.Password);
 
-        var currentBeta = new BetaAccess("unclaimed", null, null, TrialDays: 14);
+        var currentBeta = new BetaAccess("internal", null, null, TrialDays: 14);
         var restartRequested = false;
         var page = new AccountCenterView(
             accounts,
@@ -255,10 +255,21 @@ public sealed partial class SettingsTests
             Assert.False(Get<Border>("ExpiryNoticeBorder").IsVisible);
             Assert.True(Get<StackPanel>("OfficialCloudQuotaPanel").IsVisible);
             Assert.Equal("50 MB", Get<TextBlock>("OfficialCloudUsedText").Text);
-            Assert.Equal("450 MB", Get<TextBlock>("OfficialCloudRemainingText").Text);
+            Assert.Equal("950 MB", Get<TextBlock>("OfficialCloudRemainingText").Text);
             Assert.Equal(UiText.Get("领取 {0} 天免费试用", 14), Get<Button>("OfficialCloudBetaTrialButton").Content);
             Assert.False(Get<Button>("OfficialCloudBetaExportButton").IsVisible);
+
+            // An invitation advertises 5 GB, but does not grant actual capacity before the claim.
+            currentBeta = new BetaAccess("unclaimed", null, null, TrialDays: 14);
+            combined.OfficialCloudReply = new
+            {
+                version = 1, betaState = "unclaimed", quotaBytes = 0L, usedBytes = 0L, pendingBytes = 0L,
+                hasHistory = false, trialEnabled = true, trialOfferQuotaBytes = 5_000_000_000L
+            };
+            Get<Button>("MembershipRefreshButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await page.RefreshAsync();
+            await Until(() => !Get<StackPanel>("OfficialCloudQuotaPanel").IsVisible
+                && Get<Button>("OfficialCloudBetaTrialButton").IsVisible);
 
             // Mismatched trial days between membership and beta-access must hide the claim button.
             currentBeta = new BetaAccess("unclaimed", null, null, TrialDays: 7);

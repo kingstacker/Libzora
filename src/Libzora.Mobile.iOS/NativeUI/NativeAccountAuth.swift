@@ -7,9 +7,11 @@ struct NativeAccountAuthView: View {
     @ObservedObject var store: NativeStore
     let serverUrl: String
     let loading: Bool
+    let fullBeta: Bool
     var loadError = ""
     var showDeletionProgress: (() -> Void)?
 
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var register = false
     @State private var username = ""
@@ -45,6 +47,9 @@ struct NativeAccountAuthView: View {
     private var region: Int { store.account?.region ?? NativeAccountRegionPolicy.internationalRegion }
     private var accountAvailable: Bool { store.account != nil && store.isAccountAvailable(for: region) }
     private var registrationAvailable: Bool { store.isRegistrationAvailable(for: region) }
+    private var showInvitationNotice: Bool {
+        fullBeta && !resetMode && store.account?.region == NativeAccountRegionPolicy.internationalRegion
+    }
     private var displayStatus: String {
         guard !busy else { return "" }
         return status.isEmpty ? loadError : status
@@ -68,7 +73,7 @@ struct NativeAccountAuthView: View {
                     .opacity(accountAvailable ? 1 : 0.55)
                     .padding(.top, 18)
                 secondaryAction
-                    .padding(.top, 10)
+                    .padding(.top, showInvitationNotice ? 0 : 10)
                 if register && !registrationAvailable {
                     Text(L("注册暂未上线") + "\n" + L("本地阅读和备份免费。试用期内与永久买断享有相同的多端同步功能。"))
                         .font(NativeTheme.font(12.5, relativeTo: .caption))
@@ -88,12 +93,21 @@ struct NativeAccountAuthView: View {
                         .padding(.top, 12)
                 }
                 primaryButton
-                    .padding(.top, 18)
+                    .padding(.top, showInvitationNotice ? 6 : 18)
                 if NativeAppleSignInCoordinator.available && !resetMode && accountAvailable && (!register || registrationAvailable) {
-                    orDivider
-                        .padding(.top, 20)
+                    if showInvitationNotice {
+                        Text(L("使用 Apple 隐藏邮箱注册时，转发地址须与受邀邮箱一致。建议先用受邀邮箱注册，再绑定 Apple ID。"))
+                            .font(NativeTheme.font(12.5, relativeTo: .caption))
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("account.apple.invitation")
+                            .padding(.top, 16)
+                    } else {
+                        orDivider.padding(.top, 20)
+                    }
                     appleButton
-                        .padding(.top, 16)
+                        .padding(.top, showInvitationNotice ? 10 : 16)
                 }
                 if let showDeletionProgress, !register, !resetMode {
                     Button(L("注销进度"), action: showDeletionProgress)
@@ -184,6 +198,7 @@ struct NativeAccountAuthView: View {
 
     private var subtitle: String {
         if resetMode { return L("输入发送到注册邮箱的验证码，然后设置新密码。") }
+        if showInvitationNotice { return L("账号仅向受邀用户开放，无需登录即可本地阅读。") }
         return register ? L("创建账号，开启阅读之旅") : L("登录你的个人数字书库")
     }
 
@@ -333,6 +348,17 @@ struct NativeAccountAuthView: View {
                 .buttonStyle(.plain)
                 .disabled(busy || loading || !accountAvailable || blockedUntil > registrationNow)
                 .accessibilityIdentifier("account.reset.resend")
+            } else if showInvitationNotice {
+                Button { dismiss() } label: {
+                    Text(L("以访客身份返回"))
+                        .font(NativeTheme.font(13, relativeTo: .subheadline).weight(.medium))
+                        .foregroundStyle(NativeTheme.ink)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityIdentifier("account.guest.back")
             }
             Spacer(minLength: 0)
             if resetMode {
@@ -574,7 +600,7 @@ struct NativeAccountAuthView: View {
 
     private func handleRegistrationFailure(_ error: Error) {
         if let code = (error as? NativeFailure)?.code,
-           ["registration_expired", "OTP_EXPIRED", "registration_already_completed"].contains(code) {
+           NativeRegistrationPolicy.endsRegistration(code) {
             registration.clear()
             registrationCode = ""
         }

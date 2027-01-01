@@ -18,6 +18,8 @@ public sealed partial class AccountService
 
         using var request = Request(HttpMethod.Get, _serverUrl, "session", canonical.Token);
         using var response = await SendAsync(request, CancellationToken.None);
+        if (BetaAdmissionDenial(response) is { } denial)
+            await InvalidateAsync(CancellationToken.None, reason: denial);
         await EnsureAccountChangeSuccessAsync(response, CancellationToken.None);
         var (info, hasAvatarField) = await ReadWithAvatarPresenceAsync(response, AccountJsonContext.Default.AccountSessionInfo, CancellationToken.None);
         if (info.Region != _region || info.User?.Id != submitted.User.Id || !AccountValidation.IsUsername(info.User.Username)

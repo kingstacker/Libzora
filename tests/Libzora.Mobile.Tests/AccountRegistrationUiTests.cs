@@ -57,6 +57,8 @@ public sealed partial class AccountAndReadingDataTests
     [InlineData("registration_pending_limit", "待验证的注册过多")]
     [InlineData("registration_disabled", "注册暂未上线")]
     [InlineData("registration_not_allowed", "受邀邮箱")]
+    [InlineData("beta_invitation_required", "未获公测邀请")]
+    [InlineData("beta_capacity_reached", "测试名额已满")]
     [InlineData("registration_already_completed", "注册已完成")]
     public Task PendingRegistrationOnlyLogsInAfterConfirmAndSupportsEditingAndCooldown(string errorCode, string message) => session.Session.Dispatch(async () =>
     {

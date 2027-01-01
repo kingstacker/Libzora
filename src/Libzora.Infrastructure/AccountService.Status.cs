@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Libzora.Core;
@@ -65,6 +66,30 @@ public sealed partial class AccountService
         else _ = Status();
     }
 
+    // Only checks of an existing session, its device or its beta access can revoke
+    // admission. A rejected sign-in or feature request does not establish that.
+    private static string? BetaAdmissionDenial(HttpResponseMessage response)
+    {
+        if (response.StatusCode != HttpStatusCode.Forbidden
+            || !response.Headers.TryGetValues("X-Libzora-Error", out var codes) || codes.ToArray() is not [var code])
+            return null;
+        return code is "beta_invitation_required" or "beta_account_access_expired" ? ApiMessage(code) : null;
+    }
+
+    private async Task CheckReadSessionAsync(HttpResponseMessage response, AccountChangeScope scope,
+        CancellationToken token, bool checkAdmission)
+    {
+        var denial = checkAdmission ? BetaAdmissionDenial(response) : null;
+        if (denial is null && !IsSessionInvalidationFailure(response)) return;
+        await _gate.WaitAsync(token);
+        try
+        {
+            if (MatchesAccountScope(scope)) await InvalidateAsync(token, reason: denial);
+        }
+        finally { _gate.Release(); }
+        throw new DeviceFeatureRequiredException(denial ?? "此设备已退出登录或账号已失效，请重新登录。");
+    }
+
     public async Task<AccountStatus> GetStatusAsync(bool validateSession = false, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -93,7 +118,8 @@ public sealed partial class AccountService
         using (request)
         using (var response = await SendControlWithoutCaptchaAsync(request, cancellationToken))
         {
-            var invalidated = IsSessionInvalidationFailure(response);
+            var admissionDenial = BetaAdmissionDenial(response);
+            var invalidated = admissionDenial is not null || IsSessionInvalidationFailure(response);
             AccountSessionInfo? info = null;
             var hasAvatarField = false;
             if (!invalidated)
@@ -108,7 +134,7 @@ public sealed partial class AccountService
             try
             {
                 if (!MatchesAccountScope(scope)) return Status();
-                if (invalidated) await InvalidateAsync(cancellationToken);
+                if (invalidated) await InvalidateAsync(cancellationToken, reason: admissionDenial);
                 else
                 {
                     var canonicalUser = hasAvatarField

@@ -55,6 +55,22 @@ struct NativeSpeechCacheStart: Decodable {
     let startedJobId: String?
 }
 
+/// Shared by the player's ring and the sheet. The final manifest must be
+/// published before the batch can be considered complete.
+struct NativeSpeechCacheMeter {
+    let fraction: Double?
+
+    init(_ audioFraction: Double?) {
+        guard let value = audioFraction, value.isFinite else { fraction = nil; return }
+        fraction = min(0.99, max(0, value))
+    }
+
+    var label: String {
+        guard let fraction else { return L("准备中") }
+        return "\(Int((fraction * 100).rounded(.down)))%"
+    }
+}
+
 struct NativeSpeechCacheJob: Decodable, Equatable {
     let running: Bool
     let completed: Int
@@ -62,9 +78,12 @@ struct NativeSpeechCacheJob: Decodable, Equatable {
     let jobId: String?
     let error: String?
     let cancelled: Bool
+    var audioFraction: Double? = nil
+    var meter: NativeSpeechCacheMeter { NativeSpeechCacheMeter(audioFraction) }
 
     var status: String {
-        total > 0 ? L("正在缓存：{0} / {1} 章", completed, total) : L("正在准备章节缓存…")
+        guard total > 0, meter.fraction != nil else { return L("正在准备章节缓存…") }
+        return meter.label + " · " + L("正在缓存：{0} / {1} 章", completed, total)
     }
 
     enum Outcome { case running, completed, failed, ignored }
@@ -84,6 +103,7 @@ struct NativeSpeechCacheProgress: Decodable, Equatable {
     let workingChapterId: Int?
     let error: String?
     let chapters: [NativeSpeechCacheChapter]
+    var audioFraction: Double? = nil
 }
 
 struct NativeSpeechCacheStatus: Decodable {
@@ -107,6 +127,8 @@ struct NativeSpeechCacheStatus: Decodable {
     var total: Int
     var error: String?
     let notice: String?
+    var audioFraction: Double? = nil
+    var meter: NativeSpeechCacheMeter { NativeSpeechCacheMeter(audioFraction) }
 
     var limit: Int { max(0, maxChapters ?? chapters.count) }
     var hasAudio: Bool { (cachedBytes ?? 0) > 0 || chapters.contains(where: \.cached) }
@@ -118,6 +140,7 @@ struct NativeSpeechCacheStatus: Decodable {
         workingChapterId = progress.workingChapterId
         completed = progress.completed
         total = progress.total
+        audioFraction = progress.audioFraction
         error = progress.error
         let updates = Dictionary(progress.chapters.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for index in chapters.indices {
@@ -221,14 +244,19 @@ enum NativeSpeechCachePreview {
         let current = batch.compactMap { entries[$0] }
         let completed = current.filter(\.cached).count
         let error = current.compactMap(\.error).first
+        let fraction: Double? = running && !current.isEmpty ? current.reduce(0.0) { sum, row in
+            sum + Double(row.completedParagraphs) / Double(max(1, row.totalParagraphs))
+        } / Double(current.count) : nil
         if command == "reader.speechCacheJob" {
             return NativeSpeechCacheJob(running: running, completed: completed, total: batch.count,
-                                        jobId: jobId, error: error, cancelled: current.contains { $0.state == "cancelled" })
+                                        jobId: jobId, error: error, cancelled: current.contains { $0.state == "cancelled" },
+                                        audioFraction: fraction)
         }
         let working = running ? batch.first : nil
         if command == "reader.speechCacheProgress" {
             return NativeSpeechCacheProgress(configurationId: configuration, running: running, completed: completed,
-                                             total: batch.count, workingChapterId: working, error: error, chapters: current)
+                                             total: batch.count, workingChapterId: working, error: error, chapters: current,
+                                             audioFraction: fraction)
         }
         return NativeSpeechCacheStatus(
             available: true, canStart: !running, canSelect: !running, requiresStop: playing,
@@ -236,7 +264,7 @@ enum NativeSpeechCachePreview {
             workingChapterId: working, playbackActive: playing, maxChapters: 2, configurationId: configuration,
             engineName: "Fish Audio", modelName: "S2 Pro", voiceName: "Fixture Voice",
             chapters: (0..<4).map { entries[$0] ?? entry($0, cached.contains($0) ? "completed" : "idle") },
-            running: running, completed: completed, total: batch.count, error: error, notice: nil)
+            running: running, completed: completed, total: batch.count, error: error, notice: nil, audioFraction: fraction)
     }
 }
 #endif

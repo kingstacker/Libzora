@@ -127,6 +127,7 @@ public sealed class ReaderSpeechCacheTests(MobileUiSession session)
             var running = State(reader);
             Assert.True(running.Running);
             Assert.Equal(0, running.WorkingChapterId);
+            Assert.Equal(0.5, running.AudioFraction); // 2 of 4 audio segments but only 1 of 3 chapters.
             Assert.Equal(("completed", true, 1, 1), Progress(running.Chapters[0]));
             Assert.Equal(("caching", false, 1, 2), Progress(running.Chapters[1]));
             Assert.Equal("queued", running.Chapters[2].State);
@@ -134,6 +135,7 @@ public sealed class ReaderSpeechCacheTests(MobileUiSession session)
             var differentVoice = reader.NativeGetSpeechCacheState(settings, Provider, Configuration);
             Assert.True(differentVoice.Running);
             Assert.Null(differentVoice.JobId);
+            Assert.Null(differentVoice.AudioFraction);
             Assert.Empty(differentVoice.Chapters);
             var differentRevision = reader.NativeGetSpeechCacheState(Settings, Provider, "different-revision");
             Assert.Null(differentRevision.JobId);
@@ -143,6 +145,7 @@ public sealed class ReaderSpeechCacheTests(MobileUiSession session)
             reader.NativeCancelSpeechCache();
             var stopped = await FinishedAsync(reader);
             Assert.Equal(id, stopped.JobId);
+            Assert.Null(stopped.AudioFraction);
             Assert.True(stopped.Cancelled);
             Assert.Null(stopped.Error);
             Assert.Equal(1, stopped.Completed);

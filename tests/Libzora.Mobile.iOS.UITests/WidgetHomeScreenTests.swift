@@ -133,7 +133,7 @@ final class WidgetHomeScreenTests: XCTestCase {
         let first = app.staticTexts["第一章"]
         XCTAssertTrue(first.waitForExistence(timeout: 40))
         func tab(_ name: String) -> XCUIElement {
-            app.buttons.matching(NSPredicate(format: "identifier == 'reader.pageTab.jump' AND label == %@", name)).firstMatch
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'reader.pageTab.' AND label == %@", name)).firstMatch
         }
         let start = tab("贴01"), end = tab("贴18")
         XCTAssertTrue(start.waitForExistence(timeout: 10))
@@ -144,7 +144,16 @@ final class WidgetHomeScreenTests: XCTestCase {
         XCTAssertTrue(position.waitForExistence(timeout: 10))
         // Wait for smart mode to retract. Start on the strip, then in the small
         // inset just inside the reading margin. Neither drag may go to the book.
-        RunLoop.current.run(until: Date().addingTimeInterval(4.5))
+        XCTAssertTrue(waitUntil { start.identifier == "reader.pageTab.expand" })
+        let toolbar = app.otherElements["reader.topToolbar"]
+        let center = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
+        XCTAssertEqual(start.identifier, "reader.pageTab.expand", "Showing the toolbar must not expand the rail")
+        center.tap()
+        XCTAssertTrue(toolbar.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(start.identifier, "reader.pageTab.expand")
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
         let initialPosition = position.label
         let targetY = tab("贴05").frame.midY - window.frame.minY
         for inset: CGFloat in [3, 26] {
@@ -162,6 +171,11 @@ final class WidgetHomeScreenTests: XCTestCase {
         }
         XCTAssertTrue(end.exists && end.isHittable)
         XCTAssertTrue(first.exists, "Sliding the rail must not move the reader")
+        XCTAssertEqual(end.identifier, "reader.pageTab.expand", "Scrolling must not expand the rail")
+        end.tap()
+        XCTAssertTrue(waitUntil { end.identifier == "reader.pageTab.jump" })
+        XCTAssertTrue(first.exists, "The first tap only reveals the titles")
+        XCTAssertEqual(position.label, initialPosition)
         end.tap()
         XCTAssertTrue(app.staticTexts["第二章"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.textFields["reader.pageTab.title"].exists)

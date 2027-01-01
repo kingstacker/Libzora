@@ -26,6 +26,12 @@ struct NativeSpeechCacheProgressTests {
         precondition(outcome(1, 1, running: true) == .running)
         precondition(outcome(0, 0) == .ignored && outcome(1, 1, cancelled: true) == .ignored)
         precondition(outcome(1, 2) == .failed && outcome(1, 1, error: "failed") == .failed)
+        let partial = try decoder.decode(NativeSpeechCacheJob.self, from: Data(
+            #"{"jobId":"new","running":true,"completed":0,"total":1,"cancelled":false,"audioFraction":0.375}"#.utf8))
+        precondition(partial.meter.fraction == 0.375 && partial.meter.label == "37%")
+        precondition(partial.status.contains("37%") && partial.outcome(for: id) == .running)
+        precondition(NativeSpeechCacheMeter(nil).fraction == nil && NativeSpeechCacheMeter(.nan).fraction == nil)
+        precondition(NativeSpeechCacheMeter(-1).label == "0%" && NativeSpeechCacheMeter(1).label == "99%")
         let full = #"""
         {"available":true,"engineName":"system","modelName":"","voiceName":"fixture",
          "configurationId":"A","running":true,"completed":0,"total":2,
@@ -38,13 +44,14 @@ struct NativeSpeechCacheProgressTests {
         precondition(status.chapters.filter(\.inCacheList).map(\.id) == [0, 2, 3])
         precondition(status.chapters[0].stateTitle == "已完成" && status.chapters[0].paragraphProgress == nil)
         let progress = #"""
-        {"configurationId":"A","running":true,"completed":0,"total":2,"workingChapterId":2,
+        {"configurationId":"A","running":true,"completed":0,"total":2,"workingChapterId":2,"audioFraction":0.125,
          "chapters":[{"id":3,"title":"Two","cached":false,"state":"queued"},
                      {"id":2,"title":"One","cached":false,"state":"caching","completedParagraphs":2,"totalParagraphs":8}]}
         """#
         let update = try decoder.decode(NativeSpeechCacheProgress.self, from: Data(progress.utf8))
         status.mergeRunningBatch(update)
         precondition(status.chapters.map(\.id) == [0, 2, 3, 4] && status.workingChapterId == 2)
+        precondition(status.meter.fraction == 0.125 && status.meter.label == "12%")
         let row = status.chapters[1]
         precondition(row.active && !row.retryable && row.paragraphProgress == "已缓存 2 / 8 段 · 25%")
         let failure = NativeSpeechCacheChapter(id: 2, title: "One", cached: false, state: "failed",
@@ -55,7 +62,7 @@ struct NativeSpeechCacheProgressTests {
             // A changed voice or completed job requires a new full snapshot, not a stale patch.
             status.mergeRunningBatch(NativeSpeechCacheProgress(configurationId: configuration, running: running,
                 completed: 1, total: 2, workingChapterId: nil, error: nil, chapters: [failure]))
-            precondition(status.chapters[1] == row && status.completed == 0)
+            precondition(status.chapters[1] == row && status.completed == 0 && status.meter.fraction == 0.125)
         }
         print("Native speech cache progress and batch isolation passed")
     }

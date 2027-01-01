@@ -6,6 +6,8 @@ final class NativePageTabStream: ObservableObject {
     @Published private(set) var tabs: [NativePageTab] = []
     @Published var currentIDs: Set<String> = []
     @Published var scrollTarget: String?
+    // A timer cancellation (toolbar, drag, layout change) must never open the rail.
+    @Published var smartCollapsed = false
     @Published private(set) var activityRevision = 0
 
     func recordActivity() { activityRevision &+= 1 }
@@ -21,6 +23,7 @@ final class NativePageTabStream: ObservableObject {
         tabs = []
         currentIDs = []
         scrollTarget = nil
+        smartCollapsed = false
     }
 }
 
@@ -44,35 +47,38 @@ struct NativeReaderPageTabs: View {
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @State private var touching = false
     @State private var scrolling = false
-    @State private var collapsedAt: NativePageTabAutoCollapse?
 
     var body: some View {
-        let countdown = NativePageTabAutoCollapse(mode: mode, chrome: chrome, touching: touching,
+        let countdown = stream.smartCollapsed ? nil : NativePageTabAutoCollapse(mode: mode, chrome: chrome, touching: touching,
             scrolling: scrolling, assisted: voiceOver || switchControl, revision: stream.activityRevision, margin: margin)
         GeometryReader { geometry in
             if let layout = NativePageTabLayout(count: stream.tabs.count, in: geometry.size,
-                    mode: mode, collapsed: countdown != nil && collapsedAt == countdown,
+                    mode: mode, collapsed: stream.smartCollapsed,
                     margin: margin, top: top, bottom: bottom) {
                 NativePageTabOverlay(tabs: stream.tabs, currentIDs: stream.currentIDs, layout: layout, scrollTarget: $stream.scrollTarget,
                     onInteraction: { active in
                         touching = active
                         // A fast tap can begin and end within a single render pass.
                         if !active { stream.recordActivity() }
-                    }, onJump: onJump, onEdit: onEdit)
+                    }, onJump: { tab in
+                        if layout.tapExpands {
+                            stream.smartCollapsed = false
+                        } else {
+                            onJump(tab)
+                        }
+                    }, onEdit: onEdit)
                     .modifier(PageTabScrollObserver(scrolling: $scrolling))
                     .position(x: layout.frame.maxX - layout.hitWidth / 2, y: layout.frame.midY)
                     .task(id: countdown) {
-                        collapsedAt = nil
                         guard let countdown else { return }
                         do { try await Task.sleep(nanoseconds: countdown.delayNanoseconds) }
                         catch { return }
                         guard !Task.isCancelled else { return }
-                        collapsedAt = countdown
+                        stream.smartCollapsed = true
                     }
                     .onDisappear {
                         touching = false
                         scrolling = false
-                        collapsedAt = nil
                     }
             }
         }

@@ -40,6 +40,7 @@ struct NativePageTabLayout {
     let rowHeight: CGFloat
     let paperWidth: CGFloat
     let showsTitle: Bool
+    let tapExpands: Bool
     private let markerWidth: CGFloat
     var hitWidth: CGFloat { frame.width }
     func tipWidth(current: Bool) -> CGFloat {
@@ -85,7 +86,8 @@ struct NativePageTabLayout {
         // Automatic mode retracts only the paper. Keep the scroll view and
         // touch targets stationary when a finger lands on a narrow strip.
         let titleWidth = min(34, max(Self.minimumTitleWidth, margin - 2))
-        showsTitle = mode != 2 && !(mode == 0 && collapsed)
+        tapExpands = mode == 0 && collapsed
+        showsTitle = mode != 2 && !tapExpands
         // Fit the strip and its current-page marker inside the gutter together.
         let stripWidth = min(20, max(0, margin - 4))
         paperWidth = min(size.width, showsTitle ? titleWidth : stripWidth * 0.6)

@@ -66,11 +66,13 @@ public sealed partial class TtsService
     /// Generate chapter-level audio with the same segment identity and queue as playback.
     /// Each completed chapter is published atomically, independently of later chapters.
     /// Paragraph progress reports the original zero-based document index, ready count and
-    /// total. Only the chapter callback counts successfully published manifests.
+    /// total. Segment progress covers the whole batch, including cache hits and
+    /// repeated occurrences. Only the chapter callback counts published manifests.
     /// </summary>
     public async Task PrepareOfflineChaptersAsync(IReadOnlyList<ReaderTtsDocument> documents,
         TtsSettings settings, Action<int>? progress = null, CancellationToken cancellationToken = default,
-        Func<CancellationToken, Task>? beforeSynthesis = null, Action<int, int, int>? paragraphProgress = null)
+        Func<CancellationToken, Task>? beforeSynthesis = null, Action<int, int, int>? paragraphProgress = null,
+        Action<int, int>? segmentProgress = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_engine is null || _queue is null)
@@ -93,6 +95,9 @@ public sealed partial class TtsService
             cancellationToken.ThrowIfCancellationRequested();
             return (Document: document, Segments: BuildOfflineChapterSegments(document, normalized, enforceLimit: true));
         }).ToArray();
+        var totalSegments = plans.Sum(plan => plan.Segments.Count);
+        var completedSegments = 0;
+        segmentProgress?.Invoke(0, totalSegments);
         var completedChapters = 0;
         for (int i = 0; i < plans.Length; i++)
         {
@@ -136,6 +141,8 @@ public sealed partial class TtsService
                         if (totalBytes > Math.Min(OfflineMaximumBatchBytes, _cache.MaximumBytes / 2))
                             throw new InvalidOperationException("本次音频缓存已达容量上限，请分批缓存。");
                     }
+                    completedSegments++;
+                    segmentProgress?.Invoke(completedSegments, totalSegments);
                     // Repeated text reuses a pinned file, but each occurrence still
                     // contributes to the paragraphs at its own source position.
                     while (completedParagraphs < lastSegments.Count && lastSegments[completedParagraphs] == segmentIndex)

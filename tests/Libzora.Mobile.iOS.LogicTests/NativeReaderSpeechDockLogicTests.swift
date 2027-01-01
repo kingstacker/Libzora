@@ -26,9 +26,6 @@ struct NativeReaderSpeechDockLogicTests {
         precondition(Formatting.adjustedProgress(98, delta: 5) == 100)
         precondition(Formatting.adjustedProgress(2, delta: -5) == 0)
         precondition(Formatting.adjustedProgress(40, delta: 5) == 45)
-        precondition(Formatting.cacheFraction(completed: 2, total: 5) == 0.4)
-        precondition(Formatting.cacheFraction(completed: 3, total: 0) == 0)
-        precondition(Formatting.cacheFraction(completed: 7, total: 5) == 1)
         print("Native reader speech docking policy passed")
     }
 }

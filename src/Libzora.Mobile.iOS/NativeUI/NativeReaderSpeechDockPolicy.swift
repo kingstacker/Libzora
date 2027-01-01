@@ -41,9 +41,4 @@ enum NativeReaderSpeechFormatting {
         guard current.isFinite, delta.isFinite else { return 0 }
         return min(100, max(0, current + delta))
     }
-
-    static func cacheFraction(completed: Int, total: Int) -> Double {
-        guard total > 0 else { return 0 }
-        return min(1, max(0, Double(completed) / Double(total)))
-    }
 }

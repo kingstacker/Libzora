@@ -253,6 +253,7 @@ public sealed class TtsOfflineChapterCacheTests
             var second = Document("b", "Alpha\u2029Beta\r\n--\nGamma");
             var events = new List<string>();
             var requests = new List<int>();
+            var segments = new List<(int Ready, int Total)>();
             Task Prepare() => service.PrepareOfflineChaptersAsync([first, second], settings, completed =>
             {
                 Assert.True(TtsService.IsOfflineChapterPrepared(cache, "book", completed == 1 ? "a" : "b", settings, speech.Id));
@@ -261,17 +262,21 @@ public sealed class TtsOfflineChapterCacheTests
             {
                 events.Add($"{index}:{ready}/{total}");
                 requests.Add(speech.Options.Count);
-            });
+            }, segmentProgress: (ready, total) => segments.Add((ready, total)));
 
             await Prepare();
             string[] expected = ["0:0/2", "0:1/2", "0:2/2", "ready:1", "1:0/3", "1:1/3", "1:2/3", "1:3/3", "ready:2"];
             Assert.Equal(expected, events);
             Assert.Equal([0, 2, 2, 2, 3, 3, 4], requests);
+            (int, int)[] expectedSegments = [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)];
+            Assert.Equal(expectedSegments, segments);
+            segments.Clear();
             events.Clear();
             requests.Clear();
             await Prepare();
             Assert.Equal(expected, events);
             Assert.All(requests, count => Assert.Equal(4, count));
+            Assert.Equal(expectedSegments, segments);
         }
         finally { TestHelpers.TryDelete(root); }
     }

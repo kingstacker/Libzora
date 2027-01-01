@@ -124,7 +124,11 @@ public partial class MainWindow
             if (adding) { tabs.Add(updated); return; }
             var index = tabs.FindIndex(t => t.Id == tab.Id);
             if (index < 0) throw new InvalidOperationException();
-            if (result.Value) tabs[index] = updated;
+            if (result.Value) tabs[index] = tabs[index] with
+            {
+                Title = updated.Title == tab.Title ? tabs[index].Title : updated.Title,
+                Color = updated.Color == tab.Color ? tabs[index].Color : updated.Color
+            };
             else tabs.RemoveAt(index);
         }, adding ? tab.Id : null);
     }

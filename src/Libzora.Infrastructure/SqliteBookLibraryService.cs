@@ -188,6 +188,7 @@ public sealed partial class SqliteBookLibraryService : IBookLibraryService
         }
         await EnsureSummaryCacheVersionsAsync(connection, cancellationToken);
         await EnsureDefaultCollectionAsync(connection, cancellationToken);
+        await ReaderDataService.InitializePageTabsAsync(_paths, connection, cancellationToken);
         await ReaderAnnotationCascade.EnsureAsync(connection, cancellationToken);
         await ReaderReadingHistory.EnsureAsync(connection, cancellationToken);
         await RecoverPendingPurgeStagingAsync(connection, cancellationToken);

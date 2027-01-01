@@ -79,6 +79,7 @@ public sealed partial class S3SyncIntegrationTests
         await using var a = await Device.CreateAsync(bucket);
         var book = await a.AddBookAsync();
         await a.SetCoverAsync(book.BookId, "purged-cover", DateTimeOffset.UtcNow);
+        await a.Reader.UpdatePageTabsAsync(book.BookId, book.FileId, rows => rows.Add(NewTab("retained tab")));
         await a.Reader.SaveAnnotationAsync(new ReaderAnnotation
         {
             Id = Guid.NewGuid(), BookId = book.BookId, BookFileId = book.FileId,
@@ -96,6 +97,7 @@ public sealed partial class S3SyncIntegrationTests
         {
             Assert.Equal(0, await device.BookCountAsync());
             Assert.Equal(deleteNotes ? 0 : 1, await device.ScalarAsync("SELECT COUNT(*) FROM ReaderAnnotations;"));
+            Assert.Equal(deleteNotes ? 0 : 1, await device.ScalarAsync("SELECT COUNT(*) FROM ReaderPageTabs;"));
         }
         if (!deleteNotes)
         {

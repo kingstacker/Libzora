@@ -30,6 +30,8 @@ public sealed partial class S3SyncService
             r => CompositeKey(r.CollectionId, r.BookId), r => r.AddedAt, r => [VersionKey("collection-item", CompositeKey(r.CollectionId, r.BookId)), VersionKey("collection", r.CollectionId), VersionKey("book", r.BookId)], r => null),
         Register<S3SyncAnnotation>(nameof(S3SyncSnapshot.Annotations), "annotation", s => s.Annotations,
             r => r.Id.ToString("N"), r => r.UpdatedAt, r => [VersionKey("annotation", r.Id)], r => null),
+        Register<S3SyncAnnotation>(nameof(S3SyncSnapshot.PageTabs), "page-tab", s => s.PageTabs ?? [],
+            r => r.Id.ToString("N"), r => r.UpdatedAt, r => [VersionKey("page-tab", r.Id)], r => null),
         Register<S3SyncBookReflection>(nameof(S3SyncSnapshot.BookReflections), "reflection", s => s.BookReflections,
             r => r.BookId.ToString("N"), r => r.UpdatedAt, r => [VersionKey("reflection", r.BookId), VersionKey("book", r.BookId)], r => null),
         Register<S3SyncProgress>(nameof(S3SyncSnapshot.Progress), "progress", s => s.Progress,

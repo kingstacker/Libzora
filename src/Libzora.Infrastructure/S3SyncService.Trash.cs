@@ -278,6 +278,7 @@ public sealed partial class S3SyncService
                 if (droppedFiles.Count > 0 || purgedFiles.Count > 0)
                 {
                     bool Dropped(Guid id) => droppedFiles.Contains(id) || purgedFiles.Contains(id);
+                    snapshot.PageTabs?.RemoveAll(item => purgedFiles.Contains(item.BookFileId));
                     snapshot.Progress.RemoveAll(item => Dropped(item.BookFileId));
                     snapshot.Bookmarks.RemoveAll(item => Dropped(item.BookFileId));
                     snapshot.Layouts.RemoveAll(item => Dropped(item.BookFileId));
@@ -399,6 +400,7 @@ public sealed partial class S3SyncService
 
             if (await TableExistsAsync(connection, transaction, "ReaderAnnotations", cancellationToken))
                 changed |= await ExecuteBookDeleteAsync(connection, transaction, "DELETE FROM ReaderAnnotations WHERE BookFileId = $id;", idText, cancellationToken);
+            changed |= await ExecuteBookDeleteAsync(connection, transaction, "DELETE FROM ReaderPageTabs WHERE BookFileId = $id;", idText, cancellationToken);
             changed |= await ExecuteBookDeleteAsync(connection, transaction, "DELETE FROM LibraryTrash WHERE BookFileId = $id;", idText, cancellationToken);
             changed |= await ExecuteBookDeleteAsync(connection, transaction, "DELETE FROM BookFiles WHERE Id = $id;", idText, cancellationToken);
         }

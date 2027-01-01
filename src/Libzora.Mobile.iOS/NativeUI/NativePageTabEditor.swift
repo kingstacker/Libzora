@@ -14,7 +14,7 @@ struct NativePageTabEditor: View {
     private let quote: String
     private let onSave: (String, String) async throws -> Void
     private let onDelete: (() async throws -> Void)?
-    private static let titleLimit = 16
+    private let titleLimit: Int
 
     init(quote: String, title: String?, color: String?,
          onSave: @escaping (String, String) async throws -> Void,
@@ -22,6 +22,7 @@ struct NativePageTabEditor: View {
         self.quote = quote.trimmingCharacters(in: .whitespacesAndNewlines)
         self.onSave = onSave
         self.onDelete = onDelete
+        titleLimit = max(16, title?.count ?? 0)
         _title = State(initialValue: title ?? "")
         _chosenHex = State(initialValue: color?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
     }
@@ -40,7 +41,7 @@ struct NativePageTabEditor: View {
     private var editing: Bool { onDelete != nil }
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var quickAdd: Bool { !editing && trimmedTitle.isEmpty }
-    private var canSave: Bool { !trimmedTitle.isEmpty && trimmedTitle.count <= Self.titleLimit }
+    private var canSave: Bool { !trimmedTitle.isEmpty && trimmedTitle.count <= titleLimit }
     private var selection: NativeHighlightColorOption {
         palette.first { $0.hex == chosenHex } ?? palette[0]
     }
@@ -151,8 +152,8 @@ struct NativePageTabEditor: View {
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("reader.pageTab.title")
             }
-            if trimmedTitle.count > Self.titleLimit {
-                Text(L("标题最多 {0} 个字符", Self.titleLimit))
+            if trimmedTitle.count > titleLimit {
+                Text(L("标题最多 {0} 个字符", titleLimit))
                     .font(NativeTheme.font(13, relativeTo: .footnote))
                     .foregroundStyle(.red)
             }

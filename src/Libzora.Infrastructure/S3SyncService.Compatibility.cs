@@ -40,6 +40,7 @@ public sealed partial class S3SyncService
 
     private static void ValidateSnapshotCompatibility(S3SyncSnapshot snapshot)
     {
+        ValidatePageTabs(snapshot.PageTabs);
         var minimum = snapshot.MinimumReaderVersion ?? snapshot.Version;
         if (snapshot.Version < 1 || minimum < 1 || minimum > snapshot.Version)
             throw new InvalidDataException("Invalid sync snapshot compatibility declaration.");

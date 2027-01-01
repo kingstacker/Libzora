@@ -25,6 +25,8 @@ public partial class ReaderPage
         try
         {
             await NativeRefreshAnnotationsAsync();
+            if (SupportsPageTabs) await LoadPageTabsAsync();
+            if (_disposed) return;
             var freshBookmarks = await _modules.Reader.Data.GetBookmarksAsync(_bookFile.Id, _lifetime.Token);
             if (_disposed) return;
             _bookmarks.Clear();

@@ -71,6 +71,7 @@ public sealed partial class S3SyncService
         await ReaderSyncedPositionMarkerStore.EnsureSchemaAsync(connection, null, cancellationToken);
         await ReaderDataService.EnsureListeningTimeColumnsAsync(connection, cancellationToken);
         await ReaderDataService.EnsureCompletionColumnAsync(connection, cancellationToken);
+        await ReaderDataService.EnsurePageTabSchemaAsync(connection, cancellationToken);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         using (var control = CreateCommand(connection, transaction, """
             CREATE TABLE IF NOT EXISTS S3SyncDeletionControl (
@@ -85,7 +86,7 @@ public sealed partial class S3SyncService
         using (var version = CreateCommand(connection, transaction,
                    "SELECT SchemaVersion FROM S3SyncDeletionControl WHERE Id = 1;"))
         {
-            if (Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken)) >= 4)
+            if (Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken)) >= 5)
             {
                 await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
@@ -101,6 +102,7 @@ public sealed partial class S3SyncService
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_BookCollections;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_BookCollectionItems;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderAnnotations;
+            DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderPageTabs;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderBookReflections;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderProgress;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderBookmarks;
@@ -157,6 +159,14 @@ public sealed partial class S3SyncService
                 VALUES ('annotation', OLD.Id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
             END;
 
+            CREATE TRIGGER IF NOT EXISTS S3SyncDeletionLog_ReaderPageTabs
+            AFTER DELETE ON ReaderPageTabs
+            WHEN (SELECT Suppressed FROM S3SyncDeletionControl WHERE Id = 1) = 0
+            BEGIN
+                INSERT OR REPLACE INTO S3SyncDeletionLog (EntityType, EntityKey, DeletedAt)
+                VALUES ('page-tab', OLD.Id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+            END;
+
             CREATE TRIGGER IF NOT EXISTS S3SyncDeletionLog_ReaderBookReflections
             AFTER DELETE ON ReaderBookReflections
             WHEN (SELECT Suppressed FROM S3SyncDeletionControl WHERE Id = 1) = 0
@@ -204,7 +214,7 @@ public sealed partial class S3SyncService
                 INSERT OR REPLACE INTO S3SyncDeletionLog (EntityType, EntityKey, DeletedAt)
                 VALUES ('trash', OLD.Id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
             END;
-            UPDATE S3SyncDeletionControl SET SchemaVersion = 4 WHERE Id = 1;
+            UPDATE S3SyncDeletionControl SET SchemaVersion = 5 WHERE Id = 1;
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
         await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);

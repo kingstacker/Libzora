@@ -1215,6 +1215,9 @@ public sealed partial class S3SyncService
                     connection, transaction, localFileId, stats.ListeningSecondsByDateByDevice, cancellationToken);
             }
 
+            changed |= await ApplyPageTabsAsync(currentLocal, baselineSnapshot, snapshots, tombstoneIndex,
+                bookMap, fileMap, locallyKnownFiles, commandCache, clock, cancellationToken);
+
             changed |= await ApplyTombstonesAsync(
                 connection,
                 transaction,

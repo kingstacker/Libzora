@@ -10,7 +10,7 @@ public sealed partial class SqliteBookLibraryService
     // notes/history. The explicit notes-page action must remove those rows itself.
     private static readonly string[] RelatedBookTables =
     [
-        "ReaderAnnotations", "ReaderBookReflections", "ReaderBookmarks", "ReaderProgress",
+        "ReaderAnnotations", "ReaderPageTabs", "ReaderBookReflections", "ReaderBookmarks", "ReaderProgress",
         "ReaderLayoutSettings", "ReaderSyncedPositionMarkers", "ReaderReadingSessions",
         "ReaderReadingHistory", "ReaderReadingStats", "ReaderCompletions",
         "BookChunkEmbeddings", "BookContentChunks", "BookCollectionItems"

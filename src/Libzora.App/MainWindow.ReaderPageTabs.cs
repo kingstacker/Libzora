@@ -49,8 +49,10 @@ public partial class MainWindow
     {
         try
         {
-            var tabs = await LocalPageTabStore.UpdateAsync(_paths.Root, fileId, change, token);
+            if (_readerBookFile is not { } file || file.Id != fileId) return;
+            var tabs = await _readerData.UpdatePageTabsAsync(file.BookId, fileId, change, token);
             if (token.IsCancellationRequested || fileId != _readerBookFile?.Id) return;
+            if (change is null && _pageTabFileId == fileId && _readerPageTabs.SequenceEqual(tabs)) return;
             _readerPageTabs = tabs;
             _pageTabFileId = fileId;
             _pageTabSpine = null;
@@ -65,7 +67,7 @@ public partial class MainWindow
                 }, DispatcherPriority.Loaded);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
         {
             if (!token.IsCancellationRequested) ReaderStatusText.Text = T("操作失败");
         }

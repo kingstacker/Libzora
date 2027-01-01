@@ -16,7 +16,7 @@ public sealed partial class S3SyncService
     {
         ["Books"] = "Id", ["BookFiles"] = "Id", ["BookCollections"] = "Id",
         ["BookCollectionItems"] = "CollectionId || '|' || BookId",
-        ["ReaderAnnotations"] = "Id", ["ReaderBookReflections"] = "BookId",
+        ["ReaderAnnotations"] = "Id", ["ReaderPageTabs"] = "Id", ["ReaderBookReflections"] = "BookId",
         ["ReaderProgress"] = "BookFileId", ["ReaderBookmarks"] = "Id",
         ["ReaderLayoutSettings"] = "BookFileId", ["ReaderReadingStats"] = "BookFileId",
         ["ReaderReadingHistory"] = "BookFileId", ["ReaderReadingSessions"] = "BookFileId",

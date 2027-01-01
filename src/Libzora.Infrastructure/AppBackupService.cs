@@ -106,6 +106,15 @@ public sealed partial class AppBackupService
         try
         {
             await CreateDatabaseSnapshotAsync(databaseSnapshotPath, cancellationToken);
+            // An export may be the first operation after upgrading. Work on the copy
+            // only, leaving the live library and legacy sidecars untouched.
+            if (Directory.Exists(Path.Combine(_paths.Root, "page-tabs")))
+            {
+                await using var copy = new SqliteConnection(new SqliteConnectionStringBuilder
+                    { DataSource = databaseSnapshotPath, Pooling = false }.ToString());
+                await copy.OpenAsync(cancellationToken);
+                await ReaderDataService.InitializePageTabsAsync(_paths, copy, cancellationToken, archiveSource: false);
+            }
             await NormalizeSnapshotPathsAsync(databaseSnapshotPath, cancellationToken);
             Report(0.06, "正在整理书籍文件…", indeterminate: true);
             var summary = await ReadLibrarySummaryAsync(databaseSnapshotPath, cancellationToken);
@@ -290,6 +299,7 @@ public sealed partial class AppBackupService
             await using (var staged = new SqliteConnection($"Data Source={stagedDatabasePath};Pooling=False"))
             {
                 await staged.OpenAsync(cancellationToken);
+                await ReaderDataService.PreparePageTabsForRestoreAsync(_paths, staged, cancellationToken);
                 await ReaderRecoveryEpoch.RotateForImportAsync(staged, cancellationToken);
             }
             // A history archive comes from a scratch library. Its connection defaults

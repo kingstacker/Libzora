@@ -51,7 +51,7 @@ public sealed partial class S3SyncService : ISyncService
                 AddBook(row.BookId, row.ModifiedAt);
                 AddFile(row.Id, row.ModifiedAt);
             }
-            foreach (var row in snapshot.Annotations)
+            foreach (var row in snapshot.Annotations.Concat(snapshot.PageTabs ?? []))
             {
                 AddBook(row.BookId, row.UpdatedAt);
                 AddFile(row.BookFileId, row.UpdatedAt);

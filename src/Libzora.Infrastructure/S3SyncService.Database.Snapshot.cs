@@ -291,6 +291,7 @@ public sealed partial class S3SyncService
                 });
         }
 
+        await CapturePageTabsAsync(connection, transaction, snapshot, cancellationToken);
         await ReadingTimeSyncTracker.CaptureAllAsync(
             connection, transaction, snapshot.ReadingStats, cancellationToken);
         var recorded = await ReadRecordedDeletionTimesInTransactionAsync(connection, transaction, cancellationToken);
@@ -673,6 +674,7 @@ public sealed partial class S3SyncService
                     HasFinished = reader.GetInt32(9) != 0
                 });
         }
+        await CapturePageTabsAsync(connection, transaction, snapshot, cancellationToken);
         await ReadingTimeSyncTracker.CaptureAllAsync(
             connection, transaction, snapshot.ReadingStats, cancellationToken);
 

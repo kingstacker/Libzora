@@ -26,6 +26,8 @@ public sealed class WebDavSyncIntegrationTests
             StartOffset = 0, EndOffset = 4, SelectedText = "text", Note = "来自设备 A"
         };
         await a.Reader.SaveAnnotationAsync(annotation);
+        var tab = new LocalPageTab(Guid.NewGuid(), "WebDAV tab", "#FBE6A8", "chapter.xhtml", 0, 4, "text", "", "");
+        await a.Reader.UpdatePageTabsAsync(book.BookId, book.FileId, rows => rows.Add(tab));
         await a.Reader.SaveProgressAsync(new ReaderProgressRow(book.BookId, book.FileId,
             "chapter.xhtml", "p1", 1, 12, 45, 0, DateTimeOffset.UtcNow));
         await new AppSettingsStore(a.Paths).SaveAsync(new AppSettings { AutoBackupRetention = 17 });
@@ -41,6 +43,8 @@ public sealed class WebDavSyncIntegrationTests
         Assert.Equal(book.Bytes, await File.ReadAllBytesAsync(downloadedPath));
         var remoteAnnotation = Assert.Single(await b.Reader.GetAllAnnotationsAsync());
         Assert.Equal(annotation.Note, remoteAnnotation.Note);
+        Assert.Equal(tab, Assert.Single(await b.Reader.UpdatePageTabsAsync(book.BookId, book.FileId)));
+        await b.Reader.UpdatePageTabsAsync(book.BookId, book.FileId, rows => rows.Clear());
         Assert.Equal(45, (await b.Reader.GetProgressAsync(book.FileId))!.ProgressPercent);
         Assert.Equal(17, (await new AppSettingsStore(b.Paths).LoadAsync()).AutoBackupRetention);
         Assert.True(server.Files[a.SnapshotPath].AsSpan().StartsWith("LIBZORA-SYNC1"u8));
@@ -51,6 +55,7 @@ public sealed class WebDavSyncIntegrationTests
         await b.Reader.SaveAnnotationAsync(remoteAnnotation);
         await b.SyncAsync();
         await a.SyncAsync();
+        Assert.Empty(await a.Reader.UpdatePageTabsAsync(book.BookId, book.FileId));
         Assert.Equal("来自设备 B", Assert.Single(await a.Reader.GetAllAnnotationsAsync()).Note);
         Assert.Equal(objectPuts, server.Requests.Count(request => request.Method == "PUT" && request.Path.Contains("/objects/", StringComparison.Ordinal)));
 

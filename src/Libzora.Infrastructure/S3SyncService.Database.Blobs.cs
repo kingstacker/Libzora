@@ -48,6 +48,9 @@ public sealed partial class S3SyncService
             UPDATE ReaderAnnotations
             SET BookId = $canonical, BookFileId = $target
             WHERE BookFileId = $source;
+            UPDATE ReaderPageTabs
+            SET BookId = $canonical, BookFileId = $target
+            WHERE BookFileId = $source;
             """);
         AddParameter(moveAnnotations, "$canonical", canonicalBookId.ToString());
         AddParameter(moveAnnotations, "$target", targetFileId.ToString());
@@ -252,6 +255,7 @@ public sealed partial class S3SyncService
         foreach (var statement in new[]
         {
             "UPDATE ReaderAnnotations SET BookId = $bookId WHERE BookFileId = $fileId;",
+            "UPDATE ReaderPageTabs SET BookId = $bookId WHERE BookFileId = $fileId;",
             "UPDATE ReaderProgress SET BookId = $bookId WHERE BookFileId = $fileId;",
             "UPDATE ReaderSyncedPositionMarkers SET BookId = $bookId WHERE BookFileId = $fileId;",
             "UPDATE ReaderBookmarks SET BookId = $bookId WHERE BookFileId = $fileId;",

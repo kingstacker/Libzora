@@ -23,6 +23,8 @@ public sealed class CloudKitV2SyncTrashReclamationTests
         await using var deviceB = await Device.CreateAsync(zone);
 
         var book = await deviceA.AddBookAsync();
+        var tab = new LocalPageTab(Guid.NewGuid(), "iCloud tab", "#FBE6A8", "chapter.xhtml", 0, 4, "text", "", "");
+        await deviceA.Reader.UpdatePageTabsAsync(book.BookId, book.FileId, rows => rows.Add(tab));
         await deviceA.SetCoverAsync(book.BookId, "cover-bytes-" + book.BookId);
         await deviceA.SyncAsync();
         await deviceB.SyncAsync();
@@ -57,6 +59,7 @@ public sealed class CloudKitV2SyncTrashReclamationTests
         Assert.Empty(await cold.Library.GetTrashItemsAsync());
         var restoredBook = Assert.Single(await cold.Library.SearchAsync());
         var restoredFile = Assert.Single(restoredBook.Files);
+        Assert.Equal(tab, Assert.Single(await cold.Reader.UpdatePageTabsAsync(restoredBook.Id, restoredFile.Id)));
         var downloadedPath = await cold.Service.EnsureBookFileDownloadedAsync(cold.Id, cold.Settings, restoredFile);
         Assert.Equal(book.Bytes, await File.ReadAllBytesAsync(downloadedPath));
 

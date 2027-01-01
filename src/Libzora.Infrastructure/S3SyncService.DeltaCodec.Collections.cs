@@ -358,8 +358,8 @@ public sealed partial class S3SyncService
     {
         var previousSettings = SerializeCloudDeltaOptional(previous?.Settings);
         var currentSettings = SerializeCloudDeltaOptional(current.Settings);
-        var previousExtension = SerializeCloudDeltaOptional(previous?.ExtensionData);
-        var currentExtension = SerializeCloudDeltaOptional(current.ExtensionData);
+        var previousExtension = DeltaExtensions(previous);
+        var currentExtension = DeltaExtensions(current);
         var previousExtensionVersions = SerializeCloudDeltaOptional(previous?.ExtensionDataVersions);
         var currentExtensionVersions = SerializeCloudDeltaOptional(current.ExtensionDataVersions);
         var settingsChanged = previous is null
@@ -431,8 +431,7 @@ public sealed partial class S3SyncService
         if (document.SettingsChanged)
             target.Settings = DeserializeCloudDeltaOptional<S3SyncSettingsSnapshot>(document.Settings);
         if (document.ExtensionDataChanged)
-            target.ExtensionData = DeserializeCloudDeltaOptional<Dictionary<string, JsonElement>>(
-                document.ExtensionData);
+            ApplyDeltaExtensions(target, document.ExtensionData);
         if (document.ExtensionDataVersionsChanged)
             target.ExtensionDataVersions =
                 DeserializeCloudDeltaOptional<Dictionary<string, DateTimeOffset>>(

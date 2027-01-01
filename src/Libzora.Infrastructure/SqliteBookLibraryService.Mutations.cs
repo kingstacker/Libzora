@@ -407,7 +407,7 @@ public sealed partial class SqliteBookLibraryService
                 {
                     var annotations = connection.CreateCommand();
                     annotations.Transaction = transaction;
-                    annotations.CommandText = "DELETE FROM ReaderAnnotations WHERE BookId = $id;";
+                    annotations.CommandText = "DELETE FROM ReaderAnnotations WHERE BookId = $id; DELETE FROM ReaderPageTabs WHERE BookId = $id;";
                     annotations.Parameters.AddWithValue("$id", bookId.ToString());
                     deleted |= await annotations.ExecuteNonQueryAsync(cancellationToken) > 0;
                 }

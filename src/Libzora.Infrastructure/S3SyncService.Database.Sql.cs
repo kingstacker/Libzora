@@ -119,6 +119,7 @@ public sealed partial class S3SyncService
             case "collection":
                 return collectionMap.TryGetValue(remoteId, out localId);
             case "annotation":
+            case "page-tab":
             case "reflection":
             case "progress":
             case "bookmark":
@@ -172,6 +173,7 @@ public sealed partial class S3SyncService
             .Select(item => CompositeKey(item.CollectionId, item.BookId))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var localAnnotationIds = localSnapshot.Annotations.Select(item => item.Id).ToHashSet();
+        var localPageTabIds = (localSnapshot.PageTabs ?? []).Select(item => item.Id).ToHashSet();
         var localBookReflectionIds = localSnapshot.BookReflections.Select(item => item.BookId).ToHashSet();
         var localProgressIds = localSnapshot.Progress.Select(item => item.BookFileId).ToHashSet();
         var localBookmarkIds = localSnapshot.Bookmarks.Select(item => item.Id).ToHashSet();
@@ -203,6 +205,8 @@ public sealed partial class S3SyncService
             AddLiveKey("collection-item", CompositeKey(item.CollectionId, item.BookId), item.AddedAt, item.SyncVersion);
         foreach (var item in localSnapshot.Annotations)
             AddLive("annotation", item.Id, item.UpdatedAt, item.SyncVersion);
+        foreach (var item in localSnapshot.PageTabs ?? [])
+            AddLive("page-tab", item.Id, item.UpdatedAt, item.SyncVersion);
         foreach (var item in localSnapshot.BookReflections)
             AddLive("reflection", item.BookId, item.UpdatedAt, item.SyncVersion);
         foreach (var item in localSnapshot.Progress)
@@ -301,6 +305,7 @@ public sealed partial class S3SyncService
                 "file" => localFileIds.Contains(localId),
                 "collection" => localCollectionIds.Contains(localId),
                 "annotation" => localAnnotationIds.Contains(localId),
+                "page-tab" => localPageTabIds.Contains(localId),
                 "reflection" => localBookReflectionIds.Contains(localId),
                 "progress" => localProgressIds.Contains(localId),
                 "bookmark" => localBookmarkIds.Contains(localId),
@@ -343,6 +348,10 @@ public sealed partial class S3SyncService
                     changed |= await deleteCollectionCommand.ExecuteNonQueryAsync(cancellationToken) > 0;
                     break;
                 }
+                case "page-tab":
+                    changed |= await DeleteRowAsync(
+                        "ReaderPageTabs", "Id", localId, commandCache, cancellationToken);
+                    break;
                 case "annotation":
                     changed |= await DeleteRowAsync(
                         "ReaderAnnotations", "Id", localId, commandCache, cancellationToken);

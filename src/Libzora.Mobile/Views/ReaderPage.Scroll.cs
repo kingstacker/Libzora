@@ -18,7 +18,7 @@ public partial class ReaderPage
             {
                 Interval = TimeSpan.FromMilliseconds(100)
             };
-            _scrollPositionPresentationTimer.Tick += (_, _) => FlushScrollPositionPresentation(notifyNative: true);
+            _scrollPositionPresentationTimer.Tick += (_, _) => RefreshNativeScrollPosition(notifyNative: true);
         }
         // Do not restart on each movement: continuous input still publishes
         // periodically, and the last position is delivered once input stops.
@@ -27,7 +27,11 @@ public partial class ReaderPage
 
     private void RefreshNativeScrollPosition(bool notifyNative)
     {
-        if (_usesNativeFrontend && IsEpubScrollMode && CanUseCommittedEpubPosition()
+        // Navigation can install a host before its saved anchor has been applied.
+        // At that point PresentPosition publishes synchronously: reading the native
+        // state here would overwrite the anchor and re-enter GetNativeState forever.
+        if (!_ready) return;
+        if (_usesNativeFrontend && UsesContinuousChapterScroll && CanUseCommittedEpubPosition()
             && _readerHost is NativeReaderHost host)
             ApplyScrollUpdate(host.GetScrollState().Position, 0, saveProgress: false);
         FlushScrollPositionPresentation(notifyNative);

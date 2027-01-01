@@ -1,5 +1,10 @@
 import Foundation
 
+enum ReaderPanel: String, Identifiable {
+    case toc, typography, speech, speechCache, assistant, translation, info
+    var id: String { rawValue }
+}
+
 /// Readiness is separate from loading feedback: no timer may expose an
 /// unrendered page. A viewport acknowledgement also prevents a stale first
 /// frame from winning a safe-area/PDF/manga inset update.
@@ -16,6 +21,17 @@ struct NativeReaderPresentationPolicy {
         return true
     }
 
+    /// A tool may own input without removing the title bar from the reader.
+    /// AI authorization can precede presentation of either a sheet or a sidebar.
+    static func blocksSearch(panel: ReaderPanel?, speechPlayerPresented: Bool,
+                            openingAssistant: Bool, assistantOpen: Bool) -> Bool {
+        if speechPlayerPresented || openingAssistant || assistantOpen { return true }
+        switch panel {
+        case .toc, .typography, .speech, .speechCache, .assistant: return true
+        case .translation, .info, nil: return false
+        }
+    }
+
     static let loadingFeedbackDelay: UInt64 = 750_000_000
-    static let widgetTransitionDuration = 0.24
+    static let widgetTransitionDuration = 0.14
 }

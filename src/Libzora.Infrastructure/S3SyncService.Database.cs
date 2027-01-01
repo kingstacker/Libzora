@@ -44,7 +44,13 @@ public sealed partial class S3SyncService
         string? deviceId = null)
     {
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
+        // Existing mutation triggers may fire during schema backfills. Repair a
+        // lost journal before those writes, then cover newly created tables.
+        if (_trackLocalMutations && !await IsMutationSchemaCurrentAsync(connection, null, cancellationToken)
+            && await TableExistsAsync(connection, null, LocalMutationTable, cancellationToken))
+            await EnsureLocalMutationTrackingAsync(connection, cancellationToken);
         await EnsureDeletionTrackingSchemaAsync(connection, cancellationToken);
+        if (_trackLocalMutations) await EnsureLocalMutationTrackingAsync(connection, cancellationToken);
         if (deviceId is not null)
         {
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -79,7 +85,7 @@ public sealed partial class S3SyncService
         using (var version = CreateCommand(connection, transaction,
                    "SELECT SchemaVersion FROM S3SyncDeletionControl WHERE Id = 1;"))
         {
-            if (Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken)) >= 3)
+            if (Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken)) >= 4)
             {
                 await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
@@ -100,6 +106,7 @@ public sealed partial class S3SyncService
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderBookmarks;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderLayoutSettings;
             DROP TRIGGER IF EXISTS S3SyncDeletionLog_ReaderReadingStats;
+            DROP TRIGGER IF EXISTS S3SyncDeletionLog_LibraryTrash;
             CREATE TABLE IF NOT EXISTS S3SyncDeletionLog (
                 EntityType TEXT NOT NULL,
                 EntityKey TEXT NOT NULL,
@@ -189,7 +196,15 @@ public sealed partial class S3SyncService
                 INSERT OR REPLACE INTO S3SyncDeletionLog (EntityType, EntityKey, DeletedAt)
                 VALUES ('stats', OLD.BookFileId, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
             END;
-            UPDATE S3SyncDeletionControl SET SchemaVersion = 3 WHERE Id = 1;
+
+            CREATE TRIGGER IF NOT EXISTS S3SyncDeletionLog_LibraryTrash
+            AFTER DELETE ON LibraryTrash
+            WHEN (SELECT Suppressed FROM S3SyncDeletionControl WHERE Id = 1) = 0
+            BEGIN
+                INSERT OR REPLACE INTO S3SyncDeletionLog (EntityType, EntityKey, DeletedAt)
+                VALUES ('trash', OLD.Id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+            END;
+            UPDATE S3SyncDeletionControl SET SchemaVersion = 4 WHERE Id = 1;
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
         await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);

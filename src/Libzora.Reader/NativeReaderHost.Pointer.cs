@@ -36,6 +36,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        SetAutoScroll(false);
         // Only a genuine double-click supersedes the deferred first click.
         // Cancelling on every press swallowed the first of two independent
         // single clicks that happened to land within the double-click window.
@@ -90,8 +91,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             ? _layout?.HitTest(downMap2.Page, downMap2.Local) ?? -1
             : -1;
 
-        if (_pointerHotZone is { Kind: HotZoneKind.FootnoteMarker }
-            || _pointerHotZone is { Kind: HotZoneKind.Link, FootnoteText.Length: > 0 })
+        if (_pointerHotZone is not null && TryGetHoverPreviewText(_pointerHotZone, out _))
         {
             UpdateFootnoteHover(position, _pointerHotZone);
         }
@@ -138,7 +138,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             UpdateAnnotationHover(position);
             if (_settings.MangaMode)
             {
-                var desired = _mangaZoom > 1.01 ? StandardCursorType.SizeAll : StandardCursorType.Arrow;
+                var desired = CanPanManga ? StandardCursorType.SizeAll : StandardCursorType.Arrow;
                 Cursor = new Cursor(desired);
             }
             return;
@@ -150,7 +150,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return;
         }
 
-        if (_settings.MangaMode && (_mangaZoom > 1.01 || IsScroll))
+        if (_settings.MangaMode && (CanPanManga || IsScroll))
         {
             if (!_pointerDragStarted)
             {
@@ -164,7 +164,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             if (_pointerDragStarted && hadPreviousPosition)
             {
                 var delta = position - previousPosition;
-                if (_mangaZoom > 1.01)
+                if (CanPanManga)
                     PanMangaBy(new Vector(-delta.X, -delta.Y));
                 else if (IsScroll)
                     ScrollByPixelCore(-delta.Y, userInitiated: true);
@@ -304,8 +304,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     },
                 });
             }
-            else if (hotZone.Kind == HotZoneKind.FootnoteMarker
-                     || !string.IsNullOrEmpty(hotZone.FootnoteText))
+            else if (TryGetHoverPreviewText(hotZone, out _))
             {
                 UpdateFootnoteHover(null);
             }
@@ -335,7 +334,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         _selecting = false;
-        if (_settings.MangaMode && wasDrag && (_mangaZoom > 1.01 || IsScroll))
+        if (_settings.MangaMode && wasDrag && (CanPanManga || IsScroll))
         {
             _selecting = false;
             _pointerDownOffset = -1;
@@ -460,6 +459,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
+        SetAutoScroll(false);
         _longPress.Cancel();
         CancelPendingPageClick();
         _lastImageTapAt = DateTimeOffset.MinValue;
@@ -473,7 +473,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             e.Handled = true;
             return;
         }
-        if (_settings.MangaMode && _mangaZoom > 1.01)
+        if (CanPanManga)
         {
             if ((e.KeyModifiers & KeyModifiers.Shift) != 0 || Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y))
             {
@@ -514,6 +514,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        SetAutoScroll(false);
         _longPress.Cancel();
         CancelPendingPageClick();
         _lastImageTapAt = DateTimeOffset.MinValue;
@@ -638,8 +639,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 : null;
         }
 
-        if ((zone is { Kind: HotZoneKind.FootnoteMarker }
-             || zone is { Kind: HotZoneKind.Link, FootnoteText.Length: > 0 })
+        if (zone is not null
+            && TryGetHoverPreviewText(zone, out var previewText)
             && position is { } hoverPoint)
         {
             if (!string.Equals(_hoveredFootnoteHref, zone.Href, StringComparison.Ordinal))
@@ -649,7 +650,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 {
                     type = "footnoteHover",
                     href = zone.Href,
-                    footnoteText = zone.FootnoteText,
+                    footnoteText = previewText,
                     x = hoverPoint.X,
                     y = hoverPoint.Y,
                 });
@@ -663,5 +664,39 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _hoveredFootnoteHref = null;
             Emit(new { type = "footnoteLeave" });
         }
+    }
+
+    private bool TryGetHoverPreviewText(PlacedHotZone zone, out string? previewText)
+    {
+        if (zone.Kind == HotZoneKind.FootnoteMarker)
+        {
+            previewText = zone.FootnoteText;
+            return true;
+        }
+
+        if (zone.Kind == HotZoneKind.Link && !string.IsNullOrEmpty(zone.FootnoteText))
+        {
+            previewText = zone.FootnoteText;
+            return true;
+        }
+
+        if (zone.Kind == HotZoneKind.Link
+            && LoadedChapterPath is { Length: > 0 } loadedPath
+            && Uri.TryCreate(zone.Href, UriKind.Absolute, out var uri)
+            && uri.IsFile
+            && !string.IsNullOrEmpty(uri.Fragment)
+            && string.Equals(
+                Path.GetFullPath(uri.LocalPath),
+                Path.GetFullPath(loadedPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            && TryGetFragmentMediaTarget(uri.Fragment, out _, out _, out var imagePath, out var tableBlockIndex, out var captionText)
+            && (!string.IsNullOrWhiteSpace(imagePath) || tableBlockIndex >= 0 || !string.IsNullOrWhiteSpace(captionText)))
+        {
+            previewText = captionText;
+            return true;
+        }
+
+        previewText = null;
+        return false;
     }
 }

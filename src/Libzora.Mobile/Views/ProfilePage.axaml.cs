@@ -13,10 +13,12 @@ public partial class ProfilePage : UserControl
 {
     private readonly ApplicationModules? _modules;
     private readonly MobileShell? _shell;
+#if DEBUG
     private const int DeveloperModeClicks = 5;
     private static readonly TimeSpan DeveloperModeClickWindow = TimeSpan.FromSeconds(3);
     private int _versionClicks;
     private DateTimeOffset _firstVersionClick;
+#endif
     private bool _backupBusy;
     private bool _restartRequired;
 
@@ -29,7 +31,14 @@ public partial class ProfilePage : UserControl
         _shell = shell;
         InitializeComponent();
         VersionText.Text = ApplicationVersion.GetDisplayVersion(typeof(MobileApp).Assembly);
+#if DEBUG
+        VersionRow.Click += OnVersionClick;
+#else
+        VersionRow.IsHitTestVisible = false;
+        VersionRow.Focusable = false;
+#endif
         PresentPreferences();
+        SpeechSettingsButton.IsVisible = shell.Services.FishAudioSettings is not null || shell.Services.CreateTtsEngine is not null;
         Loaded += OnLoaded;
     }
 
@@ -71,7 +80,7 @@ public partial class ProfilePage : UserControl
         }
     }
 
-    /// <summary>Five quick taps on the version toggle developer mode, as on desktop.</summary>
+#if DEBUG
     private void OnVersionClick(object? sender, RoutedEventArgs e)
     {
         var now = DateTimeOffset.UtcNow;
@@ -84,6 +93,7 @@ public partial class ProfilePage : UserControl
         _versionClicks = 0;
         _shell?.ToggleDeveloperMode();
     }
+#endif
 
     private void OnSyncClick(object? sender, RoutedEventArgs e) => _shell?.OpenSyncSettings();
 
@@ -92,6 +102,19 @@ public partial class ProfilePage : UserControl
     private void OnAiClick(object? sender, RoutedEventArgs e) => _shell?.OpenAiSettings();
 
     private void OnKindleClick(object? sender, RoutedEventArgs e) => _shell?.OpenKindleSettings();
+
+    private async void OnSpeechSettingsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell is null || _modules is null) return;
+        try
+        {
+            var sheet = await SpeechSettingsSheet.CreateAsync(_shell.Services, _modules.Reader.TtsSettings, null,
+                () => { _shell.HideSheet(); _shell.ShowToast(UiText.Get("朗读设置已保存")); },
+                message => _shell.ShowToast(UiText.Localize(message)));
+            _shell.ShowSheet(UiText.Get("听书设置"), sheet);
+        }
+        catch (Exception exception) { _shell.ShowToast(UiText.Localize(exception.Message)); }
+    }
 
     private void SetBackupBusy(bool busy)
     {

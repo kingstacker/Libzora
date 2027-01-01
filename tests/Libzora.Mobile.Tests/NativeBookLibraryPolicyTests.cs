@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Libzora.Core;
+using Libzora.Infrastructure;
 using Libzora.iOSHead;
 using Xunit;
 using static Libzora.iOSHead.IOSNativeJson;
@@ -8,6 +9,94 @@ namespace Libzora.Mobile.Tests;
 
 public sealed class NativeBookLibraryPolicyTests
 {
+    [Theory]
+    [InlineData("<p>Detective Herbert Burroughs</p><p>The <em>Gold</em> Bag</p>", "Detective Herbert Burroughs\nThe Gold Bag")]
+    [InlineData("&lt;p&gt;第一行&lt;br/&gt;第二行&lt;/p&gt;", "第一行\n第二行")]
+    [InlineData("<P class='intro'>A &amp; B&nbsp;&#8212; C</P>", "A & B — C")]
+    [InlineData("<style>p { color: red }</style><p>正文<script>hidden</script></p>", "正文")]
+    [InlineData("<p>&nbsp;<br/></p>", null)]
+    [InlineData("&nbsp;", null)]
+    [InlineData("A&nbsp;&amp; B", "A & B")]
+    [InlineData("1 < 2 && 3 > 2\n\n保留 <名字> 和分段", "1 < 2 && 3 > 2\n\n保留 <名字> 和分段")]
+    [InlineData(null, null)]
+    public void DescriptionDisplaysOnlyReadableText(string? source, string? expected) =>
+        Assert.Equal(expected, IOSNativeBookLibraryPolicy.DescriptionText(source));
+
+    [Fact]
+    public void SavingDetailsPreservesOriginalMarkupUnlessTheDescriptionChanges()
+    {
+        const string original = "<p>A &amp; <em>B</em></p>";
+        var book = new Book { Description = original };
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, "A & B");
+        Assert.Equal(original, book.Description);
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, "新简介");
+        Assert.Equal("新简介", book.Description);
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, null);
+        Assert.Null(book.Description);
+    }
+
+    [Fact]
+    public void UploadBadgeFollowsOnlyActiveBodiesAndWaitsForEveryConcurrentReceipt()
+    {
+        var progress = new IOSBookUploadProgress();
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var item = new S3SyncFileProgress(S3SyncFileStage.Uploading, 0, 5, "book.epub", 100, a, 40, 100);
+        Assert.Null(progress.Update(item with { BookId = null }));
+        Assert.Null(progress.Update(item with { Stage = S3SyncFileStage.Encrypting }));
+        Assert.Null(progress.Update(item with { Stage = S3SyncFileStage.Downloading }));
+        Assert.Null(progress.Update(new(S3SyncFileStage.Checked, 1, 5)));
+        Assert.Equal((0.4, false), progress.Update(item));
+        Assert.Equal((0.99, false), progress.Update(item with { BookId = b, CompletedBytes = 100 }));
+        Assert.Equal((1d, true), progress.Update(item with { BookId = b, Stage = S3SyncFileStage.Checked, CompletedBytes = 100 }));
+        var second = item with { FileName = "book.pdf", CompletedBytes = 60, TotalBytes = 300 };
+        Assert.Equal((0.25, false), progress.Update(second));
+        Assert.Equal((0.4, false), progress.Update(item with { Stage = S3SyncFileStage.Checked, CompletedBytes = 100 }));
+        Assert.Equal((1d, true), progress.Update(second with { Stage = S3SyncFileStage.Checked, CompletedBytes = 300 }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KindleSendsOnlyTheApprovedBookAndDestination(bool approve)
+    {
+        var settings = new KindleEmailSettings { KindleEmailAddress = "reader@example.invalid", SmtpHost = "mail.example.invalid" };
+        var sent = 0;
+        var result = await IOSNativeBookLibraryPolicy.SendKindleAfterConfirmationAsync(
+            settings, "private/book.epub", "Fiction", (_, summary, _) =>
+            {
+                Assert.Contains(settings.KindleEmailAddress, summary);
+                Assert.Contains(settings.SmtpHost, summary);
+                Assert.Contains("Fiction", summary);
+                Assert.Contains("book.epub", summary);
+                Assert.DoesNotContain("private/", summary);
+                settings.KindleEmailAddress = "other@example.invalid";
+                return Task.FromResult(approve);
+            }, (delivery, path, title, _) =>
+            {
+                Assert.Equal("reader@example.invalid", delivery.KindleEmailAddress);
+                Assert.Equal("private/book.epub", path);
+                Assert.Equal("Fiction", title);
+                sent++;
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+        Assert.Equal(approve, result);
+        Assert.Equal(approve ? 1 : 0, sent);
+    }
+
+    [Fact]
+    public async Task CancellingKindleWhilePromptIsVisibleNeverSends()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            IOSNativeBookLibraryPolicy.SendKindleAfterConfirmationAsync(
+                new KindleEmailSettings(), "book.pdf", "Fiction", (_, _, _) =>
+                {
+                    cancellation.Cancel();
+                    return Task.FromResult(true);
+                }, (_, _, _, _) => throw new InvalidOperationException("Unexpected send"), cancellation.Token));
+    }
+
     [Theory]
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]

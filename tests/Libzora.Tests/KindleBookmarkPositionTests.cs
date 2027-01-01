@@ -69,16 +69,14 @@ public sealed class KindleBookmarkPositionTests
         Assert.Equal(fixture.Byte(first), push.Start);
     }
 
-    [Theory]
-    [InlineData("libzora.bookmark.")]
-    [InlineData("kkindle.bookmark.")]
-    public async Task OwnedBookmarkPositionRepairPreservesIdentityTimeAndMetadata(string prefix)
+    [Fact]
+    public async Task OwnedBookmarkPositionRepairPreservesIdentityTimeAndMetadata()
     {
         const string first = "Old incorrect paragraph where the saved byte position used to point.";
         const string target = "Correct original bookmark target with unique words and enough trailing text.";
         using var fixture = new Fixture(Html(first, target), Body(first, target));
         var local = fixture.Local(target, true);
-        var device = fixture.Device(first, prefix + local.Id.ToString("N"));
+        var device = fixture.Device(first, "libzora.bookmark." + local.Id.ToString("N"));
         var plan = await fixture.Prepare([device], [local]);
         Assert.Empty(plan.NewImports);
         var mutation = Assert.Single(plan.Mutations);

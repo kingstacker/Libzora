@@ -13,7 +13,16 @@ public sealed record StorageUsageSnapshot(
 /// <summary>Measures the active region's data without traversing links or installation files.</summary>
 public sealed class StorageUsageService(AppPaths paths, string? ttsCacheRoot = null)
 {
-    private static readonly string[] Keys = ["books", "dictionaries", "fonts", "cache", "backupsTrash", "other"];
+    private static readonly string[] Keys = ["books", "dictionaries", "fonts", "cache", "covers", "conversions", "audio", "backupsTrash", "other"];
+    private readonly string? _audio = string.IsNullOrWhiteSpace(ttsCacheRoot) ? null : Path.GetFullPath(ttsCacheRoot);
+    private readonly string _staging = Path.Combine(paths.ReaderCache, "import-staging");
+    private readonly string _conversions = Path.Combine(paths.ReaderCache, "format-conversions");
+
+    // Audio can be shared by multiple offline chapters. Only the dedicated
+    // listening controls can decide when the last reference has been removed.
+    private bool IsAudio(string path) => _audio is not null && IsUnder(path, _audio);
+    private bool IsClearable(string path) => !IsAudio(path) && !IsUnder(path, _staging)
+        && (IsUnder(path, paths.ReaderCache) || IsUnder(path, paths.Logs));
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -32,35 +41,24 @@ public sealed class StorageUsageService(AppPaths paths, string? ttsCacheRoot = n
                 "library" => "books",
                 "dictionaries" => "dictionaries",
                 "fonts" => "fonts",
-                "reader-cache" or "logs" or "covers" or "reading-material-covers" => "cache",
+                "covers" or "reading-material-covers" => "covers",
+                "reader-cache" when IsUnder(file.FullName, _conversions) => "conversions",
+                "reader-cache" when IsUnder(file.FullName, _staging) => "other",
+                "reader-cache" or "logs" => "cache",
                 "trash" => "backupsTrash",
                 _ => "other"
             };
-            Add(key, file);
-            if ((IsUnder(file.FullName, paths.ReaderCache)
-                 && !IsUnder(file.FullName, Path.Combine(paths.ReaderCache, "import-staging")))
-                || IsUnder(file.FullName, paths.Logs))
-                clearable += file.Length;
+            Add(IsAudio(file.FullName) ? "audio" : key, file);
+            if (IsClearable(file.FullName)) clearable += file.Length;
         }, () => incomplete = true, cancellationToken);
 
         Scan(paths.Backups, file => Add("backupsTrash", file), () => incomplete = true, cancellationToken);
         foreach (var directory in new[] { paths.BrowserData, paths.Plugins, paths.PluginData })
             Scan(directory, file => Add("other", file), () => incomplete = true, cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(ttsCacheRoot))
-        {
-            var fullTtsRoot = Path.GetFullPath(ttsCacheRoot);
-            if (!IsUnder(fullTtsRoot, paths.Data)
-                && !string.Equals(Path.TrimEndingDirectorySeparator(fullTtsRoot), Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.Data)), PathComparison))
-            {
-                Scan(fullTtsRoot, file =>
-                {
-                    Add("cache", file);
-                    if (!IsTtsCacheMetadataFile(file.FullName))
-                        clearable += file.Length;
-                }, () => incomplete = true, cancellationToken);
-            }
-        }
+        if (_audio is not null && !IsUnder(_audio, paths.Data)
+            && !string.Equals(Path.TrimEndingDirectorySeparator(_audio), Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.Data)), PathComparison))
+            Scan(_audio, file => Add("audio", file), () => incomplete = true, cancellationToken);
 
         return new StorageUsageSnapshot(
             Keys.Select(key => new StorageCategoryUsage(key, totals[key].Bytes, totals[key].Files)).ToArray(),
@@ -76,45 +74,19 @@ public sealed class StorageUsageService(AppPaths paths, string? ttsCacheRoot = n
     /// <summary>Deletes only reader cache and logs; active import staging and links are preserved.</summary>
     public bool ClearCache(CancellationToken cancellationToken = default)
     {
-        // A junction at either parent would redirect deletion outside the active data tree.
-        try
-        {
-            if ((Directory.Exists(paths.Root) && (File.GetAttributes(paths.Root) & FileAttributes.ReparsePoint) != 0)
-                || (Directory.Exists(paths.Data) && (File.GetAttributes(paths.Data) & FileAttributes.ReparsePoint) != 0))
-                return false;
-        }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ReaderCachePruner.HasUnsafeRoot(paths)) return false;
+        var readerRoot = Path.GetFullPath(paths.ReaderCache) + Path.DirectorySeparatorChar;
         var incomplete = false;
         foreach (var directory in new[] { paths.ReaderCache, paths.Logs })
         {
             Scan(directory, file =>
             {
-                if (IsUnder(file.FullName, Path.Combine(paths.ReaderCache, "import-staging"))) return;
-                try { file.Delete(); }
-                catch (IOException) { incomplete = true; }
-                catch (UnauthorizedAccessException) { incomplete = true; }
-            }, () => incomplete = true, cancellationToken);
-        }
-        if (!string.IsNullOrWhiteSpace(ttsCacheRoot))
-        {
-            Scan(Path.GetFullPath(ttsCacheRoot), file =>
-            {
-                if (IsTtsCacheMetadataFile(file.FullName)) return;
-                try { file.Delete(); }
-                catch (IOException) { incomplete = true; }
-                catch (UnauthorizedAccessException) { incomplete = true; }
+                if (!IsClearable(file.FullName)) return;
+                if (!ReaderCachePruner.TryClearIdleFile(readerRoot, file)) incomplete = true;
             }, () => incomplete = true, cancellationToken);
         }
         return !incomplete;
-    }
-
-    public static bool IsTtsCacheMetadataFile(string path)
-    {
-        var name = Path.GetFileName(path);
-        return string.Equals(name, "tts-cache.db", PathComparison)
-            || string.Equals(name, "tts-cache.db-wal", PathComparison)
-            || string.Equals(name, "tts-cache.db-shm", PathComparison);
     }
 
     private static bool IsUnder(string path, string root) =>

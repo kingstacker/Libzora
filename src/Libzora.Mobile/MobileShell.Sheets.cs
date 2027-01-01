@@ -73,50 +73,18 @@ public partial class MobileShell
 
     public void OpenSyncSettings() => Push(new SyncSettingsPage(_modules, this));
 
-    public void OpenAccount() => Push(new AccountPage(_modules.Accounts.Service, this, _modules.Accounts.Membership,
-        AccountAvailability.RegistrationAvailableForDevelopment));
+    public void OpenAccount() => Push(new AccountPage(_modules.Accounts.Service, this, _modules.Accounts.Membership));
 
     public void OpenAiSettings() => Push(new AiSettingsPage(_modules, this));
 
     public void OpenKindleSettings() => Push(new KindleSettingsPage(_modules, this));
-
-    /// <summary>
-    /// Runs a silent sync when it is due. Deletions always wait for the user on
-    /// the sync page, because a background pass must never approve them.
-    /// </summary>
-    public async void RequestAutoSync(TimeSpan minimumGap)
-    {
-        if (_backupBlocked || DateTimeOffset.UtcNow - Sync.LastRunAt < minimumGap) return;
-        // Defer automatic background sync while reading in power-saving mode to
-        // avoid waking Wi-Fi/cellular radios; sync resumes when leaving the reader.
-        if (VisibleReaderPage is { IsPowerSavingActive: true }) return;
-        using var operation = MobileDataCoordinator.TryBeginOperation();
-        if (operation is null) return;
-        try
-        {
-            await _modules.Library.Books.InitializeAsync();
-            await EnsureReaderDataAsync();
-            var stored = await _modules.Sync.Service.LoadSettingsAsync();
-            if (stored.Settings is not { Enabled: true, AutomaticSyncEnabled: true, IsConfigured: true }) return;
-            var result = await Sync.RunAsync(stored, null, (_, _) => Task.FromResult(false), CancellationToken.None, operation);
-            if (result is null) ShowToast("同步发现待确认的删除，请到 S3 同步页处理");
-            else
-            {
-                if (result.Changed || Preferences.Current.ShowBookSyncStatus) NativeLibraryChanged?.Invoke();
-                if (result.Changed && CurrentPage is LibraryPage library) await library.ReloadAsync();
-            }
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // Offline phones are normal; the sync page reports errors on request.
-        }
-    }
 
     public void OnAppResumed()
     {
         UiLanguage?.Refresh();
         if (_backupBlocked) return;
         (CurrentPage as ReaderPage)?.Resume();
+        if (CurrentPage is SyncSettingsPage syncSettings) _ = syncSettings.RefreshICloudReadinessAsync();
         RequestAutoSync(AutoSyncGap.OnResume);
     }
 
@@ -250,6 +218,19 @@ public partial class MobileShell
             return Task.CompletedTask;
         }), onDismissed: () => decision.TrySetResult(false));
         return decision.Task;
+    }
+
+    /// <summary>Shows a single-button modal notice sheet and completes when dismissed.</summary>
+    public Task NoticeAsync(string title, string message)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ShowSheet(UiText.Localize(title), new PromptSheet(UiText.Localize(message), UiText.Get("好"), _ =>
+        {
+            HideSheet();
+            done.TrySetResult();
+            return Task.CompletedTask;
+        }), onDismissed: () => done.TrySetResult());
+        return done.Task;
     }
 
     private void NotifySheetDismissed()

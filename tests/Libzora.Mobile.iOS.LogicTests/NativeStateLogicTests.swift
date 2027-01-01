@@ -252,6 +252,12 @@ struct NativeStateLogicTests {
         check(!NativeBookOpenTransitionPolicy.isVisibleFrame(buriedTabBarFrame, in: viewport),
               "Cover mostly buried below the bottom tab bar is rejected")
 
+        for source in [NativeBookOpenSource.library, .continueReading, .widget, .materials, .dashboard] {
+            check(source.requestsBookDownload, "An explicit open can fetch the chosen cloud body")
+        }
+        for source in [NativeBookOpenSource.restore, .external, .other] {
+            check(!source.requestsBookDownload, "A restore or unspecified open must honor the legacy pause")
+        }
         for source in [NativeBookOpenSource.external, .other] {
             check(NativeBookOpenTransitionPolicy.openAnimation(
                 source: source, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: 3) == .slide,
@@ -271,14 +277,19 @@ struct NativeStateLogicTests {
         }
         for pageAnimation in [0, 1, 3] {
             check(NativeBookOpenTransitionPolicy.openAnimation(
-                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
-                "Widget navigation always uses the fast page slide, never a 3D book animation")
+                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .fade,
+                "Widget navigation uses a fast in-place cross-dissolve, never a sideways slide or 3D cover flip")
             check(NativeBookOpenTransitionPolicy.closeAnimation(
-                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
-                "A widget-opened book closes with a page slide, never a cover flip")
+                source: .widget, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .fade,
+                "A widget-opened book closes with a fast cross-dissolve, never a sideways slide or cover flip")
             check(NativeBookOpenTransitionPolicy.openAnimation(
-                source: .restore, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
-                "Cold-launch reader restore always slides in from the icon page")
+                source: .restore, animated: true, reduceMotion: false, powerSaving: false,
+                pageAnimation: pageAnimation, launchBrandActive: true) == .fade,
+                "Cold-launch reader restore fades from the icon page regardless of the reader animation preference")
+            check(NativeBookOpenTransitionPolicy.openAnimation(
+                source: .widget, animated: true, reduceMotion: false, powerSaving: false,
+                pageAnimation: pageAnimation, launchBrandActive: true) == .fade,
+                "Cold-launch widget open fades from the icon cover")
             check(NativeBookOpenTransitionPolicy.closeAnimation(
                 source: .restore, animated: true, reduceMotion: false, powerSaving: false, pageAnimation: pageAnimation) == .slide,
                 "Closing a launch-restored book slides back cleanly")
@@ -301,11 +312,17 @@ struct NativeStateLogicTests {
                 "Non-cover close keeps its real entry source")
         }
         check(NativeBookOpenTransitionPolicy.openAnimation(
-            source: .restore, animated: true, reduceMotion: true, powerSaving: false, pageAnimation: 3) == .none,
+            source: .restore, animated: true, reduceMotion: true, powerSaving: false,
+            pageAnimation: 3, launchBrandActive: true) == .none,
             "Cold-launch reader restore respects Reduce Motion")
         check(NativeBookOpenTransitionPolicy.openAnimation(
-            source: .restore, animated: true, reduceMotion: false, powerSaving: true, pageAnimation: 3) == .none,
+            source: .restore, animated: true, reduceMotion: false, powerSaving: true,
+            pageAnimation: 3, launchBrandActive: true) == .none,
             "Cold-launch reader restore respects power saving")
+        check(NativeBookOpenTransitionPolicy.openAnimation(
+            source: .widget, animated: false, reduceMotion: false, powerSaving: false,
+            pageAnimation: 3, launchBrandActive: true) == .none,
+            "A cold widget handoff still honors an explicitly nonanimated open")
         check(NativeBookOpenTransitionPolicy.openAnimation(
             source: .widget, animated: true, reduceMotion: true, powerSaving: false, pageAnimation: 3) == .none,
             "Widget navigation respects Reduce Motion")
@@ -587,6 +604,9 @@ struct NativeStateLogicTests {
         check(NativeBookOpenTransitionPolicy.canStartReaderCoverOpen(
                   ready: false, frameReady: false, frameRevision: 0, acknowledgedRevision: nil, hasError: true),
               "Loading errors can reveal the reader error controls")
+        check(NativeBookOpenTransitionPolicy.canStartReaderCoverOpen(
+                  ready: false, frameReady: false, frameRevision: 0, acknowledgedRevision: nil, hasError: false, isDownloading: true),
+              "Undownloaded books open immediately into the download progress screen")
 
         // Swipe-to-delete policy for reading materials.
         let phoneWidth: CGFloat = 342
@@ -667,6 +687,36 @@ struct NativeStateLogicTests {
         )
         check(mappedBack == afterImgDisplay, "Raw-to-display selection mapping round-trips")
 
+        let embedded = "data:image/png;base64,AAAA"
+        let desktopImage = "![封面](\(embedded) =160x240)"
+        let previewSource = "![x](https://example.com/a)![x](file:///photo)" + desktopImage
+            + "![a](data:image/jpeg;base64,BBBB)![b](data:image/jpeg;base64,CCCC)![c](data:image/jpeg;base64,DDDD)"
+        check(NativeReflectionDocumentCodec.previewURLs(in: previewSource)
+            == [embedded, "data:image/jpeg;base64,BBBB", "data:image/jpeg;base64,CCCC"],
+              "Cards load only three embedded images and strip desktop size metadata")
+        let mixedText = "读📚后记" + desktopImage
+        let inserted = NativeReflectionDocumentCodec.insertingImage(
+            url: embedded, alt: "图片", into: mixedText, selection: (mixedText as NSString).range(of: "📚"))
+        let images = NativeReflectionDocumentCodec.parseImages(in: inserted.text)
+        check(images.displayText == "读📚\n\n\u{FFFC}\n\n后记\u{FFFC}" && images.tokens.count == 2,
+              "Inserting after selected text preserves emoji, following text and embedded images")
+        check(inserted.selection.location == (inserted.text as NSString).range(of: "后记").location,
+              "Image insertion returns an exact UTF-16 caret")
+        if let token = images.tokens.first {
+            let removed = NativeReflectionDocumentCodec.removingImage(
+                at: token.rawRange, matching: token.rawToken, from: inserted.text)
+            check(removed?.text == "读📚\n\n\n\n后记" + desktopImage,
+                  "Explicit image removal preserves adjacent text and the original desktop token")
+            check(NativeReflectionDocumentCodec.removingImage(
+                at: token.rawRange, matching: token.rawToken, from: "x" + inserted.text) == nil,
+                  "A stale image selection cannot delete a shifted token")
+        }
+        let imageOnly = NativeReflectionDocumentCodec.insertingImage(
+            url: embedded, alt: "图片", into: "", selection: NSRange(location: 0, length: 0))
+        check(NativeBookReflectionPolicy.plainPreviewText(from: imageOnly.text).isEmpty
+              && NativeReflectionDocumentCodec.previewURLs(in: imageOnly.text) == [embedded],
+              "Image-only reflections show thumbnails even when the plain-text preview is empty")
+
         let mdDoc = "# 主标题\n> 引用一段\n- 列表项\n1. 编号项\n---\n包含**粗体**、*斜体*、~~删~~、`code`和[链接](https://example.com)"
         let parsedLines = NativeReflectionMarkdownRanges.parseLines(in: mdDoc)
         check(parsedLines.count == 6, "Markdown range parser splits all six lines")
@@ -680,6 +730,21 @@ struct NativeStateLogicTests {
         let inlineSpans = NativeReflectionMarkdownRanges.parseInlineSpans(in: mdDoc, within: parsedLines[5].contentRange)
         check(inlineSpans.count == 5, "Inline parser finds bold, italic, strikethrough, code and link")
 
+        for text in ["山", "人间烟火", "  汉语词典  ", "𠀀𠀀𠀀𠀀𠀀𠀀𠀀𠀀", "non-fiction", "look up", "New York City", "internationalization"] {
+            check(NativeSelectionLookup.primary(for: text) == .dictionary, "Short phrase should offer dictionary: \(text)")
+        }
+        for text in ["你好！", "清晨的山路上没有人", "古人和今人，作者与读者", "一行\n下一行", "Go!", "One two three four", String(repeating: "文", count: 10000)] {
+            check(NativeSelectionLookup.primary(for: text) == .translation, "Long selections and sentences should offer translation")
+        }
+        let phone = CGSize(width: 390, height: 800)
+        check(NativeSelectionToolbarLayout.width(in: phone) == 240 && NativeSelectionToolbarLayout.actionWidth >= 44,
+              "Five touch targets fit in the compact selection pill")
+        let edge = NativeSelectionBounds(x: 380, y: 300, bottom: 320, viewportWidth: 390, viewportHeight: 800)
+        check(NativeSelectionToolbarLayout.position(bounds: edge, in: phone, chromeVisible: false, speechVisible: false).x == 195,
+              "Growing a phone selection does not slide the toolbar sideways")
+        check(NativeSelectionToolbarLayout.palettePosition(bounds: edge, in: phone, chromeVisible: false, speechVisible: false).x == 195,
+              "The long-press palette remains inside the screen")
+
         // Selection toolbar vertical scaling respects actual bottomInset (0 when footer fits in margin).
         let tallBounds = NativeSelectionBounds(x: 120, y: 700, bottom: 724, viewportWidth: 840, viewportHeight: 1000)
         let posNoInset = NativeSelectionToolbarLayout.position(
@@ -691,6 +756,27 @@ struct NativeStateLogicTests {
         )
         check(abs(posNoInset.y - (700 - NativeSelectionToolbarLayout.height / 2 - 10)) < 0.01,
               "Zero bottomInset maps selection Y 1:1 without subtracting phantom 24pt")
+
+        let handles = NativeSelectionBounds(x: 48, y: 121, bottom: 141, viewportWidth: 390, viewportHeight: 820,
+            start: .init(x: 48, y: 131, dx: 0, dy: -16), end: .init(x: 78, y: 131, dx: 0, dy: 16))
+        let pdfSelection = try JSONDecoder().decode(NativeSelectionBounds.self, from: Data("""
+        {"x":52,"y":18,"bottom":60,"viewportWidth":390,"viewportHeight":820,
+         "inkRGB":15856113,"blocksMarkup":true,"start":{"x":52,"y":34,"dx":0,"dy":-16,"offscreen":true},
+         "end":{"x":98,"y":52,"dx":0,"dy":16,"offscreen":false}}
+        """.utf8)).inContent(topOffset: -24, height: 796)
+        check(pdfSelection.start?.offscreen == true && pdfSelection.end?.offscreen == false
+              && pdfSelection.inkRGB == 0xF1F1F1 && pdfSelection.blocksMarkup == true,
+              "PDF cross-page scope, theme ink and active grip survive the native handoff")
+        let content = handles.inContent(topOffset: -24, height: 796)
+        let anchored = NativeSelectionToolbarLayout.position(bounds: content, in: CGSize(width: 390, height: 796),
+            chromeVisible: false, speechVisible: false)
+        check(anchored.y + NativeSelectionToolbarLayout.height / 2 <= 131 - 16 - 24 - 22,
+              "The upper grip keeps a full touch target below the toolbar")
+        let scrolled = handles.inContent(topOffset: -62, height: 758)
+        let below = NativeSelectionToolbarLayout.position(bounds: scrolled, in: CGSize(width: 390, height: 758),
+            chromeVisible: false, speechVisible: false)
+        check(below.y - NativeSelectionToolbarLayout.height / 2 >= 131 + 16 - 62 + 22,
+              "Near the top of the scroll surface the toolbar clears the lower grip")
 
         print("Passed \(assertions) iOS preference, widget-link, filter, search, swipe-delete and transition regression assertions.")
     }

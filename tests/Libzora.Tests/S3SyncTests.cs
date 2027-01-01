@@ -881,7 +881,8 @@ public sealed class S3SyncTests
                         Array.Empty<S3SyncTombstone>(),
                         CancellationToken.None,
                         baseline,
-                        baseline.CreatedAt
+                        baseline.CreatedAt,
+                        false
                     ])!;
 
             var baseline = await CaptureFull();

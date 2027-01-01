@@ -70,6 +70,7 @@ public partial class MainWindow
         ShowSyncStatusIconCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         ShowLibraryPresenceIconCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         PreferredOpenFormatBox.SelectionChanged += (_, _) => ScheduleAppSettingsAutoSave();
+        ReaderCacheModeBox.SelectionChanged += (_, _) => ScheduleAppSettingsAutoSave();
         AutoBackupRetentionBox.ValueChanged += (_, _) => ScheduleAppSettingsAutoSave();
         NetworkProxyBox.PropertyChanged += (_, e) =>
         {
@@ -260,8 +261,7 @@ public partial class MainWindow
 
     private async Task RefreshManagedResourcesAsync(CancellationToken cancellationToken = default)
     {
-        ManagedFonts.Clear();
-        foreach (var font in await _fontLibrary.ListAsync(cancellationToken)) ManagedFonts.Add(font);
+        await RefreshManagedFontsAsync(cancellationToken);
         ManagedDictionaries.Clear();
         foreach (var dictionary in await _dictionaryService.ListAsync(cancellationToken)) ManagedDictionaries.Add(dictionary);
     }

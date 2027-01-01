@@ -11,14 +11,28 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService
 {
-    private async Task<DatabaseMergeResult> ApplyRemoteSnapshotsAsync(
+    private Task<DatabaseMergeResult> ApplyRemoteSnapshotsAsync(
         ISyncObjectStore client,
         S3SyncSettings settings,
         S3SyncSnapshot localSnapshot,
         S3SyncSnapshot? baselineSnapshot,
         IReadOnlyList<S3SyncSnapshot> remoteSnapshots,
         IProgress<string>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        ApplyRemoteSnapshotsCoreAsync(
+            client, settings, localSnapshot, baselineSnapshot, remoteSnapshots, progress, cancellationToken, null,
+            hydrateTrashCovers: false);
+
+    private async Task<DatabaseMergeResult> ApplyRemoteSnapshotsCoreAsync(
+        ISyncObjectStore client,
+        S3SyncSettings settings,
+        S3SyncSnapshot localSnapshot,
+        S3SyncSnapshot? baselineSnapshot,
+        IReadOnlyList<S3SyncSnapshot> remoteSnapshots,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken,
+        IReadOnlyList<S3SyncTerminalPurge>? terminalPurges,
+        bool hydrateTrashCovers = true)
     {
         var snapshots = remoteSnapshots
             .GroupBy(snapshot => NormalizeKnownDeviceId(snapshot.DeviceId), StringComparer.OrdinalIgnoreCase)
@@ -43,7 +57,9 @@ public sealed partial class S3SyncService
             cancellationToken);
         var readingHistoryMerged = await ConsolidateLocalReadingHistoryAsync(cancellationToken);
 
-        if (snapshots.Length == 0)
+        if (snapshots.Length == 0 && terminalPurges is not { Count: > 0 }
+            && !(localSnapshot.TrashItems ?? []).Any(item => TrashCoverHash(item) is not null
+                && !localSnapshot.LocalTrashCoverPaths.ContainsKey(item.Id)))
         {
             if (duplicateBooksMerged > 0)
                 warnings.Add(UiText.Get("已自动合并 {0} 本重复书籍。", duplicateBooksMerged));
@@ -262,7 +278,9 @@ public sealed partial class S3SyncService
         }
         RefilterRemoteRows();
         var preparedFilesByLocalId = new Dictionary<Guid, PreparedSyncFile>();
-        var plannedRelativePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Remote-only rows own their paths even while there is no file on disk.
+        var plannedRelativePaths = localIdentity.FilesById.Values.Select(file => file.RelativePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var remoteOnlyFileHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var remoteBookIds = new HashSet<Guid>();
         var coverUpdates = new Dictionary<Guid, (string RelativePath, DateTimeOffset UpdatedAt, string? SyncVersion)>();
@@ -273,7 +291,10 @@ public sealed partial class S3SyncService
         progress?.Report(settings.DownloadBookFilesOnSync
             ? UiText.Get("正在准备书籍文件…")
             : UiText.Get("正在登记书籍文件元数据…"));
-        var fileDownloadRequests = new List<(string Hash, string AbsolutePath, string FileName)>();
+        var localSnapshotBooks = new Dictionary<Guid, S3SyncBook>();
+        foreach (var book in localSnapshot.Books) localSnapshotBooks.TryAdd(book.Id, book);
+        var fileDownloadRequests = new List<(Guid FileId, string AbsolutePath, string FileName, Guid BookId, long Size)>();
+        using var stagedDownloads = new StagedBookDownloads();
         foreach (var remoteFile in remoteFiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -301,14 +322,16 @@ public sealed partial class S3SyncService
             var relativePath = existing?.RelativePath;
             if (existing is not null
                 && remoteBooksById.TryGetValue(remoteFile.BookId, out var remoteBook)
-                && ShouldApplyRemoteFileName(remoteBook, localBookId, localSnapshot))
+                && ShouldApplyRemoteFileName(remoteBook, localBookId, localSnapshotBooks))
             {
+                plannedRelativePaths.Remove(existing.RelativePath);
                 relativePath = GetAvailableRemoteFilePath(
                     existing.RelativePath,
                     remoteFile.FileName,
                     remoteFile.Format,
                     remoteFile.Sha256,
                     plannedRelativePaths);
+                plannedRelativePaths.Add(existing.RelativePath);
             }
 
             relativePath ??= Path.Combine(
@@ -332,7 +355,7 @@ public sealed partial class S3SyncService
             plannedRelativePaths.Add(prepared.RelativePath);
 
             if (settings.DownloadBookFilesOnSync)
-                fileDownloadRequests.Add((remoteFile.Sha256, absolutePath, remoteFile.FileName));
+                fileDownloadRequests.Add((localFileId, absolutePath, remoteFile.FileName, localBookId, remoteFile.Size));
         }
 
         // Path planning above is cheap and order-sensitive; the network part is
@@ -341,25 +364,59 @@ public sealed partial class S3SyncService
         if (fileDownloadRequests.Count > 0)
         {
             var warningLock = new object();
+            var downloadFileProgress = progress as IProgress<S3SyncFileProgress>;
+            var completedDownloads = 0;
             await Parallel.ForEachAsync(
                 fileDownloadRequests,
                 new ParallelOptions
                 {
-                    MaxDegreeOfParallelism = Math.Max(1, settings.ConcurrentRequests),
+                    MaxDegreeOfParallelism = EffectiveDownloadConcurrency(settings),
                     CancellationToken = cancellationToken
                 },
                 async (request, token) =>
                 {
                     try
                     {
-                        if (await EnsureLocalBlobAsync(
+                        var staged = await StageBookDownloadAsync(
                                 client,
                                 settings,
-                                request.Hash,
+                                preparedFilesByLocalId[request.FileId],
+                                localIdentity.FilesById.GetValueOrDefault(request.FileId),
                                 request.AbsolutePath,
-                                progress,
-                                token))
+                                token,
+                                downloadFileProgress is null ? null : (received, total) =>
+                                {
+                                    var effectiveTotal = total > 0 ? total : Math.Max(1, request.Size);
+                                    downloadFileProgress.Report(new(
+                                        S3SyncFileStage.Downloading,
+                                        Volatile.Read(ref completedDownloads),
+                                        fileDownloadRequests.Count,
+                                        request.FileName,
+                                        effectiveTotal,
+                                        request.BookId,
+                                        Math.Min(received, effectiveTotal),
+                                        effectiveTotal));
+                                });
+                        if (staged is not null)
+                        {
+                            lock (warningLock) stagedDownloads.Add(request.FileId, staged);
+                            progress?.Report(UiText.Get("已下载 {0}", Path.GetFileName(request.AbsolutePath)));
                             Interlocked.Increment(ref filesDownloaded);
+                            var doneProgress = Interlocked.Increment(ref completedDownloads);
+                            if (downloadFileProgress is not null)
+                            {
+                                var finalBytes = Math.Max(1, request.Size);
+                                downloadFileProgress.Report(new(
+                                    S3SyncFileStage.Downloaded,
+                                    doneProgress,
+                                    fileDownloadRequests.Count,
+                                    request.FileName,
+                                    finalBytes,
+                                    request.BookId,
+                                    finalBytes,
+                                    finalBytes));
+                            }
+                        }
                     }
                     catch (SyncObjectNotFoundException)
                     {
@@ -383,7 +440,7 @@ public sealed partial class S3SyncService
         foreach (var prepared in preparedFilesByLocalId.Values)
         {
             var absolutePath = ResolveDataPath(prepared.RelativePath);
-            if (absolutePath is null || !File.Exists(absolutePath))
+            if (!stagedDownloads.ContainsKey(prepared.LocalFileId) && (absolutePath is null || !File.Exists(absolutePath)))
                 remoteOnlyFileHashes.Add(prepared.Source.Sha256);
         }
 
@@ -405,7 +462,7 @@ public sealed partial class S3SyncService
                 continue;
 
             var existing = localIdentity.BooksById.GetValueOrDefault(localBookId);
-            var localSnapshotBook = localSnapshot.Books.FirstOrDefault(book => book.Id == localBookId);
+            var localSnapshotBook = localSnapshotBooks.GetValueOrDefault(localBookId);
             var localCoverPath = localSnapshotBook?.LocalCoverPath ?? existing?.CoverPath;
             var remoteWins = localSnapshotBook is null
                 || IsRowNewer(
@@ -437,7 +494,7 @@ public sealed partial class S3SyncService
                 coverRequests,
                 new ParallelOptions
                 {
-                    MaxDegreeOfParallelism = Math.Max(1, settings.ConcurrentRequests),
+                    MaxDegreeOfParallelism = EffectiveDownloadConcurrency(settings),
                     CancellationToken = cancellationToken
                 },
                 async (entry, token) =>
@@ -488,6 +545,11 @@ public sealed partial class S3SyncService
         }
 
         var retainedWarningCount = warnings.Count;
+        using var trashCovers = new TrashCoverDownloads();
+        // Read-only exports fetch all trash assets together in HydrateTrashForExportAsync.
+        if (hydrateTrashCovers)
+            await PrepareTrashCoversAsync(client, settings, localSnapshot, snapshots, tombstoneIndex,
+                trashCovers, warnings, cancellationToken);
         var retainedBooks = await PrepareReadingMaterialBooksAsync(client, settings, snapshots, bookMap, progress, warnings, cancellationToken);
         isPartial |= warnings.Count > retainedWarningCount;
         var locallyKnownFiles = localIdentity.FilesById.Values.ToDictionary(file => file.Id, file => file.BookId);
@@ -508,14 +570,8 @@ public sealed partial class S3SyncService
             // Network I/O may have taken minutes. Rebase against the current
             // database and deletion journal under the same writer transaction
             // that applies the merge, so a just-deleted row cannot be revived.
-            var currentLocal = await CaptureIncrementalDatabaseSnapshotAsync(
-                connection, transaction, localSnapshot.DeviceId, localSnapshot.Tombstones,
-                localSnapshot, localSnapshot.CreatedAt, DateTimeOffset.UtcNow, cancellationToken,
-                // A local edit whose wall clock moved backwards can fall behind
-                // the incremental cursor. Re-read the small non-annotation
-                // tables so such an edit still gets a new hybrid-clock version
-                // instead of being overwritten by an older remote row.
-                fullScanNonAnnotationTables: true);
+            var currentLocal = await CaptureCurrentMergeBaselineAsync(
+                connection, transaction, localSnapshot, cancellationToken);
             mergedBaseline = currentLocal;
             await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
             var clock = await S3SyncClock.LoadAsync(
@@ -556,16 +612,29 @@ public sealed partial class S3SyncService
                 FilterReadingTombstones(currentLocal.Tombstones, readingReset),
                 snapshots.SelectMany(snapshot => FilterReadingTombstones(snapshot.Tombstones ?? [], readingReset)));
             tombstoneIndex = BuildTombstoneIndex(localSnapshot.Tombstones);
+            var activeTerminalPurges = MergeTerminalPurges(
+                terminalPurges is { Count: > 0 } ? [new S3SyncSnapshot { TerminalPurges = terminalPurges.ToArray() }] : [],
+                [currentLocal],
+                snapshots);
+            EnforceTerminalPurgeFence(snapshots.Prepend(currentLocal), activeTerminalPurges);
             RefilterRemoteRows();
+            var remoteFileByLocalId = new Dictionary<Guid, S3SyncBookFile>();
+            foreach (var file in remoteFiles)
+                if (fileMap.TryGetValue(file.Id, out var mappedFileId))
+                    remoteFileByLocalId.TryAdd(mappedFileId, file);
             foreach (var (id, prepared) in preparedFilesByLocalId.ToArray())
             {
-                var source = remoteFiles.FirstOrDefault(file => fileMap.GetValueOrDefault(file.Id) == id);
-                if (source is not null) preparedFilesByLocalId[id] = prepared with { Source = source };
+                if (remoteFileByLocalId.TryGetValue(id, out var source))
+                    preparedFilesByLocalId[id] = prepared with { Source = source };
                 else
                 {
                     preparedFilesByLocalId.Remove(id);
-                    var unusedPath = ResolveDataPath(prepared.RelativePath);
-                    if (unusedPath is not null) pathsToDelete.Add(unusedPath);
+                    if (stagedDownloads.Remove(id, out var discarded))
+                    {
+                        TryDeleteSyncPartialFile(discarded.Path);
+                        if (discarded.VerifiedCiphertext is { } ciphertext) TryDeleteSyncPartialFile(ciphertext);
+                        filesDownloaded--;
+                    }
                 }
             }
             var survivingBookIds = remoteBooks.Select(book => bookMap[book.Id]).ToHashSet();
@@ -588,6 +657,8 @@ public sealed partial class S3SyncService
                 locallyKnownFiles[file.Id] = file.BookId;
             foreach (var prepared in preparedFilesByLocalId.Values)
                 locallyKnownFiles[prepared.LocalFileId] = prepared.LocalBookId;
+            PublishBookDownloads(stagedDownloads, preparedFilesByLocalId, localIdentity, currentLocal,
+                currentFilesById, synchronizedFileMoves, cancellationToken);
             MoveSynchronizedFilePaths(
                 preparedFilesByLocalId.Values,
                 currentLocal,
@@ -715,7 +786,12 @@ public sealed partial class S3SyncService
                 AddParameter(command, "$size", prepared.Source.Size);
                 AddParameter(command, "$sha256", prepared.Source.Sha256.ToLowerInvariant());
                 AddParameter(command, "$syncUpdatedAt", prepared.Source.ModifiedAt.ToString("O"));
-                changed |= await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+                var inserted = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+                changed |= inserted;
+                // A concurrent import or another remote row can win the unique hash.
+                if (!inserted && stagedDownloads.ContainsKey(prepared.LocalFileId)
+                    && ResolveDataPath(prepared.RelativePath) is { } unusedPath)
+                    pathsToDelete.Add(unusedPath);
                 locallyKnownFiles[prepared.LocalFileId] = prepared.LocalBookId;
             }
 
@@ -922,6 +998,9 @@ public sealed partial class S3SyncService
                         && !string.Equals(originDeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase)
                         && !ReaderSyncedPositionMarkerStore.AreSameReadingPosition(localProgress, item))
                     {
+                        var aheadLocal = ReaderSyncedPositionMarkerStore.IsLocalAheadOfRemote(localProgress, item)
+                            ? localProgress
+                            : null;
                         await ReaderSyncedPositionMarkerStore.UpsertInTransactionAsync(
                             connection,
                             transaction,
@@ -930,7 +1009,8 @@ public sealed partial class S3SyncService
                             item,
                             originDeviceId,
                             DateTimeOffset.UtcNow,
-                            cancellationToken);
+                            cancellationToken,
+                            aheadLocal);
                     }
                     else if (string.Equals(originDeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase))
                     {
@@ -984,21 +1064,14 @@ public sealed partial class S3SyncService
                 changed |= await command.ExecuteNonQueryAsync(cancellationToken) > 0;
             }
 
-            foreach (var layoutGroup in remoteLayouts.GroupBy(layout => layout.BookFileId))
+            foreach (var layoutGroup in remoteLayouts.Where(row => fileMap.ContainsKey(row.BookFileId))
+                         .GroupBy(row => fileMap[row.BookFileId]))
             {
-                var layout = MergeRemoteLayouts(layoutGroup);
-                if (!TryMapReaderRow(layout.BookFileId, fileMap, locallyKnownFiles, out var localBookId, out var localFileId))
-                    continue;
-                S3SyncLayout mergedLayout;
-                if (currentLayouts.TryGetValue(localFileId, out var localLayout))
-                {
-                    mergedLayout = MergeLayoutRows(localLayout, layout);
-                    if (ReferenceEquals(mergedLayout, localLayout)) continue;
-                }
-                else
-                {
-                    mergedLayout = layout;
-                }
+                var localFileId = layoutGroup.Key;
+                if (!locallyKnownFiles.TryGetValue(localFileId, out var localBookId)) continue;
+                currentLayouts.TryGetValue(localFileId, out var localLayout);
+                var mergedLayout = MergeRemoteLayouts(layoutGroup, localLayout);
+                if (ReferenceEquals(mergedLayout, localLayout)) continue;
                 var normalized = ReaderLayoutDefaults.Normalize(new ReaderLayoutSettings(
                     mergedLayout.FontScale,
                     mergedLayout.LineHeight,
@@ -1009,7 +1082,10 @@ public sealed partial class S3SyncService
                     mergedLayout.VerticalWriting,
                     mergedLayout.TwoPageMode)
                 {
-                    ParagraphIndent = mergedLayout.ParagraphIndent
+                    ParagraphIndent = mergedLayout.ParagraphIndent,
+                    TypographyMode = mergedLayout.TypographyMode ?? ReaderTypographyMode.Smart,
+                    ParagraphSpacing = mergedLayout.ParagraphSpacing ?? ReaderLayoutDefaults.DefaultParagraphSpacing,
+                    AlignLeft = mergedLayout.AlignLeft ?? false
                 });
                 var normalizedAppearance = ReaderAppearanceSettings.Normalize(new ReaderAppearanceSettings
                 {
@@ -1023,11 +1099,13 @@ public sealed partial class S3SyncService
                     INSERT INTO ReaderLayoutSettings (
                         BookFileId, BookId, FontScale, LineHeight, MaxWidth, BodyPadding,
                         FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
+                        TypographyMode, ParagraphSpacing, AlignLeft,
                         UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
                         AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt)
                     VALUES (
                         $bookFileId, $bookId, $fontScale, $lineHeight, $maxWidth, $bodyPadding,
                         $fontFamily, $flowMode, $verticalWriting, $twoPageMode, $paragraphIndent,
+                        $typographyMode, $paragraphSpacing, $alignLeft,
                         $useBookOverride, $appearanceTheme, $appearancePaperEnabled,
                         $appearancePaperStrength, $appearanceFibersEnabled, $profileUpdatedAt, $layoutUpdatedAt, $updatedAt)
                     ON CONFLICT(BookFileId) DO UPDATE SET
@@ -1036,7 +1114,8 @@ public sealed partial class S3SyncService
                         BodyPadding = excluded.BodyPadding, FontFamily = excluded.FontFamily,
                         FlowMode = excluded.FlowMode, VerticalWriting = excluded.VerticalWriting,
                         TwoPageMode = excluded.TwoPageMode, ParagraphIndent = excluded.ParagraphIndent,
-                        UseBookOverride = excluded.UseBookOverride,
+                        TypographyMode = excluded.TypographyMode, ParagraphSpacing = excluded.ParagraphSpacing,
+                        AlignLeft = excluded.AlignLeft, UseBookOverride = excluded.UseBookOverride,
                         AppearanceTheme = excluded.AppearanceTheme,
                         AppearancePaperEnabled = excluded.AppearancePaperEnabled,
                         AppearancePaperStrength = excluded.AppearancePaperStrength,
@@ -1057,6 +1136,9 @@ public sealed partial class S3SyncService
                 AddParameter(command, "$verticalWriting", normalized.VerticalWriting ? 1 : 0);
                 AddParameter(command, "$twoPageMode", normalized.TwoPageMode ? 1 : 0);
                 AddParameter(command, "$paragraphIndent", normalized.ParagraphIndent ? 1 : 0);
+                AddParameter(command, "$typographyMode", (int)normalized.TypographyMode);
+                AddParameter(command, "$paragraphSpacing", normalized.ParagraphSpacing);
+                AddParameter(command, "$alignLeft", normalized.AlignLeft ? 1 : 0);
                 AddParameter(command, "$useBookOverride", mergedLayout.ProfileUpdatedAt is not null && mergedLayout.UseBookOverride ? 1 : 0);
                 AddParameter(command, "$appearanceTheme", (int)normalizedAppearance.Theme);
                 AddParameter(command, "$appearancePaperEnabled", normalizedAppearance.PaperEnabled ? 1 : 0);
@@ -1085,12 +1167,14 @@ public sealed partial class S3SyncService
                     connection, transaction, localFileId, stats.SecondsByDevice, stats.CumulativeSeconds, cancellationToken);
                 var mergedListening = Math.Min(mergedSeconds, await ReadingTimeSyncTracker.MergeListeningAsync(
                     connection, transaction, localFileId, stats.ListeningSecondsByDevice, cancellationToken));
+                await ReadingTimeSyncTracker.MergePaceAsync(
+                    connection, transaction, localFileId, stats.PaceByDevice, cancellationToken);
                 var localStatsRow = currentStatsRows.GetValueOrDefault(localFileId);
                 var hasFinished = stats.HasFinished || stats.ProgressPercent >= 99.5 || localStatsRow?.HasFinished == true;
-                var statsIsNewer = localStatsRow is null
-                    || IsRowNewer(
-                        stats.SyncVersion, stats.UpdatedAt,
-                        localStatsRow.SyncVersion, localStatsRow.UpdatedAt);
+                var statsIsNewer = localStatsRow is null || localStatsRow.UpdatedAt == default
+                    || stats.UpdatedAt != default && IsRowNewer(
+                        stats.EffectiveProgressVersion, stats.UpdatedAt,
+                        localStatsRow.EffectiveProgressVersion, localStatsRow.UpdatedAt);
                 var progressPercent = statsIsNewer ? stats.ProgressPercent : localStatsRow!.ProgressPercent;
                 var completedChapters = statsIsNewer ? stats.CompletedChapters : localStatsRow!.CompletedChapters;
                 var totalChapters = statsIsNewer ? stats.TotalChapters : localStatsRow!.TotalChapters;
@@ -1154,6 +1238,19 @@ public sealed partial class S3SyncService
                 cancellationToken);
 
             changed |= await SaveReadingMaterialBooksAsync(connection, transaction, retainedBooks, cancellationToken);
+            using var trashPruning = new SqliteBookLibraryService.TrashFilePruning(_paths);
+            changed |= await ApplyRemoteTrashAndTerminalPurgesAsync(
+                connection,
+                transaction,
+                currentLocal,
+                activeTerminalPurges,
+                snapshots,
+                trashPruning,
+                tombstoneIndex,
+                remoteOnlyFileHashes,
+                pathsToDelete,
+                cancellationToken);
+            changed |= await AttachTrashCoversAsync(connection, transaction, trashCovers, synchronizedFileMoves, cancellationToken);
 
             // Older snapshots can contain both the system "未收藏" row and
             // user-created collection rows. Keep the derived system view
@@ -1182,7 +1279,9 @@ public sealed partial class S3SyncService
             await SuppressDeletionTrackingAsync(connection, transaction, false, cancellationToken);
             await clock.SaveAsync(connection, transaction, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            trashPruning.Commit(queued: true);
             synchronizedFileMoves.Clear();
+            stagedDownloads.Commit();
             if (duplicateBooksMerged > 0)
                 warnings.Add(UiText.Get("已自动合并 {0} 本重复书籍。", duplicateBooksMerged));
         }

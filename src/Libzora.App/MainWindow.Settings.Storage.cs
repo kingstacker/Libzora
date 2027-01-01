@@ -44,41 +44,43 @@ public partial class MainWindow
     private void RenderStorageUsage()
     {
         if (_storageUsage is not { } snapshot) return;
-        StorageUsageTotalText.Text = FormatStorageBytes(snapshot.TotalBytes);
-        StorageUsageClearableText.Text = FormatStorageBytes(snapshot.ClearableCacheBytes);
+        var total = snapshot.TotalBytes;
+        StorageUsageTotalText.Text = ByteSizeFormat.Format(total);
+        StorageUsageClearableText.Text = ByteSizeFormat.Format(snapshot.ClearableCacheBytes);
         StorageUsageRows.Children.Clear();
         StorageUsageBar.Children.Clear();
         StorageUsageBar.ColumnDefinitions.Clear();
 
-        foreach (var category in snapshot.Categories.OrderByDescending(item => item.Bytes))
+        var dark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+        StorageUsageBreakdownTitle.IsVisible = StorageUsageRows.IsVisible = total > 0;
+        foreach (var category in snapshot.Categories.Where(item => item.Bytes > 0))
         {
-            var (label, color) = category.Key switch
+            var (label, lightColor, darkColor) = category.Key switch
             {
-                "books" => ("书籍", "#3B82F6"),
-                "dictionaries" => ("词典", "#8B5CF6"),
-                "fonts" => ("字体", "#14B8A6"),
-                "cache" => ("缓存与封面", "#F59E0B"),
-                "backupsTrash" => ("备份与回收站", "#F43F5E"),
-                _ => ("数据库与其他", "#9CA3AF")
+                "books" => ("书籍", "#257DE0", "#338CED"),
+                "dictionaries" => ("词典", "#F47230", "#E76624"),
+                "fonts" => ("字体", "#00B894", "#00A888"),
+                "cache" => ("阅读缓存与日志", "#F2A600", "#D28E05"),
+                "covers" => ("封面", "#EE7FAC", "#E24D8B"),
+                "conversions" => ("格式转换", "#008A17", "#0AAC23"),
+                "audio" => ("听书缓存", "#6A4CE2", "#9887EF"),
+                "backupsTrash" => ("备份与回收站", "#EC4647", "#EB6263"),
+                _ => ("数据库与其他", "#9CA3AF", "#858594")
             };
-            var brush = new SolidColorBrush(Color.Parse(color));
-            if (category.Bytes > 0)
-            {
-                var column = StorageUsageBar.ColumnDefinitions.Count;
-                StorageUsageBar.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(category.Bytes, GridUnitType.Star)));
-                var segment = new Border { Background = brush, Margin = new Thickness(0, 0, 2, 0) };
-                Grid.SetColumn(segment, column);
-                StorageUsageBar.Children.Add(segment);
-            }
-            var percent = snapshot.TotalBytes == 0 ? 0 : 100d * category.Bytes / snapshot.TotalBytes;
-            var percentText = category.Bytes == 0 ? "0%"
-                : percent < 0.1 ? "<" + 0.1.ToString("0.0", UiText.CurrentCulture) + "%"
+            var brush = new SolidColorBrush(Color.Parse(dark ? darkColor : lightColor));
+            var column = StorageUsageBar.ColumnDefinitions.Count;
+            StorageUsageBar.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(category.Bytes, GridUnitType.Star)));
+            var segment = new Border { Background = brush, Margin = new Thickness(0, 0, 2, 0) };
+            Grid.SetColumn(segment, column);
+            StorageUsageBar.Children.Add(segment);
+            var percent = 100d * category.Bytes / total;
+            var percentText = percent < 0.1 ? "<" + 0.1.ToString("0.0", UiText.CurrentCulture) + "%"
                 : percent.ToString("0.0", UiText.CurrentCulture) + "%";
             var details = T("{0} 个文件", category.FileCount) + " · " + percentText;
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("16,*,Auto"), ColumnSpacing = 8 };
             var marker = new Border { Background = brush, Width = 9, Height = 9, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             var title = new TextBlock { Text = T(label) + "  ·  " + details, TextWrapping = TextWrapping.Wrap };
-            var size = new TextBlock { Text = FormatStorageBytes(category.Bytes), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            var size = new TextBlock { Text = ByteSizeFormat.Format(category.Bytes), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             Grid.SetColumn(title, 1);
             Grid.SetColumn(size, 2);
             row.Children.Add(marker);
@@ -86,15 +88,6 @@ public partial class MainWindow
             row.Children.Add(size);
             StorageUsageRows.Children.Add(row);
         }
-    }
-
-    private static string FormatStorageBytes(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        var size = (double)Math.Max(0, bytes);
-        var unit = 0;
-        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
-        return size.ToString(unit == 0 ? "0" : "0.##", UiText.CurrentCulture) + " " + units[unit];
     }
 
     private bool StorageCleanupIsBusy() =>
@@ -110,7 +103,7 @@ public partial class MainWindow
             await ShowMessageAsync(T("请稍候"), T("请先关闭阅读器并等待后台任务完成，再清理缓存。"));
             return;
         }
-        if (!await ConfirmAsync(T("清理缓存"), T("确定清理阅读缓存和日志吗？书籍、批注、词典、封面和导入暂存文件不会删除。"),
+        if (!await ConfirmAsync(T("清理缓存"), T("确定清理阅读缓存、格式转换缓存和日志吗？离线听书、书籍、批注、词典、封面和导入暂存文件都会保留。"),
                 T("清理缓存"), allowDiagnosticAutoConfirm: false)) return;
         if (_storageUsageBusy || StorageCleanupIsBusy())
         {
@@ -126,7 +119,8 @@ public partial class MainWindow
         IsEnabled = false;
         try
         {
-            await _ttsCacheManager.ClearAllAsync(_lifetimeCancellation.Token);
+            await StopDesktopReaderPruneAsync();
+            NativeReaderHost.TrimSharedReaderCaches(clearAll: true);
             var result = await Task.Run(() =>
             {
                 var service = new StorageUsageService(_paths, _ttsCacheManager.CacheRoot);

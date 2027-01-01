@@ -51,3 +51,6 @@ scripts/desktop-localization/auto/
 
 # Accidental macOS home directory created by local tooling.
 /Library/
+
+# Ephemeral Beta signing staging manifest; never commit actual bindings.
+.libzora-private-beta.json

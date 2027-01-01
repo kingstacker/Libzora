@@ -21,6 +21,8 @@ public sealed class ApplicationModules : IDisposable
         ArgumentNullException.ThrowIfNull(options.MetadataService);
         if (!string.IsNullOrWhiteSpace(options.TtsCacheDirectory))
             _ = Path.GetFullPath(options.TtsCacheDirectory);
+        if (options.RequireSyncBuyout && options.SyncService is not null)
+            throw new ArgumentException("Buyout sync requires the built-in account-aware engine.", nameof(options));
         DataRegion = AccountRegionPaths.ReadActiveRegion(options.Paths);
         Paths = AccountRegionPaths.ForRegion(options.Paths, DataRegion);
         if (DataRegion != AccountRegion.China && (options.Library is not null || options.SyncService is not null))
@@ -28,12 +30,12 @@ public sealed class ApplicationModules : IDisposable
         SecretProtector = options.SecretProtector;
         HasStartupSettings = options.StartupSettings is not null;
         StartupSettings = AppSettings.Normalize(options.StartupSettings);
-        Accounts = new AccountModule(options, DataRegion);
+        Accounts = new AccountModule(options, DataRegion, StartupSettings);
         var regionalOptions = options with { Paths = Paths };
-        Library = new LibraryModule(regionalOptions);
+        Library = new LibraryModule(regionalOptions, DataRegion, Accounts.Service);
         Reader = new ReaderModule(regionalOptions, Library);
         Ai = new AiModule(regionalOptions, StartupSettings, Reader);
-        IDeviceFeatureAccess syncFeatures = AccountAvailability.EnforceSyncEntitlements
+        IDeviceFeatureAccess syncFeatures = options.RequireSyncBuyout || AccountAvailability.EnforceSyncEntitlements
             ? Accounts.Membership
             : AllowAllDeviceFeatureAccess.Instance;
         Sync = new SyncModule(regionalOptions, Accounts.Service, DataRegion, syncFeatures);

@@ -156,6 +156,32 @@ struct NativeMarkdownLogicTests {
         } else {
             fatalError("Expected image block at index 1")
         }
+
+        let inlineBlocks = NativeMarkdownParser.parse("前文![内联](data:image/jpeg;base64,xyz =200x100)后文")
+        check(inlineBlocks.count == 3, "Expected inline data image to split into paragraph, image, paragraph; got \(inlineBlocks.count)")
+        if case let .paragraph(first) = inlineBlocks[0].kind,
+           case let .image(alt, url) = inlineBlocks[1].kind,
+           case let .paragraph(last) = inlineBlocks[2].kind {
+            check(first == "前文" && alt == "内联" && url == "data:image/jpeg;base64,xyz" && last == "后文",
+                  "Inline data image preserves surrounding text order and strips size hint")
+        } else {
+            fatalError("Expected paragraph, image, paragraph for inline data image")
+        }
+    }
+
+    private static func testMaterialParagraphLayout() {
+        let source = "> 从段落中间开始。\r\n> 　　保留下一段的缩进。  \r\n>   English paragraph.\r\n>\r\n> --《示例书》"
+        let layout = NativeMarkdownParser.parse(source, preserveParagraphIndentation: true)
+        guard case let .quote(lines) = layout.first?.kind else { fatalError("Expected quote") }
+        let prose = "从段落中间开始。\n　　保留下一段的缩进。\n  English paragraph."
+        check(lines.first?.kind == .paragraph(prose), "Material citations preserve full-width and ASCII indents without adding one to the partial first paragraph")
+        check(NativeMarkdownInlineParser.plainProse(prose) == prose, "The plain layout path retains line breaks and leading whitespace")
+        check(NativeMarkdownParser.materialQuoteSource(lines.last) == "《示例书》", "Canonical attribution is rendered as a separate source")
+        check(NativeMarkdownParser.materialQuoteSource("--长横线只是正文") == nil, "Ordinary lines are not interpreted as sources")
+        check(NativeMarkdownInlineParser.plainProse("**强调**") == nil, "Rich formatting stays in the Markdown renderer")
+        check(NativeMarkdownInlineParser.plainProse("[link](https://example.com)") == nil, "Links stay in the Markdown renderer")
+        guard case let .quote(defaultLines) = NativeMarkdownParser.parse(source).first?.kind else { fatalError("Expected default quote") }
+        check(defaultLines.first?.kind == .paragraph("从段落中间开始。\n保留下一段的缩进。\nEnglish paragraph."), "Existing assistant Markdown behavior is unchanged")
     }
 
     static func main() {
@@ -165,6 +191,7 @@ struct NativeMarkdownLogicTests {
         testMathFormatter()
         testStreamingUnclosedFence()
         testStandaloneImageBlock()
+        testMaterialParagraphLayout()
         print("NativeMarkdownLogicTests: \(assertions) assertions passed")
     }
 }

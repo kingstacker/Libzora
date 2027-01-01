@@ -5,10 +5,12 @@ using Libzora.Infrastructure;
 namespace Libzora.McpServer;
 
 /// <summary>Reads the current permission snapshot without enabling defaults on errors.</summary>
-internal sealed class McpSettingsReader(AppPaths paths, bool trackActiveRegion)
+internal sealed class McpSettingsReader(AppPaths paths)
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private readonly AppPaths _installation = new(paths.InstallationRoot);
     public string SettingsPath => paths.Settings;
+    public string SessionPath => McpRootPath.SessionPath(_installation);
 
     public McpServerSettings? Read()
     {
@@ -17,23 +19,9 @@ internal sealed class McpSettingsReader(AppPaths paths, bool trackActiveRegion)
             if (File.Exists(Path.Combine(paths.Root, ".libzora-migrated.json")) ||
                 File.Exists(Path.Combine(paths.InstallationRoot, ".libzora-migrated.json")))
                 return null;
-            if (trackActiveRegion)
-            {
-                var installation = new AppPaths(paths.InstallationRoot);
-                var sessionPath = Path.Combine(installation.Data, "account-session.json");
-                var region = AccountRegion.International;
-                if (File.Exists(sessionPath))
-                {
-                    using var session = new FileStream(sessionPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using var sessionDocument = JsonDocument.Parse(session);
-                    if (sessionDocument.RootElement.ValueKind != JsonValueKind.Object ||
-                        !sessionDocument.RootElement.TryGetProperty("activeRegion", out var property) ||
-                        property.ValueKind != JsonValueKind.Number || !property.TryGetInt32(out var value) || !Enum.IsDefined((AccountRegion)value)) return null;
-                    region = (AccountRegion)value;
-                }
-                var active = AccountRegionPaths.ForRegion(installation, region);
-                if (!string.Equals(Path.GetFullPath(active.Root), Path.GetFullPath(paths.Root), PathComparison)) return null;
-            }
+            var active = McpRootPath.ReadActivePaths(_installation);
+            if (active is null || !string.Equals(Path.GetFullPath(active.Root), Path.GetFullPath(paths.Root), PathComparison))
+                return null;
             using var stream = new FileStream(paths.Settings, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var document = JsonDocument.Parse(stream);
             if (document.RootElement.ValueKind != JsonValueKind.Object ||

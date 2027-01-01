@@ -16,17 +16,16 @@ and MTP devices through the bundled libmtp stack.
 - macOS stores its wrapping key in the login Keychain.
 - Windows continues to use DPAPI and its existing data layout.
 
-## Plans and cross-device sync
+## Cross-device sync
 
-The **Free / Trial / Lifetime** plans apply across supported platforms. Free includes full local reading and library management, USB Kindle features, plugins, and your own AI APIs, subject to each platform's device support. Trial is a **7-day free trial, once per account**, claimed explicitly by the user rather than activated on registration or sign-in. Lifetime costs **¥88 once**, is permanent, and needs no renewals.
-
-An active Trial or Lifetime unlocks cross-device books, reading progress, bookmarks, and annotations through **your own S3 / WebDAV**. Every account permits up to **6 simultaneously signed-in devices**. You provide the storage and pay its storage and traffic costs. No plan provides official cloud storage or official cloud sync; the account service handles identity and feature entitlements only and does not receive your books. Trial expiry disables only paid sync features and does not delete your own storage data or local library.
-
-China and International accounts, entitlements, local libraries, and sync namespaces remain isolated. Use matching regional settings on devices meant to sync together; account sessions, storage credentials, and encryption keys remain locally protected and are excluded from library backups. See [account service](account-server.md), [encrypted backups](backup-encryption.md), and [snapshot compatibility](s3-snapshot-compatibility.md).
-
-Lifetime entitlements bind directly to the regional account. Protected administrators grant permanent access based on external authorization; clients can only refresh and validate it, not grant themselves access. Purchase and enablement methods follow actual channel announcements; refresh entitlements after enablement. The existing 7-day and ¥88 rules do not imply an available purchase channel, automatic payment, or payment gateway. The service retains only necessary account/recovery, region isolation, 6-device/session security, trial, entitlement validation/expiry, deactivation, and protected admin grant/revocation/audit functions, with authentication and CSRF. Products/orders/payments, activation-code generation/redemption/management, official-cloud objects/quotas/usage, feedback screenshot uploads, and cloud cleanup are removed from the active service.
-
-Historical paid time-limited entitlements keep their original expiry and do not become permanent. Self-service closure becomes password-and-typed-confirmation account deactivation with session revocation; necessary license/audit records remain, so it is not server-data deletion. Local and user-provided storage data remain. Existing databases, ledgers, historical redeemed codes, and cloud files are not migrated or deleted by this change. Historical codes and ledgers are retained only for necessary read-only compatibility, not renewed redemption.
+Desktop S3 and WebDAV connections transfer directly to the user's storage.
+Keep China and International libraries, credentials and remote prefixes separate.
+Apple builds with the required signing and container configuration also support
+[iCloud](icloud-sync.md). S3, WebDAV and iCloud use the [v6 snapshot contract](s3-snapshot-compatibility.md).
+[Official cloud](official-cloud-delta.md) is a separate international service,
+uses v7 and never falls back to another provider or region. Availability depends
+on the build and service. See [account and device checks](account-server.md)
+and [encrypted backups](backup-encryption.md).
 
 ## macOS feature parity
 
@@ -61,24 +60,45 @@ The macOS head matches the Windows build beyond device access:
   cleanup. The account annotation database is read before `My Clippings.txt`.
 - Custom shortcuts accept Command (`Meta`) as well as Control, and the TTS
   cache uses `~/Library/Caches/Libzora/tts`.
-- The MCP server is published self-contained into `Contents/MacOS/mcp` and uses
-  libmtp plus mounted storage for device tools.
+- The MCP server shares the desktop app's bundled .NET runtime. Each payload
+  keeps `mcp/Libzora.McpServer` as a relative symlink to the executable.
+  Device tools use libmtp and mounted storage.
 - `scripts/uninstall-macos.sh` removes the bundle, library, settings, backups,
   caches and Keychain entry; pass `--keep-data` to remove only the app. See
   [macos-uninstall.md](macos-uninstall.md).
 
 ## Build and package
 
-Install the exact .NET SDK version pinned by the repository root `global.json`
-before building. Release scripts run from the repository root and refuse other
-SDK versions so Linux, macOS and Windows packages are produced by the same SDK.
+Install the exact .NET SDK and workload set versions pinned by the repository
+root `global.json` before building. SDK 10.0.405 includes .NET / ASP.NET Core
+runtime 10.0.16, which fixes CVE-2026-128145 (GHSA-jhxf-6qff-p2jg); the matching
+workload set also selects Mono runtime 10.0.16 for embedded mobile runtimes.
+SDK roll-forward remains disabled. Release scripts refuse other SDK/workload
+versions so Linux, macOS and Windows packages use the same toolchain.
+
+Initialize the pinned manifests with `dotnet workload restore Libzora.sln`,
+even on desktop-only hosts; this does not install iOS/Android workloads. For
+mobile builds, additionally run `dotnet workload restore Libzora.Mobile.sln`.
+The pinned mobile set uses iOS 27.2.10000 and Android 36.1.118; check Xcode and
+Android SDK prerequisites before building. An older workload set can override
+the SDK's Mono runtime with a vulnerable version. The existing CI desktop jobs
+restore only the desktop solution after their NuGet cache step; no mobile CI or
+release trigger is added.
+
+For a local preview, use a prerelease suffix and a fresh output directory. A plain `X.Y.Z` selects production accounts. Run only the pair for your platform; on Intel Macs substitute `osx-x64`.
 
 ```sh
-dotnet --version # must print 10.0.400
+dotnet --version # must print 10.0.405
+dotnet workload restore Libzora.sln
+dotnet workload --version # must print 10.0.405
+
+# Linux x64
 dotnet build src/Libzora.Desktop.Linux/Libzora.Desktop.Linux.csproj -c Release
+bash scripts/build-linux-release.sh 1.1.9-dev.1 "$(mktemp -d)" linux-x64
+
+# macOS Apple Silicon
 dotnet build src/Libzora.Desktop.MacOS/Libzora.Desktop.MacOS.csproj -c Release
-bash scripts/build-linux-release.sh 1.1.3 artifacts/linux linux-x64
-bash scripts/build-macos-release.sh 1.1.3 artifacts/macos osx-arm64
+bash scripts/build-macos-release.sh 1.1.9-dev.1 "$(mktemp -d)" osx-arm64
 ```
 
 macOS release packaging also requires Xcode 26 or newer to compile the layered
@@ -132,7 +152,7 @@ WebKit when `libWPEWebKit-2.0.so.1` is installed. Ubuntu 22.04 does not package
 that WPE 2.0 ABI, so the `.deb` remains installable there through the
 WebKitGTK 4.1 fallback.
 
-Windows and macOS read-aloud use installed local system voices only. Windows
+Windows and macOS read-aloud use installed local system voices by default. Windows
 uses SAPI through the built-in Windows PowerShell host; macOS uses `/usr/bin/say`.
 Both generate PCM WAV files for the shared cache and existing in-process players.
 No book text is uploaded and no Python/edge-tts environment is installed on those
@@ -142,8 +162,7 @@ packs (Kokoro v1.1-zh int8/fp32 and MeloTTS zh/en) from the pinned GitHub Releas
 verify their SHA-256 and run them fully offline; nothing is downloaded until the
 user chooses a pack. Linux retains its existing online edge-tts integration.
 
-The Settings > Diagnostics page performs the same local checks at runtime and
-shows the detected WebView library, writable data paths, bundled PDF parser,
+**Settings → Integrations & diagnostics → Runtime environment checks** shows the detected WebView library, writable data paths, bundled PDF parser,
 Calibre, TTS and Kindle service. PDFium native assets ship for Windows, Linux
 and macOS. PDF pages and first-page covers use the same renderer; its text
 geometry drives selection, underlines, highlights and editable comments.
@@ -164,19 +183,27 @@ OCR is not included. PDF page notes can be anchored to arbitrary normalized page
 positions. PDF zoom and the position within a page are restored without changing
 EPUB typography preferences.
 
-The `Development Build` GitHub Actions workflow runs only when manually
-dispatched. It chooses the next development version based on the latest stable
-release (or a manually supplied base version). Its `platform` input defaults to
-`all`, building Windows, Linux and macOS packages. A complete build on `dev`,
-`develop` or a `dev/` branch publishes a GitHub pre-release tagged with the
-development version. Selecting `windows`, `linux` or `macos` builds only that
-platform and keeps its artifacts for seven days without publishing an incomplete
-Release. The stable `Release` workflow still builds and verifies every platform
-before publishing. It pins all builds and release notes to one immutable source
-commit, and creates the stable tag only after all builds, smoke tests and artifact
+The manual `Development Build` workflow produces preview artifacts only.
+Choose `all`, `windows`, `linux` or `macos`. The shared Windows job is callable
+only by workflows. Use [Release](client-release.md) for desktop distribution.
+Choose Beta on `dev` with `X.Y.Z-dev.N` or production on `master` with `X.Y.Z`.
+The default is a read-only preflight. Packaging includes macOS notarization.
+Publishing a Beta produces a GitHub pre-release with download and checksum
+instructions and empty update manifest notes. No changelog is required for Beta.
+
+Only a dedicated stable-release preparation branch updates `CHANGELOG.md` and
+`CHANGELOG.en.md`: review the actual changes merged since the previous stable
+release and summarize them once in matching version sections, preserving release
+history and incorporating any existing unreleased entries without losing them.
+Ordinary feature and bug-fix branches must not edit either changelog or append
+`未发布` / `Unreleased` entries. Merge the preparation PR into `dev` before the
+maintainer merges `dev` into `master`. The maintainer then [manually dispatches the stable release](client-release.md) and reviews the generated plan and checksums. The workflow
+reads the prepared version sections for its release notes and update manifest,
+and still builds and verifies every platform before publishing. It pins all builds
+and release notes to one immutable source commit, and creates the stable tag only
+after all builds, smoke tests and artifact
 preparation succeed. A failed build can retry the same unconsumed version with a
-fix; explicitly rebuilding an existing tag uses its original commit and never
-moves the tag.
+fix. Existing tags and releases block publication.
 
 All desktop workflows select the exact SDK from the checked-out revision's
 `global.json`, reuse an already installed matching SDK, and cache NuGet packages
@@ -188,52 +215,116 @@ A cache miss is normal and the first successful run populates it. Package publis
 already builds the platform head, so CI does not run an extra standalone head
 build immediately beforehand.
 
-Quick test coverage is unchanged. Portable test projects run in separate steps
-and result directories; Windows keeps its solution-wide test run. Both have
-console progress, TRX results and a five-minute hang diagnostic (`--blame-hang`).
+The `Linux validation` workflow runs portable, platform-common and UI smoke tests
+in separate steps and result directories. Each uses console progress, TRX results
+and a five-minute hang diagnostic (`--blame-hang`).
 Each test step has a 15-minute limit. Failed jobs upload test
 results and any diagnostic dumps as non-release artifacts retained for seven
 days. Linux validation cancels superseded runs for the same PR/ref; stable
 release jobs are never automatically cancelled by a newer release.
 
-Calibre is not bundled in any Windows, Linux or macOS archive. It is optional and is
-discovered from the application directory, standard install locations or
-`PATH`, or the user can select `ebook-convert` in Settings. On Debian/Ubuntu,
-the `.deb` lists `calibre` only as a suggested package, so installing Libzora
-does not automatically install it.
+### Calibre build inputs
 
-The Settings page also offers explicit user-initiated installation buttons.
-Windows downloads the official signed MSI and launches Windows Installer;
-Linux runs calibre's official isolated installer into `~/calibre-bin` without
-root; macOS verifies the official DMG and application signature before placing
-`calibre.app` in `~/Applications`. KFX Input is downloaded from the project's
-mirror when available (calibre's official plugin index otherwise), validated
-as a plugin ZIP and installed with the detected `calibre-customize`. These
-downloads never become part of a Libzora release artifact.
+Desktop packages include a compressed, single-architecture headless Calibre
+converter and the original compressed KFX Input plugin. Windows uses ZIP;
+macOS and Linux use `.tar.xz`. `scripts/bundle-calibre-converter.py` builds
+these payloads from pinned Calibre 9.21.0 inputs, strips GUI/Chromium/TTS/FFmpeg,
+records sizes and SHA-256 in a local `manifest.json`, and includes matching
+Calibre source and trimming scripts. Only build machines fetch inputs; users
+never download a separate converter, plugin or full Calibre installation.
+Local inputs can be supplied through `LIBZORA_CALIBRE_INPUT`,
+`LIBZORA_KFX_INPUT` and `LIBZORA_CALIBRE_SOURCE` for offline builds.
+Use the original installer or archive for the target, the exact plugin ZIP and
+matching source tarball. Local file overrides must match the lock; unpacked
+application directories are trusted maintainer inputs, not CI inputs.
 
-Local macOS builds and GitHub Releases use ad-hoc signing when Apple
-distribution credentials are not configured. The Gatekeeper override steps
-required for that build are in `macos-adhoc-install.md`. Development Build
-pre-releases are always ad-hoc signed; only the stable Release workflow imports
-distribution credentials.
+The consumer uses `scripts/calibre-bundles.lock.json`, not a website manifest.
+Every external asset is checked for size and SHA-256 before use, even after a
+cache hit. The cache (`~/.cache/libzora-calibre`, or `--cache DIR`) and public
+R2 path `https://dl.libzora.org/calibre/<version>/<sha256>/<filename>` contain
+no credentials. If the mirror is unavailable, fetch the pinned Calibre installer,
+source and KFX Input ZIP from their official origins as needed. A changed plugin
+at the upstream URL, a redirect or incorrect download bytes stop the build;
+never accept a new pin automatically. A locally rebuilt converter is cached only
+if its bytes match the checked-in digest. Linux tests the resulting converter
+on the matching host architecture. macOS caches a **pre-signing** intermediate,
+never a release signature; normal signing, notarization, stapling and final
+archive verification still run on release builds.
 
-For normal Gatekeeper-approved distribution, configure these repository
-secrets:
-`APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, and `APPLE_NOTARY_ISSUER`.
-`APPLE_SIGNING_IDENTITY` and `APPLE_KEYCHAIN_PASSWORD` are optional; the
-workflow discovers the Developer ID identity and generates a temporary
-keychain password when they are omitted. The release job imports the
-certificate, signs with the hardened runtime, notarizes, staples and validates
-the app, then signs, notarizes and staples the DMG as well. Supplying only part
-of the required credentials fails the release instead of silently falling back
-to ad-hoc signing. Step-by-step certificate and API-key setup, including local
-notarization without CI, is in [macos-notarization.md](macos-notarization.md).
+**Refreshing the assets** (only for version, upstream input or recipe changes):
+
+1. Review the version and upstream file hashes separately. Update the pinned
+   originals in the lock first. On each corresponding platform use an empty
+   staging directory, never a signing directory. For example:
+
+   ```sh
+   python3 -I scripts/prepare-calibre-bundles.py prepare --rid linux-x64 \
+     --input /path/to/calibre-9.21.0-x86_64.txz --output /path/to/staging
+   ```
+
+   Repeat for `linux-arm64`, `win-x64` (signed MSI), `osx-x64` and `osx-arm64`
+   (universal DMG). Linux needs a Python with `tarfile.data_filter` and a compatible
+   runtime (Ubuntu 24.04 for x64). Review the printed recipe and candidate hashes,
+   smoke-test on native hosts, then update the lock in the same PR. Keep all
+   binaries outside Git. Do not repin release-signed macOS output.
+2. Collect the five approved archives, `calibre-9.21.0.tar.xz` and the original
+   plugin renamed `kfx-input-bundled.zip`. After publication approval, use the
+   [dedicated download bucket](client-release.md#桌面下载双源按需启用) settings and
+   AWS CLI v2 on a trusted host, never PR credentials. Ensure redistribution
+   requirements are met and corresponding source is accessible alongside binaries.
+
+   ```sh
+   python3 -I scripts/prepare-calibre-bundles.py publish --directory /path/to/staging
+   ```
+
+   This is an explicit, separate operation. The entire seven-file inventory must
+   match the reviewed lock before upload. Existing objects are never overwritten;
+   re-running verifies published hashes and adds missing objects. Keep `calibre/`
+   out of release-tag pruning. A mirror outage does not require a new release.
+
+Installers automatically prepare the converter before launching Libzora, even
+when automatic launch is disabled. Windows and macOS invoke the application's
+headless `--install-bundled-converter` command. macOS compressed data lives in
+`Contents/Resources/CalibreConverter`; extraction goes into the user's support
+directory without changing the sealed `.app`. Immutable SHA-256-specific
+installations and a cross-process lease prevent upgrades from replacing a
+running converter. Debian's `postinst` verifies and expands into
+`/opt/libzora/Calibre`. Portable builds prepare a per-user copy on first launch.
+The Settings preparation action is local and works with network permission off.
+Existing custom/system Calibre paths remain supported. macOS distribution
+builds sign, notarize and staple the converter before compressing it, since
+notarization of the outer app cannot inspect its compressed resources.
+
+PDF output (`EPUB`/`AZW3`/`MOBI` → `PDF`, and `KFX` → `EPUB` → `PDF`) is
+rendered natively via `Libzora.Layout` and SkiaSharp (`EpubToPdfService`), without
+QtWebEngine. Export prefers installed CFF CJK faces (Songti on macOS, Noto CJK
+on Linux) and a separate Latin font, keeping the bundled font as a fallback
+rather than embedding its ~21 MB outline data into every PDF. No new font
+package or reader font change is required; actual PDF font sizes depend on the
+host fonts. KFX Input retains its original plugin source/license and is
+validated and installed locally with `calibre-customize`. Preserve upstream
+runtime licenses and provide the corresponding source materials for retained
+third-party components with distributed releases.
+
+GitHub Actions signs the app, installer and final DMG with Developer ID, submits
+the DMG containing both bundles for notarization, staples the ticket to the DMG
+and verifies Gatekeeper acceptance before uploading release assets.
+Development Build uses this path on `dev` and `master` for Beta previews only. Other branches support
+ad-hoc artifact previews. The maintainer can also sign existing Actions artifacts
+locally with `scripts/sign-macos-build.sh`.
+
+Automated release credentials are stored in GitHub Actions Secrets and imported
+into a temporary private runner keychain and directory with cleanup on failure
+and success. Protect local originals and offline backups. Never commit private
+keys, passwords or their encoded/encrypted contents, or expose them in docs,
+logs or artifacts. Review the complete staged diff and every outgoing commit
+before submitting code to GitHub. Setup and security requirements are in
+[macos-notarization.md](macos-notarization.md).
 
 `scripts/macos/Libzora.entitlements` grants the hardened runtime's JIT,
 unsigned-executable-memory and library-validation exceptions required by the
 .NET runtime and the bundled libmtp/libusb. The build script signs nested
 Mach-O images from the inside out and applies entitlements to the real
 executables; it no longer relies on the deprecated `--deep` signing shortcut.
-Both macOS workflows run the portable test projects and launch the packaged
-bundle for a 20-second smoke test.
+Both macOS workflows install the packaged app into a temporary directory and
+launch it for a 20-second smoke test.

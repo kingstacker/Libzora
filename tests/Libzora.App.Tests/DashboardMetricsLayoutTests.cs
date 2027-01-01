@@ -3,17 +3,17 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.VisualTree;
+using Libzora.Core;
 using Xunit;
 
 namespace Libzora.Ui.Tests;
 
 public sealed partial class SettingsTests
 {
-    // The five headline metrics share one row, so their secondary lines are
-    // the first thing to run out of room. They must wrap inside the card at
-    // every supported window width and language instead of being clipped.
+    // Check both rows of headline cards at minimum and typical window widths.
     [Theory]
     [InlineData(1024, "zh-CN")]
+    [InlineData(1024, "zh-Hant")]
     [InlineData(1294, "zh-CN")]
     [InlineData(1024, "en-US")]
     [InlineData(1294, "en-US")]
@@ -24,6 +24,17 @@ public sealed partial class SettingsTests
         ((Libzora.App)Application.Current!).ApplyLanguage(language);
         scope.Call("ShowStage3Page", scope.Get<Grid>("ReadingDashboardPage"), null);
         await scope.Call<Task>("RefreshReadingDashboardAsync");
+        var words = scope.Get<TextBlock>("DashboardTotalWordsText");
+        var speed = scope.Get<TextBlock>("DashboardAverageSpeedText");
+        Assert.Equal(language == "en-US" ? "0.00 × 10⁴" : "0.00w 字", words.Text);
+        Assert.Equal("—", speed.Text);
+        var dashboard = new ReadingDashboard(1, 0, 120, 10, 0, 0, [], []);
+        scope.Call("PresentReadingDashboard", dashboard with { TotalWords = 21 });
+        Assert.Equal(language == "en-US" ? "<0.01 × 10⁴" : "<0.01w 字", words.Text);
+        Assert.Equal("—", speed.Text);
+        scope.Call("PresentReadingDashboard", dashboard with { TotalWords = 123_400, AverageWordsPerMinute = 312.5 });
+        Assert.Equal(language == "en-US" ? "12.34 × 10⁴" : "12.34w 字", words.Text);
+        Assert.Equal(language switch { "en-US" => "313 wpm", "zh-Hant" => "313 字/分鐘", _ => "313 字/分钟" }, speed.Text);
 
         // Reproduce the values that used to be composed into one clipped line.
         var average = scope.Get<TextBlock>("DashboardDailyAverageText");

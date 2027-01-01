@@ -43,6 +43,7 @@ public partial class MainWindow
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
             if (!root.TryGetProperty("type", out var typeElement)) return;
+            var pdfPageChanged = false;
             switch (typeElement.GetString())
             {
                 case "ready":
@@ -56,7 +57,8 @@ public partial class MainWindow
                         _readerPdfPage = Math.Clamp(page, 1, Math.Max(1, _readerPdfPages.Count));
                         _readerChapterIndex = _readerPdfPage - 1;
                         RememberCurrentPdfPageText();
-                        if (_readerPdfPage != previousPdfPage)
+                        pdfPageChanged = _readerPdfPage != previousPdfPage;
+                        if (pdfPageChanged)
                         {
                             ClearActiveReaderSyncedMarker();
                             HideReaderSelectionPopup();
@@ -101,6 +103,8 @@ public partial class MainWindow
                         ? Math.Max(0, _readerScrollWidth - _readerClientWidth)
                         : Math.Max(0, _readerScrollHeight - _readerClientHeight);
                     _readerScrollRatio = max > 0 ? Math.Clamp(_readerScrollPosition / max, 0, 1) : 0;
+                    ObserveReaderWords(ReadBool(root, "readingMovement"));
+                    if (IsReaderMangaMode) UpdateMangaProgressSlider();
                     if (_readerSyncedMarkerScrollArmed
                         && _readerActiveSyncedMarker is not null
                         && !_readerIsPdf
@@ -113,11 +117,14 @@ public partial class MainWindow
                         }
                     }
                     SyncReaderTocSelectionWithReadingPosition();
-                    _ = SaveReaderProgressAfterScrollAsync(++_readerProgressSaveSequence);
+                    _ = SaveReaderProgressAfterScrollAsync(
+                        ++_readerProgressSaveSequence,
+                        userInitiated: pdfPageChanged || ReadBool(root, "userInitiated"));
                     // The bridge already supplied the exact scroll position
                     // and fragment. Reusing that snapshot avoids issuing a
                     // second WebView script call for every animation frame.
                     UpdateReaderBookmarkIndicatorFromTrackedLocation();
+                    RefreshReaderPageTabs();
                     if (!_readerIsPdf
                         && !_readerTtsAutoNavigation
                         && !ReadBool(root, "layoutAdjusted")
@@ -133,6 +140,10 @@ public partial class MainWindow
                     UpdateReaderToolbar();
                     break;
                 case "selection":
+                    // Reflow and page activation send empty selection events; the
+                    // editor still owns its original quote, offsets and range set.
+                    if (_readerIsPdf && ReaderAnnotationInputPopup.IsOpen && _pdfEditorAnchor.HasValue
+                        && root.TryGetProperty("text", out var pdfText) && string.IsNullOrEmpty(pdfText.GetString())) break;
                     if (IsLinuxReaderTextFallbackActive())
                         break;
                     _readerPendingSelection = root.TryGetProperty("text", out var selection)
@@ -388,7 +399,16 @@ public partial class MainWindow
                         }
                         var hrefText = footnoteHref.GetString() ?? string.Empty;
                         var directFootnoteText = ReadString(root, "footnoteText");
-                        if (!string.IsNullOrWhiteSpace(directFootnoteText))
+                        if (TryResolveCurrentChapterFootnoteMedia(hrefText, out var mediaTarget))
+                        {
+                            _ = ObserveReaderTaskAsync(
+                                ShowReaderMediaFootnoteHoverAsync(
+                                    hrefText,
+                                    directFootnoteText,
+                                    mediaTarget,
+                                    placementPoint));
+                        }
+                        else if (!string.IsNullOrWhiteSpace(directFootnoteText))
                         {
                             ShowDirectReaderFootnote(hrefText, directFootnoteText, placementPoint);
                         }
@@ -407,7 +427,7 @@ public partial class MainWindow
                     // Chromium report pointerout. On Windows the screen-space
                     // hover poll is authoritative and dismisses after the
                     // pointer has genuinely left the marker.
-                    if (!OperatingSystem.IsWindows() || IsNativeReaderPaginated)
+                    if (!OperatingSystem.IsWindows() || CurrentReaderHost is IReaderFootnoteVisualHost)
                         HideReaderFootnotePopup();
                     break;
                 case "annotationHover":
@@ -478,7 +498,15 @@ public partial class MainWindow
                         && root.TryGetProperty("direction", out var edgeDirection)
                         && edgeDirection.TryGetInt32(out var continuousDirection))
                     {
-                        TryMoveReaderChapterFromContinuousEdge(Math.Sign(continuousDirection));
+                        var step = Math.Sign(continuousDirection);
+                        if (CurrentReaderHost is NativeReaderHost { SeamlessWebtoonChapters: true } webtoon
+                            && CanScrollDesktopWebtoon(webtoon))
+                        {
+                            var carry = ReadDouble(root, step > 0 ? "carryOffset" : "carryUpDelta");
+                            if (step != 0 && double.IsFinite(carry))
+                                _ = ObserveReaderTaskAsync(AdvanceDesktopWebtoonAsync(webtoon, step, Math.Max(0, carry)));
+                        }
+                        else TryMoveReaderChapterFromContinuousEdge(step);
                     }
                     break;
                 case "pointermove":

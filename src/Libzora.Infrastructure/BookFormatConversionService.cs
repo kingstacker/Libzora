@@ -53,7 +53,105 @@ public sealed class BookFormatConversionService : IBookFormatConverter
         if (File.Exists(destination))
             throw new IOException("转换目标文件已经存在。 ");
 
+#if NET10_0_OR_GREATER
+        if (targetFormat == "pdf")
+        {
+            await ConvertToPdfAsync(source, destination, sourceFormat, progress, cancellationToken, metadata);
+            return;
+        }
+#endif
+
+        await ConvertWithCalibreAsync(source, destination, sourceFormat, targetFormat, progress, cancellationToken, metadata);
+    }
+
+#if NET10_0_OR_GREATER
+    private async Task ConvertToPdfAsync(
+        string source,
+        string destination,
+        string sourceFormat,
+        IProgress<FormatConversionProgress>? progress,
+        CancellationToken cancellationToken,
+        FormatConversionMetadata? metadata)
+    {
+        if (sourceFormat == "epub")
+        {
+            await EpubToPdfService.ConvertAsync(source, destination, progress, cancellationToken, metadata);
+            return;
+        }
+
+        // Convert non-EPUB sources to a temporary EPUB first (natively for
+        // AZW3/MOBI, or via the trimmed Calibre converter for KFX/AZW/PRC),
+        // then render PDF natively via Libzora.Layout + SkiaSharp so PDF
+        // output never depends on Calibre's ~450 MB QtWebEngine bundle.
+        var stagingDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "LibzoraConversions",
+            "pdf-staging",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingDirectory);
+        var stagingEpub = Path.Combine(stagingDirectory, "book.epub");
+        try
+        {
+            if (sourceFormat is "azw3" or "mobi")
+            {
+                progress?.Report(new FormatConversionProgress(0, "正在解析电子书内容…"));
+                await Azw3ReaderService.PrepareEpubAsync(source, stagingEpub, cancellationToken);
+                progress?.Report(new FormatConversionProgress(25, "正在准备 PDF 排版…"));
+            }
+            else
+            {
+                var firstStageProgress = progress is null
+                    ? null
+                    : new Progress<FormatConversionProgress>(value =>
+                        progress.Report(new FormatConversionProgress(value.Percentage * 0.4, value.Message)));
+                await ConvertWithCalibreAsync(
+                    source,
+                    stagingEpub,
+                    sourceFormat,
+                    "epub",
+                    firstStageProgress,
+                    cancellationToken,
+                    metadata);
+            }
+
+            var pdfStageStart = sourceFormat is "azw3" or "mobi" ? 25d : 40d;
+            var pdfStageProgress = progress is null
+                ? null
+                : new Progress<FormatConversionProgress>(value =>
+                    progress.Report(new FormatConversionProgress(
+                        pdfStageStart + value.Percentage * ((100d - pdfStageStart) / 100d),
+                        value.Message)));
+            await EpubToPdfService.ConvertAsync(stagingEpub, destination, pdfStageProgress, cancellationToken, metadata);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(stagingDirectory))
+                    Directory.Delete(stagingDirectory, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+#endif
+
+    private async Task ConvertWithCalibreAsync(
+        string source,
+        string destination,
+        string sourceFormat,
+        string targetFormat,
+        IProgress<FormatConversionProgress>? progress,
+        CancellationToken cancellationToken,
+        FormatConversionMetadata? metadata)
+    {
         var executable = LocateExecutable();
+        if (executable is null && CalibreSetupService.FindBundledConverterDirectory(AppContext.BaseDirectory) is not null)
+        {
+            using var setup = new CalibreSetupService();
+            executable = (await setup.InstallCalibreAsync(cancellationToken: cancellationToken)).ExecutablePath;
+        }
         if (executable is null)
             throw new InvalidOperationException(
                 "未找到 Calibre 转换器。请安装 Calibre，或在设置中指定 ebook-convert 路径后重试。 ");
@@ -289,6 +387,7 @@ public sealed class BookFormatConversionService : IBookFormatConverter
             return Path.GetFullPath(overridePath);
 
         var applicationDirectory = AppContext.BaseDirectory;
+        if (CalibreSetupService.LocateBundledKfxInputPackage(applicationDirectory) is { } bundled) return bundled;
         var candidates = new[]
         {
             Path.Combine(applicationDirectory, "CalibrePlugins", "KFX Input.zip"),
@@ -371,7 +470,8 @@ public sealed class BookFormatConversionService : IBookFormatConverter
             operatingSystem,
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
     }
 
     private static async Task<string> ReadStandardOutputAsync(

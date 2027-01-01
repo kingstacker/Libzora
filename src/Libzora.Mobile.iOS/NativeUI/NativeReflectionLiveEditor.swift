@@ -11,12 +11,17 @@ struct NativeReflectionTextView: UIViewRepresentable {
     @Binding var selection: NSRange
     let useSystemFont: Bool
     let editable: Bool
+    let onImage: (NativeReflectionImageSelection) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     func makeUIView(context: Context) -> LiveMarkdownTextView {
         let view = LiveMarkdownTextView.makeTextKit1()
         view.delegate = context.coordinator
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.openImage(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: 14, left: 16, bottom: 28, right: 16)
         view.keyboardDismissMode = .interactive
@@ -55,7 +60,7 @@ struct NativeReflectionTextView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: NativeReflectionTextView
         var suppressUpdates = false
         var lastUseSystemFont: Bool?
@@ -64,6 +69,37 @@ struct NativeReflectionTextView: UIViewRepresentable {
 
         init(parent: NativeReflectionTextView) {
             self.parent = parent
+        }
+
+        private func imageLocation(_ gesture: UIGestureRecognizer) -> Int? {
+            guard parent.editable, let view = gesture.view as? LiveMarkdownTextView else { return nil }
+            var point = gesture.location(in: view)
+            point.x -= view.textContainerInset.left
+            point.y -= view.textContainerInset.top
+            let layout = view.layoutManager
+            let glyph = layout.glyphIndex(for: point, in: view.textContainer)
+            guard glyph < layout.numberOfGlyphs,
+                  layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1),
+                                      in: view.textContainer).contains(point) else { return nil }
+            let index = layout.characterIndexForGlyph(at: glyph)
+            guard index < view.textStorage.length,
+                  view.textStorage.attribute(.attachment, at: index, effectiveRange: nil)
+                    is NativeReflectionImageAttachment else { return nil }
+            return index
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            imageLocation(gesture) != nil
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGesture: UIGestureRecognizer) -> Bool { true }
+
+        @objc func openImage(_ gesture: UITapGestureRecognizer) {
+            guard let index = imageLocation(gesture), let view = gesture.view as? LiveMarkdownTextView,
+                  let token = currentTokens(in: view).0.first(where: { $0.displayLocation == index }) else { return }
+            view.resignFirstResponder()
+            parent.onImage(.init(range: token.rawRange, token: token.rawToken, url: token.url))
         }
 
         func loadMarkdown(_ markdown: String, rawSelection: NSRange, into view: LiveMarkdownTextView) {
@@ -115,9 +151,18 @@ struct NativeReflectionTextView: UIViewRepresentable {
         }
 
         private func currentTokens(in view: UITextView) -> ([NativeReflectionImageToken], Int) {
-            let markdown = serializeMarkdown(from: view.attributedText)
-            let parsed = NativeReflectionDocumentCodec.parseImages(in: markdown)
-            return (parsed.tokens, (markdown as NSString).length)
+            // Moving the caret must not reparse every embedded base64 payload.
+            let storage = view.textStorage
+            var tokens: [NativeReflectionImageToken] = []
+            var extra = 0
+            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard let image = value as? NativeReflectionImageAttachment else { return }
+                let rawRange = NSRange(location: range.location + extra, length: image.rawLength)
+                tokens.append(.init(rawRange: rawRange, displayLocation: range.location, alt: image.alt,
+                                    url: image.imageUrl, rawToken: image.markdownToken))
+                extra += image.rawLength - 1
+            }
+            return (tokens, storage.length + extra)
         }
 
         func displayRange(forRawRange rawRange: NSRange, in view: UITextView) -> NSRange {
@@ -132,11 +177,11 @@ struct NativeReflectionTextView: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             guard !suppressUpdates, let view = textView as? LiveMarkdownTextView else { return }
             let markdown = serializeMarkdown(from: view.attributedText)
-            let parsed = NativeReflectionDocumentCodec.parseImages(in: markdown)
+            let (tokens, rawLen) = currentTokens(in: view)
             let rawSel = NativeReflectionDocumentCodec.rawRange(
                 fromDisplayRange: view.selectedRange,
-                tokens: parsed.tokens,
-                rawLength: (markdown as NSString).length
+                tokens: tokens,
+                rawLength: rawLen
             )
             parent.text = markdown
             parent.selection = rawSel
@@ -222,12 +267,18 @@ struct NativeReflectionTextView: UIViewRepresentable {
                     } else {
                         activeQuoteBlock = line.lineRange
                     }
-                    storage.addAttribute(.paragraphStyle, value: style.quoteParagraphStyle, range: line.lineRange)
+                    let isSource = contentRange.length > 0
+                        && NativeMarkdownParser.materialQuoteSource((text as NSString).substring(with: contentRange)) != nil
+                    let quoteStyle = isSource ? style.quoteSourceParagraphStyle : style.quoteParagraphStyle
+                    let quoteFont = isSource ? style.quoteSourceFont : style.bodyFont
+                    storage.addAttribute(.paragraphStyle, value: quoteStyle, range: line.lineRange)
                     if contentRange.length > 0 {
-                        storage.addAttribute(.foregroundColor, value: LiveMarkdownStyle.secondaryColor, range: contentRange)
+                        storage.addAttributes([.font: quoteFont, .foregroundColor: LiveMarkdownStyle.secondaryColor], range: contentRange)
                     }
                     styleSyntax(prefixRange, active: lineActive, storage: storage, style: style)
-                    applyInlineSpans(in: text, range: contentRange, baseFont: style.bodyFont, baseColor: LiveMarkdownStyle.secondaryColor, selection: savedSelection, storage: storage, style: style)
+                    if !isSource {
+                        applyInlineSpans(in: text, range: contentRange, baseFont: quoteFont, baseColor: LiveMarkdownStyle.secondaryColor, selection: savedSelection, storage: storage, style: style)
+                    }
 
                 case let .unorderedList(prefixRange, contentRange):
                     flushQuote(&activeQuoteBlock, into: &quoteBlocks)
@@ -470,21 +521,23 @@ final class LiveMarkdownTextView: UITextView {
 }
 
 private final class NativeReflectionImageAttachment: NSTextAttachment {
-    private static let cache = NSCache<NSString, UIImage>()
-
+    let rawLength: Int
     let markdownToken: String
     let alt: String
     let imageUrl: String
 
     init(markdownToken: String, alt: String, imageUrl: String) {
+        self.rawLength = (markdownToken as NSString).length
         self.markdownToken = markdownToken
         self.alt = alt
         self.imageUrl = imageUrl
         super.init(data: nil, ofType: nil)
-        self.image = Self.decodeRoundedImage(from: imageUrl)
+        self.image = NativeReflectionImages.image(from: imageUrl, pixels: 960)
+            .map { Self.renderRounded($0, radius: 10) } ?? UIImage(systemName: "photo")
     }
 
     required init?(coder: NSCoder) {
+        self.rawLength = 0
         self.markdownToken = ""
         self.alt = ""
         self.imageUrl = ""
@@ -508,28 +561,11 @@ private final class NativeReflectionImageAttachment: NSTextAttachment {
         return CGRect(x: 0, y: 0, width: floor(natural.width * scale), height: floor(natural.height * scale))
     }
 
-    private static func decodeRoundedImage(from url: String) -> UIImage? {
-        let key = "\(url.count):\(url.prefix(48)):\(url.suffix(32))" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
-        guard url.lowercased().hasPrefix("data:image/"),
-              let comma = url.firstIndex(of: ",") else { return nil }
-        let header = String(url[..<comma]).lowercased()
-        guard header.contains(";base64") else { return nil }
-        let payload = String(url[url.index(after: comma)...])
-        guard let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
-              let raw = UIImage(data: data) else { return nil }
-        let rounded = renderRounded(raw, radius: 10)
-        cache.setObject(rounded, forKey: key)
-        return rounded
-    }
-
     private static func renderRounded(_ image: UIImage, radius: CGFloat) -> UIImage {
-        let maxSide: CGFloat = 960
-        let size = image.size
-        let longest = max(size.width, size.height)
-        let scale = longest > maxSide && longest > 0 ? maxSide / longest : 1
-        let target = CGSize(width: max(1, floor(size.width * scale)), height: max(1, floor(size.height * scale)))
-        let renderer = UIGraphicsImageRenderer(size: target)
+        let target = image.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
         return renderer.image { _ in
             let rect = CGRect(origin: .zero, size: target)
             UIBezierPath(roundedRect: rect, cornerRadius: radius).addClip()
@@ -583,6 +619,8 @@ private struct LiveMarkdownStyle {
     let codeFont: UIFont
     let baseParagraphStyle: NSParagraphStyle
     let quoteParagraphStyle: NSParagraphStyle
+    let quoteSourceParagraphStyle: NSParagraphStyle
+    let quoteSourceFont: UIFont
     let listParagraphStyle: NSParagraphStyle
     let ruleParagraphStyle: NSParagraphStyle
 
@@ -590,6 +628,8 @@ private struct LiveMarkdownStyle {
         self.useSystemFont = useSystemFont
         let metrics = UIFontMetrics(forTextStyle: .body)
         self.bodyFont = metrics.scaledFont(for: NativeTheme.uiKitFont(15.5, useSystem: useSystemFont))
+        self.quoteSourceFont = UIFontMetrics(forTextStyle: .caption1)
+            .scaledFont(for: NativeTheme.uiKitFont(12.5, useSystem: useSystemFont))
         self.syntaxFont = metrics.scaledFont(for: NativeTheme.uiKitFont(14, useSystem: useSystemFont))
         self.codeFont = metrics.scaledFont(for: UIFont.monospacedSystemFont(ofSize: 13.5, weight: .regular))
 
@@ -599,11 +639,22 @@ private struct LiveMarkdownStyle {
         self.baseParagraphStyle = base
 
         let quote = NSMutableParagraphStyle()
-        quote.lineSpacing = 4.5
+        quote.lineSpacing = 5
         quote.paragraphSpacing = 4
-        quote.firstLineHeadIndent = 14
-        quote.headIndent = 14
+        quote.firstLineHeadIndent = 13
+        quote.headIndent = 13
+        quote.tailIndent = -4
+        quote.alignment = .justified
+        quote.lineBreakStrategy = []
         self.quoteParagraphStyle = quote
+
+        let source = NSMutableParagraphStyle()
+        source.firstLineHeadIndent = quote.firstLineHeadIndent
+        source.headIndent = quote.headIndent
+        source.tailIndent = quote.tailIndent
+        source.alignment = .right
+        source.paragraphSpacing = 8
+        self.quoteSourceParagraphStyle = source
 
         let list = NSMutableParagraphStyle()
         list.lineSpacing = 4.5

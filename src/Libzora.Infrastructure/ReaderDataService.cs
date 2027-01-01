@@ -156,6 +156,20 @@ public sealed partial class ReaderDataService
                 CREATE INDEX IF NOT EXISTS IX_ReaderProgress_UpdatedAt
                     ON ReaderProgress(UpdatedAt DESC);
 
+                CREATE TABLE IF NOT EXISTS KindleReadingBaselines (
+                    BookFileId TEXT NOT NULL,
+                    SourceId TEXT NOT NULL,
+                    TransportId TEXT NOT NULL,
+                    CounterId TEXT NOT NULL,
+                    Baseline TEXT NOT NULL,
+                    PRIMARY KEY (BookFileId, SourceId)
+                );
+                CREATE TRIGGER IF NOT EXISTS KindleReadingBaselines_Delete
+                    AFTER DELETE ON ReaderProgress
+                    BEGIN
+                        DELETE FROM KindleReadingBaselines WHERE BookFileId=OLD.BookFileId;
+                    END;
+
                 CREATE TABLE IF NOT EXISTS ReaderBookmarks (
                     Id TEXT PRIMARY KEY,
                     BookId TEXT NOT NULL,
@@ -185,6 +199,9 @@ public sealed partial class ReaderDataService
                     VerticalWriting INTEGER NOT NULL DEFAULT 0,
                     TwoPageMode INTEGER NOT NULL DEFAULT 0,
                     ParagraphIndent INTEGER NOT NULL DEFAULT 1,
+                    TypographyMode INTEGER NOT NULL DEFAULT 0,
+                    ParagraphSpacing REAL NOT NULL DEFAULT 0,
+                    AlignLeft INTEGER NOT NULL DEFAULT 0,
                     UseBookOverride INTEGER NOT NULL DEFAULT 0,
                     AppearanceTheme INTEGER NOT NULL DEFAULT 0,
                     AppearancePaperEnabled INTEGER NOT NULL DEFAULT 0,

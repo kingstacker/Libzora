@@ -37,9 +37,10 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
+    // Save and edit the user's choices, never the original-style or manga projection sent to the host.
     private ReaderLayoutSettings _readerBaseLayout = NormalizeReaderLayoutForPlatform(new ReaderLayoutSettings());
     private ReaderLayoutSettings _readerLayout = BuildEffectiveProseLayout(NormalizeReaderLayoutForPlatform(new ReaderLayoutSettings()));
-    private ReaderReadingStats? _readerBookReadingStats;
+    private ReaderWordSession? _readerWords;
     private bool _readerVerticalDebugBoxesEnabled =
         Environment.GetEnvironmentVariable("LIBZORA_VERTICAL_DEBUG_BOXES") == "1";
 
@@ -76,7 +77,8 @@ public partial class MainWindow
                 marker.ChapterIndex,
                 marker.ScrollPosition,
                 marker.Fragment,
-                ReaderContentPosition.Validate(marker.ContentPosition));
+                ReaderContentPosition.Validate(marker.ContentPosition),
+                UiText.Get("上次阅读位置"));
 
     private void ClearActiveReaderSyncedMarker(bool clearPersisted = true)
     {
@@ -104,6 +106,10 @@ public partial class MainWindow
     private Point? _readerFootnotePlacementPoint;
     private PixelPoint? _readerFootnoteAnchorScreenPoint;
     private DispatcherTimer? _readerFootnoteHoverTimer;
+    private CancellationTokenSource? _readerFootnotePreviewCancellation;
+    private readonly Dictionary<string, (WriteableBitmap Bitmap, double RenderScale)> _readerFootnoteMediaCache = new(StringComparer.Ordinal);
+    private readonly List<string> _readerFootnoteMediaCacheOrder = [];
+    private const int MaxReaderFootnoteMediaCacheEntries = 8;
     private DispatcherTimer? _readerSelectionHighlightLongPressTimer;
     private const int ReaderSelectionToolTipDurationMs = 800;
     private const int ReaderSelectionHighlightLongPressMs = 320;
@@ -411,11 +417,12 @@ public partial class MainWindow
     private bool IsReaderPageComposeMode =>
         !_readerIsPdf && _readerLayout.VerticalWriting && _readerLayout.FlowMode == 1;
 
-    /// <summary>
-    /// Resolves the character offset the composed page should open at. New
-    /// page-mode saves persist the page-start character offset in
-    /// ScrollPosition; legacy pixel saves fall back to the chapter start.
-    /// </summary>
+    private void SetReaderBaseLayout(ReaderLayoutSettings settings)
+    {
+        _readerBaseLayout = NormalizeReaderLayoutForPlatform(settings);
+        _readerLayout = BuildEffectiveReaderLayout(_readerBaseLayout);
+    }
+
     private static ReaderLayoutSettings NormalizeReaderLayoutForPlatform(ReaderLayoutSettings settings)
     {
         // Vertical writing is a paginated layout on every platform, including
@@ -487,9 +494,21 @@ public partial class MainWindow
             _ = ObserveReadingTimeFlushAsync();
     }
 
+    private void ObserveReaderWords(bool forward = false)
+    {
+        if (!IsActive || !ReaderRoot.IsVisible || _readerListeningClock.IsPlaying || _readerTtsAutoNavigation
+            || IsReaderTtsRunningState(_readerTts.State) || _readerTtsResumePendingAfterUserNavigation
+            || (!_readerIsPdf && (IsReaderMangaMode || IsAuxiliaryReaderChapter(_readerChapterIndex))))
+            _readerWords?.Pause();
+        else
+            _readerWords?.Observe(CurrentReaderHost, forward);
+    }
+
     private void OnReaderWindowActivated()
     {
         if (!ReaderRoot.IsVisible) return;
+        ObserveReaderWords();
+        if (_readerWords is not null) _ = _readerWords.LoadAsync();
         if (!_readerListeningClock.IsPlaying)
             _readerActivityClock.Resume(DateTimeOffset.UtcNow);
     }
@@ -497,6 +516,7 @@ public partial class MainWindow
     private void OnReaderWindowDeactivated()
     {
         if (!ReaderRoot.IsVisible) return;
+        _readerWords?.Pause();
         var now = DateTimeOffset.UtcNow;
         _readerTimeAccumulator.Add(_readerActivityClock.Pause(now), _readerActivityClock.LastSlice);
         if (_readerListeningClock.IsPlaying)
@@ -510,6 +530,7 @@ public partial class MainWindow
         var now = DateTimeOffset.UtcNow;
         var isPlaying = state == TtsPlaybackState.Playing;
         var listeningDelta = _readerListeningClock.SetPlaying(isPlaying, now);
+        ObserveReaderWords();
         _readerTimeAccumulator.Add(listeningDelta, _readerListeningClock.LastSlice, listening: true);
         if (isPlaying)
         {
@@ -598,20 +619,6 @@ public partial class MainWindow
                 _readerTimeAccumulator.Restore(readingSeconds, listeningSeconds, days);
             throw;
         }
-        if (_readerBookFile?.Id != file.Id) return;
-        var currentSeconds = (_readerBookReadingStats?.CumulativeSeconds ?? 0) + seconds;
-        var currentListening = (_readerBookReadingStats?.ListeningSeconds ?? 0) + listeningSeconds;
-        _readerBookReadingStats = new ReaderReadingStats
-        {
-            BookId = card.Book.Id,
-            BookFileId = file.Id,
-            CumulativeSeconds = currentSeconds,
-            ListeningSeconds = currentListening,
-            ProgressPercent = CalculateReaderProgressPercent(),
-            UpdatedAt = now
-        };
-        if (_appSettings.ReaderProgressDisplay == ReaderProgressDisplayMode.BookTimeRemaining)
-            ReaderChapterText.Text = GetReaderChapterPositionLabel();
     }
 
     private void UpdateReaderZoomLabel()

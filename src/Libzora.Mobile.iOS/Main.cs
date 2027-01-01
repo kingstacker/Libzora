@@ -37,6 +37,20 @@ public static class Program
 
             return File.Exists(frameworkPath) ? NativeLibrary.Load(frameworkPath) : IntPtr.Zero;
         });
+
+        NativeLibrary.SetDllImportResolver(typeof(Libzora.Infrastructure.PdfDocumentService).Assembly, (libraryName, _, _) =>
+        {
+            if (libraryName is not ("pdfium" or "libpdfium" or "libpdfium.dylib"))
+                return IntPtr.Zero;
+
+            var frameworkPath = Path.Combine(
+                NSBundle.MainBundle.BundlePath,
+                "Frameworks",
+                "libpdfium.framework",
+                "libpdfium");
+
+            return File.Exists(frameworkPath) ? NativeLibrary.Load(frameworkPath) : IntPtr.Zero;
+        });
     }
 
     private static void Main(string[] args)

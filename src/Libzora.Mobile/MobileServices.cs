@@ -77,7 +77,39 @@ public sealed record MobileServices(
     Func<IReadOnlyList<string>>? PreferredLanguages = null,
     SyncProviderRegistry? SyncProviders = null,
     Func<bool>? IsSystemLowPowerMode = null,
-    string? TtsCacheDirectory = null);
+    string? TtsCacheDirectory = null,
+    FishAudioSettingsStore? FishAudioSettings = null,
+    bool RequireSyncBuyout = false)
+{
+    /// The platform presents its own shelf and consent screen, not Avalonia's tab hierarchy.
+    public Func<TtsSettings, TtsSettings>? ResolveNativeTtsSettings { get; init; }
+    public bool UsesNativeRoot { get; init; }
+    public ILocalFileChangeStampSource? LocalFileChangeStamps { get; init; }
+    // Supplied by the signed host build, never loaded from portable settings.
+    public string? OfficialCloudCacheRoot { get; init; }
+    public IOfficialCloudBackgroundUploader? OfficialCloudBackgroundUploader { get; init; }
+    public bool UseOfficialCloudSandbox { get; init; }
+    public MobileNetworkAccess? NetworkAccess { get; init; }
+    public CancellationToken NetworkPermit => UsesNativeRoot
+        ? NetworkAccess?.Permit ?? new CancellationToken(true)
+        : CancellationToken.None;
+}
+
+/// <summary>A device preference, never a synced account or library property.
+/// Revocation cancels the old generation, including work waiting for a slot.</summary>
+public sealed class MobileNetworkAccess(bool allowed)
+{
+    private CancellationTokenSource? _active = allowed ? new() : null;
+    public CancellationToken Permit => Volatile.Read(ref _active)?.Token ?? new CancellationToken(true);
+
+    // Called by the serialized native UI bridge, never by backup restoration.
+    public void SetAllowed(bool value)
+    {
+        if (value == (_active is not null)) return;
+        var old = Interlocked.Exchange(ref _active, value ? new CancellationTokenSource() : null);
+        old?.Cancel();
+    }
+}
 
 /// <summary>Fallback for hosts without a document picker (designer, preview).</summary>
 public sealed class NoFileImportSource : IFileImportSource

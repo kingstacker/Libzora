@@ -16,6 +16,9 @@ public partial class MainWindow
     private string _fishAudioVoice = FishAudioTtsEngine.PresetVoices[0].Id;
     private readonly List<TtsVoiceInfo> _fishCustomVoices = [];
     private string _platformTtsVoice = string.Empty;
+    private string _platformTtsModel = string.Empty;
+    private string _fishAudioModel = FishAudioModelCatalog.DefaultModel;
+    private bool _updatingFishModel;
     private bool _updatingTtsEngine;
     private bool _fishSettingsLoaded;
     private Task? _fishAudioSettingsLoadTask;
@@ -29,11 +32,14 @@ public partial class MainWindow
         _fishCustomVoices.AddRange(saved.CustomVoices.Where(voice => !string.IsNullOrWhiteSpace(voice.Id) && !string.IsNullOrWhiteSpace(voice.Name)));
         if (!string.IsNullOrWhiteSpace(saved.Voice)) _fishAudioVoice = saved.Voice;
         _platformTtsVoice = _readerTtsSettings.Voice;
+        _platformTtsModel = _readerTtsSettings.Model;
+        _fishAudioModel = saved.Model;
         if (_desktopTtsEngine is null) return;
         _desktopTtsEngine.FishSelected = saved.Selected;
         if (saved.Selected)
         {
             _readerTtsSettings.Voice = _fishAudioVoice;
+            _readerTtsSettings.Model = _fishAudioModel;
             _readerTtsSettings.AudioFormat = "mp3";
         }
         _updatingTtsEngine = true;
@@ -60,7 +66,7 @@ public partial class MainWindow
 
     private async void ReaderTtsEngineBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_updatingTtsEngine || !_fishSettingsLoaded || _desktopTtsEngine is null || ReaderTtsEngineBox.SelectedItem is not ComboBoxItem item || item.Tag is not bool fish) return;
+        if (_updatingTtsEngine || !_fishSettingsLoaded || _desktopTtsEngine is null || (sender as ComboBox)?.SelectedItem is not ComboBoxItem item || item.Tag is not bool fish) return;
         if (fish == _desktopTtsEngine.FishSelected) return;
         try
         {
@@ -68,12 +74,17 @@ public partial class MainWindow
             _readerTts.CancelPreview();
             await _readerTts.StopAsync();
             if (_desktopTtsEngine.FishSelected) _fishAudioVoice = _readerTtsSettings.Voice;
-            else _platformTtsVoice = _readerTtsSettings.Voice;
+            else
+            {
+                _platformTtsVoice = _readerTtsSettings.Voice;
+                _platformTtsModel = _readerTtsSettings.Model;
+            }
             _desktopTtsEngine.FishSelected = fish;
             MarkReaderTtsFishSettingsDirty();
             ++_readerTtsVoicesRequest;
             _readerTtsVoicesLoading = false;
             _readerTtsSettings.Voice = fish ? _fishAudioVoice : _platformTtsVoice;
+            _readerTtsSettings.Model = fish ? _fishAudioModel : _platformTtsModel;
             if (fish) _readerTtsSettings.AudioFormat = "mp3";
             else if (_desktopTtsEngine.PlatformId == LocalSystemTtsEngine.ProviderId) _readerTtsSettings.AudioFormat = "wav";
             _readerTtsNotice = fish && string.IsNullOrWhiteSpace(_fishAudioApiKey) ? FishAudioTtsEngine.MissingKeyMessage : null;
@@ -95,6 +106,7 @@ public partial class MainWindow
     private void UpdateFishAudioControls()
     {
         var fish = _desktopTtsEngine?.FishSelected == true;
+        UpdateSettingsFishModelControls();
         ReaderFishAudioVoiceFrame.IsVisible = fish;
         ReaderTtsVoiceBox.IsVisible = !fish;
         ReaderTtsRefreshVoicesButton.IsVisible = !fish;
@@ -229,6 +241,7 @@ public partial class MainWindow
                     _desktopTtsEngine?.FishSelected == true,
                     _desktopTtsEngine?.FishSelected == true ? _readerTtsSettings.Voice : _fishAudioVoice,
                     string.Empty,
+                    _fishAudioModel,
                     _fishCustomVoices.ToArray(),
                     _lifetimeCancellation.Token);
                 _readerTtsFishSettingsDirty = false;
@@ -338,7 +351,7 @@ public partial class MainWindow
         var selected = _desktopTtsEngine?.FishSelected == true;
         var voice = _fishAudioVoice;
         var customVoices = _fishCustomVoices.ToArray();
-        await _fishAudioSettingsStore.SaveAsync(selected, voice, key, customVoices, cancellationToken);
+        await _fishAudioSettingsStore.SaveAsync(selected, voice, key, _fishAudioModel, customVoices, cancellationToken);
         Volatile.Write(ref _fishAudioApiKey, key);
         if (version == _readerTtsFishSettingsVersion
             && string.Equals(ReaderFishAudioKeyBox.Text?.Trim(), entered, StringComparison.Ordinal))

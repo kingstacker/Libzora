@@ -25,7 +25,7 @@ struct NativeBookShelf: View {
     @StateObject private var destinations: NativeShelfBookDestinations
     let books: [LibraryBook]
     let pageWidth: CGFloat
-    let tracksVisibleCovers: Bool
+    let ambientScroll: NativeLibraryScrollState?
     private let stackSeries: Bool
     private let selectionMode: Bool
     private let selectedBookIds: Set<String>
@@ -34,7 +34,7 @@ struct NativeBookShelf: View {
     private let expandSeries: (NativeBookSeries.ID, CGRect?) -> Void
     private let actions: (LibraryBook) -> [NativeBookMenuItem]
 
-    init(store: NativeStore, books: [LibraryBook], pageWidth: CGFloat, tracksVisibleCovers: Bool = false,
+    init(store: NativeStore, books: [LibraryBook], pageWidth: CGFloat, ambientScroll: NativeLibraryScrollState? = nil,
          stackSeries: Bool = false,
          selectionMode: Bool = false,
          selectedBookIds: Set<String> = [],
@@ -44,7 +44,7 @@ struct NativeBookShelf: View {
          destinations: NativeShelfBookDestinations? = nil,
          actions: @escaping (LibraryBook) -> [NativeBookMenuItem]) {
         self.store = store; self.books = books; self.pageWidth = pageWidth
-        self.tracksVisibleCovers = tracksVisibleCovers; self.stackSeries = stackSeries
+        self.ambientScroll = ambientScroll; self.stackSeries = stackSeries
         self.selectionMode = selectionMode; self.selectedBookIds = selectedBookIds
         self.onToggleSelect = onToggleSelect; self.onToggleSeriesSelect = onToggleSeriesSelect
         self.actions = actions
@@ -58,18 +58,21 @@ struct NativeBookShelf: View {
     private var columns: Int { Self.columnCount(pageWidth: pageWidth) }
     private var coverWidth: CGFloat { Self.coverWidth(pageWidth: pageWidth) }
     private var galleryMode: Bool { store.preferences.galleryMode && !store.preferences.listView }
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
 
     var body: some View {
+        let list = store.preferences.listView
+        let entries = stackSeries && !list ? NativeBookSeries.entries(books) : nil
+        let spacing: CGFloat = list ? 0 : galleryMode ? 18 : 26
         Group {
-            if store.preferences.listView {
+            if list {
                 LazyVStack(spacing: 0) { ForEach(books) { book in bookLink(book) } }
             } else {
                 let column = GridItem(.fixed(coverWidth), spacing: Self.columnSpacing, alignment: .topLeading)
                 LazyVGrid(columns: Array(repeating: column, count: columns),
-                          alignment: .leading, spacing: galleryMode ? 18 : 26) {
-                    if stackSeries {
-                        ForEach(NativeBookSeries.entries(books)) { entry in
+                          alignment: .leading, spacing: spacing) {
+                    if let entries {
+                        ForEach(entries) { entry in
                             switch entry {
                             case .book(let book): bookLink(book)
                             case .series(let series): seriesLink(series)
@@ -82,6 +85,28 @@ struct NativeBookShelf: View {
             }
         }.accessibilityElement(children: .contain)
             .accessibilityIdentifier(store.preferences.listView ? "books.list" : "books.grid")
+            .background {
+                if let ambientScroll {
+                    // Reuse exactly the sorted / filtered entries displayed above.
+                    // Measure against the stationary content, not the scrolling window.
+                    let covers = entries?.map { entry -> NativeVisibleCover? in
+                        switch entry {
+                        case .book(let book): return NativeVisibleCover(book)
+                        case .series(let series): return store.frontBook(for: series).flatMap { NativeVisibleCover($0) }
+                        }
+                    } ?? books.map { NativeVisibleCover($0) }
+                    let count = list ? 1 : columns
+                    let rows = max(1, (covers.count + count - 1) / count)
+                    GeometryReader { geometry in
+                        let shelf = NativeAmbientShelf(covers: covers, columns: count,
+                            top: geometry.frame(in: .named(NativeLibraryScrollState.contentSpace)).minY,
+                            stride: (geometry.size.height + spacing) / CGFloat(rows))
+                        Color.clear
+                            .onAppear { ambientScroll.setAmbientShelf(shelf) }
+                            .onChange(of: shelf) { ambientScroll.setAmbientShelf($0) }
+                    }
+                }
+            }
             .background {
                 NavigationLink(isActive: $destinations.showingDetail) {
                     if let id = destinations.detailBookID { NativeBookDetailPage(store: store, bookId: id) }
@@ -100,7 +125,7 @@ struct NativeBookShelf: View {
             NativeBookSeriesTile(title: series.title, seriesID: series.id, volumes: volumes, front: front,
                                  width: coverWidth, muted: mutedText, galleryMode: galleryMode,
                                  showRating: store.preferences.showBookRating,
-                                 showSyncStatus: store.preferences.showBookSyncStatus,
+                                 syncBadge: store.preferences.showBookSyncStatus ? store.seriesSyncBadge(for: volumes) : nil,
                                  enabled: !store.openingReader,
                                  selectionMode: selectionMode,
                                  selectedVolumeCount: selectedCount,
@@ -144,7 +169,8 @@ struct NativeBookShelf: View {
                 if store.preferences.listView {
                     HStack(spacing: 12) {
                         BookRow(book: book, showRating: store.preferences.showBookRating,
-                                showSyncStatus: store.preferences.showBookSyncStatus, muted: mutedText,
+                                syncBadge: store.preferences.showBookSyncStatus ? store.shelfSyncBadge(for: book.id, status: book.syncStatus) : nil,
+                                muted: mutedText,
                                 coverFrameKey: key, hideCover: flightLifted)
                             .opacity(previewLifted ? 0 : 1)
                         if selectionMode {
@@ -155,7 +181,7 @@ struct NativeBookShelf: View {
                 } else {
                     NativeBookTile(book: book, width: coverWidth, muted: mutedText, galleryMode: galleryMode,
                                    showRating: store.preferences.showBookRating,
-                                   showSyncStatus: store.preferences.showBookSyncStatus,
+                                   syncBadge: store.preferences.showBookSyncStatus ? store.shelfSyncBadge(for: book.id, status: book.syncStatus) : nil,
                                    coverFrameKey: key, hideCover: flightLifted)
                         .opacity(previewLifted ? 0 : 1)
                         .overlay(alignment: .topTrailing) {
@@ -205,6 +231,15 @@ final class NativeShelfBookDestinations: ObservableObject {
                 onMultiSelect(book.id)
             })
         }
+        if store.canRemoveICloudDownload && book.hasLocalICloudDownload == true {
+            menuItems.append(NativeBookMenuItem(L("移除本机下载"), identifier: "book.action.removeICloudDownload",
+                                                systemImage: "arrow.down.circle") {
+                store.perform {
+                    try await store.command("book.removeICloudDownload", ["bookId": book.id])
+                    try await store.refreshLibrary()
+                }
+            })
+        }
         menuItems.append(contentsOf: [
             NativeBookMenuItem(L("加入收藏夹"), identifier: "book.action.collections", systemImage: "folder.badge.plus") {
                 NativeBookPreviewCenter.shared.dismiss(immediate: true)
@@ -218,21 +253,37 @@ final class NativeShelfBookDestinations: ObservableObject {
                 self.showingDetail = true
             },
             NativeBookMenuItem(L("移到回收站"), destructive: true, identifier: "book.action.delete", systemImage: "trash") {
+                let deleteIds = NativeSeriesPresentationPolicy.deleteTargetBookIDs(
+                    bookId: book.id,
+                    isSeriesStack: source == .seriesStack,
+                    seriesBookIds: series?.books.map(\.id) ?? []
+                )
+                let seriesTitle = source == .seriesStack ? series?.title : nil
                 store.perform {
-                    try await store.command("book.delete", ["bookId": book.id])
+                    if deleteIds.count > 1 {
+                        var args: [String: Any] = ["bookIds": deleteIds]
+                        if let seriesTitle, !seriesTitle.isEmpty { args["seriesTitle"] = seriesTitle }
+                        let _: Done = try await store.request("book.deleteBatch", args)
+                    } else {
+                        try await store.command("book.delete", ["bookId": book.id])
+                    }
                     try await store.refreshLibrary()
                 }
             }
         ])
+        let sourceFrame = source == .seriesVolume
+            ? NativeSeriesPresentationPolicy.volumePreviewFrame(
+                card: frame, cover: NativeBookCoverFrames.get("seriesVolume:\(book.id)"), width: width)
+            : frame
         NativeBookPreviewCenter.shared.show(NativeBookPreviewRequest(
             book: book,
             series: series,
             source: source,
             isListRow: isListRow,
-            galleryMode: !isListRow && source != .seriesVolume && store.preferences.galleryMode,
-            sourceFrame: frame,
+            galleryMode: !isListRow && store.preferences.galleryMode,
+            sourceFrame: sourceFrame,
             coverWidth: width,
-            muted: store.preferences.colorfulMode && source != .seriesVolume ? NativeTheme.mutedOnColorful : NativeTheme.muted,
+            muted: store.isColorfulModeActive && source != .seriesVolume ? NativeTheme.mutedOnColorful : NativeTheme.muted,
             showRating: store.preferences.showBookRating,
             showSyncStatus: store.preferences.showBookSyncStatus,
             actions: menuItems))
@@ -301,14 +352,14 @@ final class NativeBookLinkView: UIButton {
 struct NativeLibraryDisplayMenu: View {
     @ObservedObject var store: NativeStore
     var onSelectBooks: (() -> Void)? = nil
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     var body: some View {
         Menu {
             if let onSelectBooks {
                 Button(action: onSelectBooks) {
-                    Label(L("选择书籍"), systemImage: "checkmark.circle")
+                    Label(NativeLocalization.compact("select", fallback: L("选择书籍")), systemImage: "checkmark.circle")
                 }
-                .accessibilityIdentifier("library.selectBooks")
+                .accessibilityLabel(L("选择书籍")).accessibilityIdentifier("library.selectBooks")
             }
             Section(L("视图")) {
                 Picker(L("视图"), selection: Binding(get: {
@@ -319,9 +370,9 @@ struct NativeLibraryDisplayMenu: View {
                     if view != 2 { value.listView = view == 1 }
                     store.setPreferences(value)
                 })) {
-                    Label(L("网格视图"), systemImage: "square.grid.2x2").tag(0)
-                    Label(L("列表视图"), systemImage: "list.bullet").tag(1)
-                    Label(L("收藏夹视图"), systemImage: "folder").tag(2)
+                    Label(NativeLocalization.compact("grid", fallback: L("网格视图")), systemImage: "square.grid.2x2").tag(0)
+                    Label(NativeLocalization.compact("list", fallback: L("列表视图")), systemImage: "list.bullet").tag(1)
+                    Label(NativeLocalization.compact("collections", fallback: L("收藏夹视图")), systemImage: "folder").tag(2)
                 }
             }
             if !store.preferences.collectionsView {
@@ -330,7 +381,10 @@ struct NativeLibraryDisplayMenu: View {
                         var value = store.preferences; value.sort = sort
                         store.setPreferences(value)
                     })) {
-                        Text(L("最近更新")).tag(0); Text(L("书名")).tag(1); Text(L("作者")).tag(2); Text(L("添加时间")).tag(3)
+                        Text(NativeLocalization.compact("updated", fallback: L("最近更新"))).tag(0)
+                        Text(L("书名")).tag(1)
+                        Text(L("作者")).tag(2)
+                        Text(NativeLocalization.compact("added", fallback: L("添加时间"))).tag(3)
                     }
                 }
             }
@@ -343,14 +397,17 @@ struct NativeLibraryDisplayMenu: View {
 
 struct NativeBookSortMenu: View {
     @ObservedObject var store: NativeStore
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     var body: some View {
         Menu {
             Picker(L("排序"), selection: Binding(get: { store.preferences.sort }, set: { sort in
                 var value = store.preferences; value.sort = sort
                 store.setPreferences(value)
             })) {
-                Text(L("最近更新")).tag(0); Text(L("书名")).tag(1); Text(L("作者")).tag(2); Text(L("添加时间")).tag(3)
+                Text(NativeLocalization.compact("updated", fallback: L("最近更新"))).tag(0)
+                Text(L("书名")).tag(1)
+                Text(L("作者")).tag(2)
+                Text(NativeLocalization.compact("added", fallback: L("添加时间"))).tag(3)
             }
         } label: {
             Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .regular)).frame(width: 38, height: 44)
@@ -361,7 +418,7 @@ struct NativeBookSortMenu: View {
 struct NativeBookLayoutButton: View {
     @ObservedObject var store: NativeStore
     let identifier: String
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     var body: some View {
         Button {
             var value = store.preferences; value.listView.toggle()
@@ -383,7 +440,7 @@ struct NativeBookTile: View {
     var muted = NativeTheme.muted
     var galleryMode = false
     var showRating = false
-    var showSyncStatus = false
+    var syncBadge: NativeShelfSyncBadge? = nil
     var previewing = false
     var coverFrameKey: String? = nil
     var hideCover = false
@@ -400,8 +457,9 @@ struct NativeBookTile: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if showSyncStatus, let status = book.syncStatus, NativeBookSyncBadge.isPending(status) {
-                        NativeBookSyncBadge(status: status).padding(5).accessibilityHidden(true)
+                    if let syncBadge {
+                        NativeBookSyncBadge(badge: syncBadge)
+                            .padding(5).accessibilityHidden(true)
                     }
                 }
                 .opacity(hideCover ? 0 : 1)
@@ -415,7 +473,7 @@ struct NativeBookTile: View {
             .accessibilityElement(children: previewing ? .contain : .ignore)
             .accessibilityLabel(book.title
                 + (showRating ? book.onlineRating.map { L("，评分 {0}", NativeBookRatingBadge.text($0)) } ?? "" : "")
-                + (showSyncStatus && NativeBookSyncBadge.isPending(book.syncStatus) ? NativeBookSyncBadge.description(book.syncStatus).map { "，\($0)" } ?? "" : ""))
+                + (syncBadge.map { "，\($0.label)" } ?? ""))
     }
 
     /// Only the menu preview exposes separate title/author elements; the
@@ -453,10 +511,10 @@ struct NativeFolderCard: View {
                 }
             }.frame(maxWidth: .infinity).frame(height: width * 1.06)
             VStack(alignment: .leading, spacing: 3) {
-                Text(folder.name).font(NativeTheme.font(15)).lineLimit(1)
+                Text(folder.name).font(NativeTheme.font(15)).lineLimit(2)
                 Text(L("{0} 本", folder.count)).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
             }.padding(.horizontal, 16).padding(.bottom, 15)
-        }.frame(maxWidth: .infinity).frame(height: width * 1.48, alignment: .top)
+        }.frame(maxWidth: .infinity).frame(minHeight: width * 1.48, alignment: .top)
             .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 18))
     }
 }
@@ -480,30 +538,46 @@ struct NativeBookRatingBadge: View {
     }
 }
 
-struct NativeBookSyncBadge: View {
-    @Environment(\.locale) private var uiLocale
-    let status: Int
-
-    /// Settled books stay quiet: only unsynced or cloud-only books need a badge.
-    static func isPending(_ status: Int?) -> Bool { status == 0 || status == 2 }
-
-    static func description(_ status: Int?) -> String? {
-        switch status {
-        case 0: return L("未同步")
-        case 1, 3: return L("已同步")
-        case 2: return L("已同步到云端，尚未下载")
-        default: return nil
-        }
+extension NativeShelfSyncBadge {
+    var label: String {
+        if let percent { return status == 0 ? L("正在上传 {0}%", percent) : L("正在下载 {0}%", percent) }
+        return status == 0 ? L("未同步") : L("已同步到云端，尚未下载")
     }
+}
+
+struct NativeBookSyncBadge: View {
+    let badge: NativeShelfSyncBadge
 
     var body: some View {
-        let _ = uiLocale
-
-        let symbol = status == 0 ? "icloud.and.arrow.up" : status == 2 ? "icloud.and.arrow.down" : "checkmark.icloud"
-        Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-            .foregroundStyle(NativeTheme.ink).padding(5)
-            .background(.regularMaterial, in: Circle())
-            .accessibilityLabel(Self.description(status) ?? L("同步状态未知"))
+        Group {
+            if let percent = badge.percent {
+                // Keep a fixed footprint beside the series count even on small phones.
+                VStack(spacing: 1) {
+                    Image(systemName: badge.status == 0 ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(verbatim: "\(percent)%")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(width: 34, height: 34)
+                .background(.regularMaterial, in: Circle())
+                .overlay {
+                    Circle().strokeBorder(NativeTheme.ink.opacity(0.16), lineWidth: 2)
+                    Circle().trim(from: 0, to: CGFloat(percent) / 100)
+                        .stroke(NativeTheme.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .padding(1).rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.12), value: percent)
+                }
+            } else {
+                Image(systemName: badge.status == 0 ? "icloud.and.arrow.up" : "icloud.and.arrow.down")
+                    .font(.system(size: 11, weight: .medium)).padding(5)
+                    .background(.regularMaterial, in: Circle())
+            }
+        }
+        .foregroundStyle(NativeTheme.ink)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(badge.label)
+        .allowsHitTesting(false)
     }
 }
 
@@ -511,7 +585,7 @@ struct BookRow: View {
     @Environment(\.nativeUiFont) private var uiFont
     let book: LibraryBook
     var showRating = false
-    var showSyncStatus = false
+    var syncBadge: NativeShelfSyncBadge? = nil
     var muted = NativeTheme.muted
     var previewing = false
     var coverFrameKey: String? = nil
@@ -528,8 +602,8 @@ struct BookRow: View {
                     previewMetadata(Text(book.authors).font(NativeTheme.font(12.5, relativeTo: .caption)).lineLimit(1), "book.preview.author")
                     Spacer(minLength: 0)
                     if showRating, let rating = book.onlineRating { NativeBookRatingBadge(rating: rating) }
-                    if showSyncStatus, let status = book.syncStatus, NativeBookSyncBadge.isPending(status) { NativeBookSyncBadge(status: status) }
                     Text("\(book.progress, specifier: "%.0f")%").font(NativeTheme.font(12, relativeTo: .caption))
+                    if let syncBadge { NativeBookSyncBadge(badge: syncBadge) }
                 }.foregroundStyle(muted)
             }
         }.padding(.vertical, 10).contentShape(Rectangle())

@@ -43,15 +43,12 @@ public sealed partial class MicroCss
         var parts = selector.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 2)
         {
-            // The current EPUB uses selectors such as ".yinhao_r img" for
-            // decorative quote assets. The ancestor side is intentionally
-            // class-only; unsupported structural selectors are rejected when
-            // the stylesheet is parsed.
-            if (parts[0].Length < 2 || parts[0][0] != '.'
-                || !ancestorClasses.Contains(parts[0][1..]))
-            {
-                return false;
-            }
+            // Image ancestors also carry a tag-qualified class key. Never
+            // match div.opener against a different tag sharing that class.
+            var ancestor = parts[0];
+            var dot = ancestor.IndexOf('.');
+            var key = dot == 0 ? ancestor[1..] : ancestor[..dot].ToLowerInvariant() + ancestor[dot..];
+            if (!ancestorClasses.Contains(key)) return false;
 
             return MatchesCompound(parts[1], tag, classes, id);
         }
@@ -120,14 +117,14 @@ public sealed partial class MicroCss
     private static bool IsSimpleCompoundSelector(string selector)
     {
         var parts = selector.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 2
-            && parts[0].StartsWith('.')
-            && IsCompoundSelector(parts[1]))
-        {
-            return true;
-        }
+        if (parts.Length == 1) return IsCompoundSelector(parts[0]);
+        if (parts.Length != 2 || !IsCompoundSelector(parts[1])) return false;
 
-        return parts.Length == 1 && IsCompoundSelector(parts[0]);
+        var ancestor = parts[0];
+        if (!IsCompoundSelector(ancestor) || ancestor.Contains('#')) return false;
+        var dot = ancestor.IndexOf('.');
+        if (dot < 0 || dot == ancestor.Length - 1 || dot != ancestor.LastIndexOf('.')) return false;
+        return dot == 0 || parts[1].Equals("img", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsCompoundSelector(string selector) =>

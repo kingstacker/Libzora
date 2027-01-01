@@ -8,6 +8,42 @@ struct NativeReaderPresentationLogicTests {
             assertions += 1
             if !condition { fatalError(message) }
         }
+        func blocksSearch(_ panel: ReaderPanel? = nil, speech: Bool = false,
+                         openingAI: Bool = false, assistant: Bool = false) -> Bool {
+            NativeReaderPresentationPolicy.blocksSearch(panel: panel, speechPlayerPresented: speech,
+                                                        openingAssistant: openingAI, assistantOpen: assistant)
+        }
+        for panel in [ReaderPanel.toc, .typography, .speech, .speechCache, .assistant] {
+            check(blocksSearch(panel), "Search shortcuts must not compete with \(panel)")
+        }
+        check(blocksSearch(speech: true), "The player owns input without a settings sheet")
+        check(blocksSearch(openingAI: true), "Block search while entering the assistant")
+        check(blocksSearch(assistant: true), "The assistant sheet or sidebar owns search input")
+        check(!blocksSearch(), "Dismissal or cancelled authorization allows search again")
+        check(!blocksSearch(.translation) && !blocksSearch(.info), "Unrelated panels keep their current behavior")
+
+        for pending in [false, true] {
+            for target in [nil, 0, 1, 2, 3] as [Int?] {
+                let launch = NativeWidgetNavigationPolicy.launchDestination
+                check(launch(false, false, target, pending) == .retry, "A failed shelf must expose Retry even with a link")
+                check(launch(true, true, target, pending) == .retry, "A cancelled launch releases the cover")
+                let expected: NativeWidgetNavigationPolicy.LaunchDestination =
+                    target != nil ? .tab : (pending ? .reader : .shelf)
+                check(launch(true, false, target, pending) == expected, "The latest explicit tab wins over saved state")
+            }
+        }
+        check(NativeWidgetNavigationPolicy.launchTransitionDuration > 0
+            && NativeWidgetNavigationPolicy.launchTransitionDuration <= 0.2
+            && NativeReaderPresentationPolicy.widgetTransitionDuration <= 0.2,
+            "The icon fade is visible but does not add a long branding delay to first use")
+        for reduceMotion in [false, true] {
+            for powerSaving in [false, true] {
+                let expected: NativeBookOpenAnimation = reduceMotion || powerSaving ? .none : .fade
+                check(NativeBookOpenTransitionPolicy.launchBrandAnimation(
+                    reduceMotion: reduceMotion, powerSaving: powerSaving) == expected,
+                    "Both icon cold starts and cold widget tab handoffs fade the launch cover, unless motion is disabled")
+            }
+        }
         var entry = NativeReaderPresentationPolicy()
         check(!entry.begin(ready: false, frameReady: false, frameRevision: 0,
             acknowledgedRevision: nil, hasError: false, sessionIsCurrent: true), "A mounted reader is not a rendered page")
@@ -55,18 +91,27 @@ struct NativeReaderPresentationLogicTests {
         check(!NativeWidgetNavigationPolicy.shouldUseLaunchBrandCover(
             preparingLibrary: false, libraryLoaded: true, restoringReader: false),
             "Warm widget tap slides directly from the current page without the icon cover")
-        check(NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
+        check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: true, useBrandCover: false, isApplicationActive: false),
-            "Warm widget book links from background wait for foreground commit before snapshotting")
+            "Warm widget book links from background start loading immediately in parallel with OS zoom")
         check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: true, useBrandCover: false, isApplicationActive: true),
-            "Active foreground widget book links snapshot immediately without extra wait")
+            "Active foreground widget book links start immediately without extra wait")
         check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: true, useBrandCover: true, isApplicationActive: false),
             "Cold widget launches use the brand cover instead of waiting for a live background snapshot")
         check(!NativeWidgetNavigationPolicy.shouldAwaitForegroundBeforeBookOpen(
             isWidgetSource: false, useBrandCover: false, isApplicationActive: false),
             "Non-widget book opens do not wait for widget foreground commits")
+        check(!NativeWidgetNavigationPolicy.shouldCaptureWidgetEntrySnapshot(
+            isWidgetSource: true, useBrandCover: false, isApplicationActive: false),
+            "Background widget wake-ups skip live window snapshotting to avoid capturing a blank white surface")
+        check(NativeWidgetNavigationPolicy.shouldCaptureWidgetEntrySnapshot(
+            isWidgetSource: true, useBrandCover: false, isApplicationActive: true),
+            "Active foreground widget book links capture the outgoing view for a smooth cross-dissolve")
+        check(!NativeWidgetNavigationPolicy.shouldCaptureWidgetEntrySnapshot(
+            isWidgetSource: true, useBrandCover: true, isApplicationActive: true),
+            "Cold widget launches keep the brand cover instead of capturing an entry snapshot")
         var navigation = NativeWidgetNavigationIntent()
         let dashboardRequest = navigation.begin(.tab(2))
         check(navigation.isCurrent(dashboardRequest) && navigation.isTabPresentationPending,

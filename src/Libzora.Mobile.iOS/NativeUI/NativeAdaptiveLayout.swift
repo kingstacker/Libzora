@@ -46,9 +46,20 @@ enum NativeAdaptiveLayout {
     /// standalone overlays have independent width limits.
     static func pageWidth(viewportWidth: CGFloat) -> CGFloat { finiteWidth(viewportWidth) }
 
+    static func cardInset(isTablet: Bool, isRegularWidth: Bool) -> CGFloat {
+        isTablet || isRegularWidth ? pageInset : 16
+    }
+
+    /// The chart scrolls only when equal, contiguous targets no longer fit.
+    static func chartBucketWidth(availableWidth: CGFloat, count: Int) -> CGFloat {
+        max(44, finiteWidth(availableWidth) / CGFloat(max(1, count)))
+    }
+
     static func dashboardColumns(pageWidth: CGFloat) -> Int {
         let available = max(1, finiteWidth(pageWidth) - pageInset * 2)
-        return min(4, max(1, Int((available + 10) / 160)))
+        // Keep all six cards in complete rows, allowing at least 150 pt per card.
+        let capacity = max(1, Int((available + 10) / 160))
+        return capacity >= 6 ? 6 : min(3, capacity)
     }
 
     static func readerWidth(viewportWidth: CGFloat, isPdf: Bool, isTwoPage: Bool = false) -> CGFloat {
@@ -56,6 +67,21 @@ enum NativeAdaptiveLayout {
         // PDF zoom and page fitting still use the whole window.
         if isPdf { return width }
         return min(isTwoPage ? readerSpreadMaxWidth : readerMaxWidth, width)
+    }
+
+    /// The local reading column already excludes safe areas and any sidebar.
+    /// Text notes and figures share both body edges. Only cards narrower
+    /// than the column can follow the tapped reference horizontally.
+    static func readerFootnoteHorizontalLayout(
+        viewportWidth: CGFloat, bodyInset: CGFloat, anchorX: CGFloat?
+    ) -> (width: CGFloat, centerX: CGFloat) {
+        let viewport = finiteWidth(viewportWidth)
+        let margin = bodyInset.isFinite ? min(64, max(16, bodyInset)) : 24
+        let edge = min(margin, viewport / 2)
+        let width = min(460, viewport - 2 * edge)
+        let x = anchorX.flatMap { $0.isFinite ? $0 : nil } ?? viewport / 2
+        let minX = edge + width / 2
+        return (width, max(minX, min(x, viewport - minX)))
     }
 
     static func isLandscapeSpread(
@@ -73,6 +99,14 @@ enum NativeAdaptiveLayout {
         guard viewportSize.width.isFinite, viewportSize.height.isFinite,
               viewportSize.width >= 760, viewportSize.height > 0 else { return false }
         return viewportSize.width > viewportSize.height
+    }
+
+    // Preserve fractional points: 519.5 → 520 and 759.5 → 760 cross native spread thresholds.
+    struct ReaderViewport: Equatable {
+        let session: String
+        let left, top, right, bottom: CGFloat
+        let viewportLeft: CGFloat
+        let size: CGSize
     }
 
     static func noteWidth(viewportWidth: CGFloat) -> CGFloat {
@@ -118,8 +152,7 @@ enum NativeAdaptiveLayout {
     }
 
     static func readerSettingsHeight(maxHeight: CGFloat, isPdf: Bool, isTablet: Bool) -> CGFloat {
-        if isTablet { return min(isPdf ? 400 : 420, maxHeight * 0.65) }
-        return min(isPdf ? 340 : 340, maxHeight * 0.42)
+        return min(isPdf ? 304 : (isTablet ? 374 : 354), maxHeight)
     }
 
     static func assistantSidebarWidth(contentWidth: CGFloat, preferredWidth: CGFloat? = nil) -> CGFloat {
@@ -152,6 +185,47 @@ enum NativeAdaptiveLayout {
             return safeTop
         }
         return max(0, safeTop - clampedBody)
+    }
+
+    /// Computes the outer bottom padding for the reader host.
+    /// - Manga hides the persistent footer and fills down to the bottom edge so
+    ///   comic panels are not cut off by a blank band or overlaid with text.
+    /// - Prose and PDF reserve the safe bottom plus any footer height not already
+    ///   covered by the page's internal margin while the footer is visible.
+    /// - When the footer is hidden, continuous scroll runs edge-to-edge (matching
+    ///   top) while paged prose (which keeps an 8pt internal `BodyBottomPadding`)
+    ///   and PDF cap the safe-area contribution to 12pt (20pt total on Face ID
+    ///   devices, safely above the ~13pt Home Indicator).
+    static func readerSurfaceBottomInset(
+        isContinuousScroll: Bool,
+        isPdf: Bool,
+        isManga: Bool,
+        footerVisible: Bool,
+        safeBottomInset: CGFloat,
+        bodyInset: CGFloat,
+        footerHeight: CGFloat = 24
+    ) -> CGFloat {
+        if isManga { return 0 }
+        let safeBottom = safeBottomInset.isFinite ? max(0, safeBottomInset) : 0
+        let clampedFooter = footerHeight.isFinite ? max(0, footerHeight) : 24
+        let clampedBody = bodyInset.isFinite ? min(64, max(16, bodyInset)) : 24
+        if footerVisible {
+            let extraFooter = (isPdf || isContinuousScroll)
+                ? clampedFooter
+                : max(0, clampedFooter - clampedBody)
+            return safeBottom + extraFooter
+        }
+        if isContinuousScroll { return 0 }
+        return min(safeBottom, 12)
+    }
+
+    /// Height of the frosted top backdrop shown behind the system status bar
+    /// whenever reader chrome reveals time/battery over edge-to-edge content.
+    static func readerStatusBarBackdropHeight(statusBarVisible: Bool, safeTopInset: CGFloat) -> CGFloat {
+        guard statusBarVisible else { return 0 }
+        let safeTop = safeTopInset.isFinite ? max(0, safeTopInset) : 0
+        guard safeTop > 0 else { return 0 }
+        return safeTop + 20
     }
 
     private static func finiteWidth(_ width: CGFloat) -> CGFloat {

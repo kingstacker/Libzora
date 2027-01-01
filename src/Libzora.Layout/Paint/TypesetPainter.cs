@@ -29,7 +29,8 @@ public sealed class TypesetPaintTheme
 public sealed record TypesetResumeMarker(
     SKRect AnchorRect,
     IReadOnlyList<SKRect>? HighlightBands = null,
-    bool IsImage = false);
+    bool IsImage = false,
+    string? Label = null);
 
 /// <summary>
 /// One painted page: overlay bands (selection/annotations/search), structural
@@ -37,72 +38,23 @@ public sealed record TypesetResumeMarker(
 /// HarfBuzz shaping; Skia renders them with the same font file, so what is
 /// measured is what is drawn.
 /// </summary>
-public sealed class TypesetPainter
+public sealed partial class TypesetPainter
 {
     private readonly TypesetFontLibrary _fonts;
     private readonly TypesetPaintTheme _theme;
     private readonly Func<string, SKImage?>? _imageResolver;
-
-    // A layout page is painted many times (scroll, selection, search, theme
-    // repaint) while its runs never change. Cache one immutable blob per run;
-    // the cap bounds memory for long books and a new chapter starts fresh.
-    private const int RunBlobCacheCapacity = 8192;
-    private static readonly object RunBlobCacheLock = new();
-    private static readonly Dictionary<PlacedRun, SKTextBlob> RunBlobCache =
-        new(ReferenceEqualityComparer.Instance);
-
-    private static SKTextBlob? GetOrCreateRunBlob(PlacedRun run, SKTypeface typeface, int glyphCount)
-    {
-        lock (RunBlobCacheLock)
-        {
-            if (RunBlobCache.TryGetValue(run, out var cached)) return cached;
-        }
-
-        using var font = new SKFont(typeface, run.FontSize * run.Scale)
-        {
-            Subpixel = true,
-            Edging = SKFontEdging.Antialias,
-            Hinting = SKFontHinting.Slight,
-        };
-        using var builder = new SKTextBlobBuilder();
-        var buffer = builder.AllocatePositionedRun(font, glyphCount);
-        buffer.SetGlyphs(run.Glyphs.AsSpan(0, glyphCount));
-#pragma warning disable CS0618 // SkiaSharp 3.119 has no non-obsolete accessor for positioned runs
-        var positions = buffer.GetPositionSpan();
-#pragma warning restore CS0618
-        for (var i = 0; i < positions.Length; i++)
-        {
-            positions[i] = new SKPoint(run.X[i], run.Y[i]);
-        }
-
-        var blob = builder.Build();
-        if (blob is null) return null;
-
-        lock (RunBlobCacheLock)
-        {
-            if (RunBlobCache.TryGetValue(run, out var raced))
-            {
-                blob.Dispose();
-                return raced;
-            }
-            if (RunBlobCache.Count >= RunBlobCacheCapacity)
-            {
-                foreach (var value in RunBlobCache.Values) value.Dispose();
-                RunBlobCache.Clear();
-            }
-            RunBlobCache[run] = blob;
-        }
-        return blob;
-    }
+    private readonly Func<SKCanvas, PlacedImage, SKPaint, bool>? _imagePainter;
 
     public TypesetPainter(
         TypesetFontLibrary fonts,
         TypesetPaintTheme? theme = null,
-        Func<string, SKImage?>? imageResolver = null)
+        Func<string, SKImage?>? imageResolver = null,
+        Func<SKCanvas, PlacedImage, SKPaint, bool>? imagePainter = null)
     {
         _fonts = fonts;
         _theme = theme ?? TypesetPaintTheme.Paper;
         _imageResolver = imageResolver;
+        _imagePainter = imagePainter;
     }
 
     public void Paint(
@@ -115,13 +67,18 @@ public sealed class TypesetPainter
         bool showVerticalDebugBoxes = false,
         IReadOnlyList<SKRect>? focusedSearchBands = null,
         bool paintBackground = true,
-        TypesetResumeMarker? resumeMarker = null)
+        TypesetResumeMarker? resumeMarker = null,
+        bool cullOffscreenImages = false)
     {
         if (paintBackground)
         {
             using var background = new SKPaint { Color = _theme.Background, Style = SKPaintStyle.Fill };
             canvas.DrawRect(0, 0, page.Width, page.Height, background);
         }
+
+        // Publisher fills belong below annotations, search hits and selection.
+        var darkPaper = IsDarkBackground(_theme.Background);
+        PaintPublisherBoxes(canvas, page, darkPaper);
 
         if (resumeMarker is not null)
         {
@@ -169,13 +126,11 @@ public sealed class TypesetPainter
         {
             switch (decoration.Kind)
             {
+                case DecorationKind.BlockBackground:
+                case DecorationKind.InlineBackground:
+                case DecorationKind.BlockBorder:
                 case DecorationKind.BlockquoteBar:
-                    using (var bar = new SKPaint { Color = _theme.Muted, Style = SKPaintStyle.Fill, IsAntialias = true })
-                    {
-                        canvas.DrawRect(decoration.Rect, bar);
-                    }
-
-                    break;
+                    continue;
                 default:
                     canvas.DrawRect(decoration.Rect, rulePaint);
                     break;
@@ -184,6 +139,19 @@ public sealed class TypesetPainter
 
         foreach (var image in page.Images)
         {
+            // The layout slice can include panels below/above the viewport.
+            // Check after the caller has translated the canvas, before a
+            // synchronous resolver can decode an image the user cannot see.
+            if (cullOffscreenImages && canvas.QuickReject(image.Rect)) continue;
+            if (_imagePainter is not null)
+            {
+                // Keep host-specific image effects isolated from text and the
+                // next panel. A cache miss still uses the normal placeholder.
+                using var paint = new SKPaint();
+                using var dim = darkPaper ? SKColorFilter.CreateColorMatrix(DarkModeImageDimMatrix) : null;
+                paint.ColorFilter = dim;
+                if (_imagePainter(canvas, image, paint)) continue;
+            }
             var skImage = _imageResolver?.Invoke(image.Path);
             if (skImage is not null)
             {
@@ -246,6 +214,14 @@ public sealed class TypesetPainter
             IsAntialias = true,
         };
 
+        List<SKRect>? neutralBands = null;
+        if (highlightBands is { Count: > 0 } || searchBands is { Count: > 0 })
+        {
+            neutralBands = new List<SKRect>();
+            if (highlightBands != null) neutralBands.AddRange(highlightBands);
+            if (searchBands != null) neutralBands.AddRange(searchBands);
+        }
+
         foreach (var run in page.Runs)
         {
             var glyphCount = Math.Min(run.Glyphs.Length, run.X.Length);
@@ -260,7 +236,7 @@ public sealed class TypesetPainter
                 continue;
             }
 
-            var blob = GetOrCreateRunBlob(run, typeface, glyphCount);
+            var blob = TypesetRunBlobs.Get(run, typeface, glyphCount);
             if (blob is null)
             {
                 continue;
@@ -270,41 +246,25 @@ public sealed class TypesetPainter
             var hasRealItalic = typeface.FontSlant != SKFontStyleSlant.Upright;
             var syntheticBold = run.SyntheticBold || (run.Style.Bold && !hasRealBold);
             var syntheticItalic = run.Style.Italic && !hasRealItalic;
+            textFill.Color = PublisherInk(run.Style, page.WritingMode, darkPaper);
             DrawPlacedBlob(canvas, run, blob, textFill, syntheticBold, syntheticItalic, run.FontSize * run.Scale);
 
-            // Paint only selected or marker-covered glyphs in the inverted
-            // color. The old implementation inverted every run on a page as
-            // soon as a selection existed, making unrelated text unreadable.
-            if (inversionBands is not null)
+            // Opaque search and highlight bands cover publisher fills. Restore
+            // ordinary theme ink there before applying selection inversion.
+            if (neutralBands != null && textFill.Color != _theme.Text)
             {
-                using var glyphFont = new SKFont(typeface, run.FontSize * run.Scale)
-                {
-                    Subpixel = true,
-                    Edging = SKFontEdging.Antialias,
-                    Hinting = SKFontHinting.Slight,
-                };
-                for (var glyphIndex = 0; glyphIndex < glyphCount; glyphIndex++)
-                {
-                    var glyphRect = ChapterLayoutInteraction.GetGlyphRect(page, run, glyphIndex);
-                    if (!inversionBands.Any(band => band.IntersectsWith(glyphRect)))
-                    {
-                        continue;
-                    }
+                textFill.Color = _theme.Text;
+                RepaintBands(neutralBands, textFill);
+            }
+            if (inversionBands != null) RepaintBands(inversionBands, textInverted);
 
-                    using var glyphBuilder = new SKTextBlobBuilder();
-                    var glyphBuffer = glyphBuilder.AllocatePositionedRun(glyphFont, 1);
-                    glyphBuffer.SetGlyphs(new[] { run.Glyphs[glyphIndex] });
-#pragma warning disable CS0618 // SkiaSharp 3.119 has no non-obsolete accessor for positioned runs
-                    var glyphPositions = glyphBuffer.GetPositionSpan();
-#pragma warning restore CS0618
-                    glyphPositions[0] = new SKPoint(
-                        run.X[glyphIndex],
-                        glyphIndex < run.Y.Length ? run.Y[glyphIndex] : 0f);
-                    using var glyphBlob = glyphBuilder.Build();
-                    if (glyphBlob is not null)
-                    {
-                        DrawPlacedBlob(canvas, run, glyphBlob, textInverted, syntheticBold, syntheticItalic, run.FontSize * run.Scale);
-                    }
+            void RepaintBands(List<SKRect> areas, SKPaint paint)
+            {
+                foreach (var (start, count) in TypesetRunBlobs.SelectedRanges(page, run, glyphCount, areas))
+                {
+                    using var subset = count == glyphCount ? null : TypesetRunBlobs.Build(run, typeface, start, count);
+                    if (count == glyphCount || subset is not null)
+                        DrawPlacedBlob(canvas, run, subset ?? blob, paint, syntheticBold, syntheticItalic, run.FontSize * run.Scale);
                 }
             }
         }
@@ -315,7 +275,7 @@ public sealed class TypesetPainter
         PaintAnnotationUnderlines(canvas, page, annotationOverlays);
         if (resumeMarker is not null)
         {
-            TypesetResumeMarkerPainter.PaintIndicator(canvas, page, resumeMarker, _theme.Background);
+            TypesetResumeMarkerPainter.PaintIndicator(canvas, page, resumeMarker, _theme.Background, _fonts);
         }
 
         if (showVerticalDebugBoxes && page.WritingMode == TypesetWritingMode.VerticalRl)

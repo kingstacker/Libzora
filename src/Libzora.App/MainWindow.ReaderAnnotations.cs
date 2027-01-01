@@ -22,6 +22,9 @@ public partial class MainWindow
     private Point? _readerLastSelectionPopupAnchor;
     private double? _readerLastSelectionPopupBottom;
 
+    // The canvas can scroll to another page while an editor remains open.
+    private (int Page, string? Fragment, IReadOnlyList<PdfSelectionPart> Parts)? _pdfEditorAnchor;
+
     private async Task SaveReaderAnnotationAsync(
         string? note,
         string? underlineStyle = null,
@@ -46,16 +49,21 @@ public partial class MainWindow
             return;
         }
 
+        var editor = ReaderAnnotationInputPopup.IsOpen ? _pdfEditorAnchor : null;
+        var parts = _readerIsPdf && !isPdfPageNote && _selectedReaderAnnotation is null
+            ? editor?.Parts ?? (CurrentReaderHost as IPdfTextHost)?.GetSelectionParts() : null;
+        var crossPage = parts is { Count: > 1 };
+        var pdfPage = editor?.Page ?? _readerPdfPage;
         var chapterPath = _readerIsPdf
-            ? _selectedReaderAnnotation?.ChapterPath ?? $"pdf:page:{_readerPdfPage}"
+            ? _selectedReaderAnnotation?.ChapterPath ?? $"pdf:page:{pdfPage}"
             : GetReaderChapterPath();
         if (string.IsNullOrWhiteSpace(chapterPath)) return;
 
         var pdfSelectionFragment = _readerIsPdf
-            ? _selectedReaderAnnotation?.Fragment ?? (CurrentReaderHost as IPdfTextHost)?.SelectionFragment
+            ? _selectedReaderAnnotation?.Fragment ?? (editor.HasValue ? editor.Value.Fragment : (CurrentReaderHost as IPdfTextHost)?.SelectionFragment)
             : null;
 
-        var exact = selectedText.Length > 0
+        var exact = !crossPage && selectedText.Length > 0
             ? ReaderAnnotations.FirstOrDefault(item =>
                 string.Equals(item.ChapterPath, chapterPath, StringComparison.OrdinalIgnoreCase)
                 && item.StartOffset == _readerPendingSelectionStartOffset
@@ -64,42 +72,16 @@ public partial class MainWindow
             : null;
         var existing = _selectedReaderAnnotation ?? exact;
         // Never mutate the live list until the database write succeeds.
-        var annotation = existing is not null ? new ReaderAnnotation
-        {
-            Id = existing.Id, BookId = existing.BookId, BookFileId = existing.BookFileId,
-            ChapterPath = existing.ChapterPath, Fragment = existing.Fragment,
-            StartOffset = existing.StartOffset, EndOffset = existing.EndOffset,
-            SelectedText = existing.SelectedText, Prefix = existing.Prefix, Suffix = existing.Suffix,
-            Color = existing.Color, UnderlineStyle = existing.UnderlineStyle, Note = existing.Note,
-            CreatedAt = existing.CreatedAt, UpdatedAt = existing.UpdatedAt
-        } : new ReaderAnnotation
+        var annotation = existing?.Copy() ?? new ReaderAnnotation
         {
             BookId = _readerBookCard.Book.Id,
             BookFileId = _readerBookFile.Id,
             ChapterPath = chapterPath,
             SelectedText = isPdfPageNote
-                ? T("PDF 第 {0} 页 · 页面批注", _readerPdfPage)
+                ? T("PDF 第 {0} 页 · 页面批注", pdfPage)
                 : selectedText,
             CreatedAt = DateTimeOffset.UtcNow
         };
-
-        // Reject overlapping annotations in the same chapter unless the user is
-        // editing the exact annotation being saved (mirrors the WinUI guard).
-        if (selectedText.Length > 0 && _selectedReaderAnnotation is null)
-        {
-            var overlaps = ReaderAnnotations.Any(item =>
-                item.Id != exact?.Id
-                && string.Equals(item.ChapterPath, chapterPath, StringComparison.OrdinalIgnoreCase)
-                && (_readerIsPdf
-                    ? PdfTextRanges.Read(pdfSelectionFragment, _readerPendingSelectionStartOffset, _readerPendingSelectionEndOffset)
-                        .Any(a => PdfTextRanges.Read(item.Fragment, item.StartOffset, item.EndOffset).Any(b => a.Start < b.End && a.End > b.Start))
-                    : _readerPendingSelectionStartOffset < item.EndOffset && _readerPendingSelectionEndOffset > item.StartOffset));
-            if (overlaps)
-            {
-                ShowReaderTransientStatus(T("这段文字与已有划线重叠，请缩小选择范围"));
-                return;
-            }
-        }
 
         var normalizedStyle = NormalizeReaderAnnotationStyle(underlineStyle ?? existing?.UnderlineStyle ?? _readerLastHighlightStyle);
         annotation.ChapterPath = chapterPath;
@@ -125,12 +107,23 @@ public partial class MainWindow
         annotation.Suffix = _readerPendingSelectionSuffix;
         annotation.UpdatedAt = DateTimeOffset.UtcNow;
 
+        ReaderAnnotation[] batch = crossPage ? PdfMarkup.Split(annotation, parts!) : [annotation];
+        if (!isPdfPageNote && _selectedReaderAnnotation is null && batch.Any(candidate =>
+            ReaderAnnotations.Any(item => item.Id != candidate.Id && (_readerIsPdf
+                ? PdfMarkup.Overlaps(candidate, item)
+                : string.Equals(item.ChapterPath, chapterPath, StringComparison.OrdinalIgnoreCase)
+                    && candidate.StartOffset < item.EndOffset && candidate.EndOffset > item.StartOffset))))
+        {
+            ShowReaderTransientStatus(T("这段文字与已有划线重叠，请缩小选择范围"));
+            return;
+        }
+
         try
         {
-            await _readerData.SaveAnnotationAsync(annotation, ReaderToken);
+            await _readerData.SaveAnnotationsAsync(batch, ReaderToken);
             MarkReadingMaterialsDirty();
             await RefreshReaderAnnotationsAsync(ReaderToken);
-            _selectedReaderAnnotation = ReaderAnnotations.FirstOrDefault(item => item.Id == annotation.Id);
+            _selectedReaderAnnotation = ReaderAnnotations.FirstOrDefault(item => item.Id == batch[0].Id);
             if (IsLinuxReaderTextFallbackActive())
             {
                 ApplyLinuxReaderTextFallbackAnnotationRanges();
@@ -163,6 +156,8 @@ public partial class MainWindow
             && _readerPendingPdfPoint is null
             && _selectedReaderAnnotation is null)
             return;
+        _pdfEditorAnchor = _readerIsPdf && CurrentReaderHost is IPdfTextHost textHost
+            ? (_readerPdfPage, textHost.SelectionFragment, textHost.GetSelectionParts()) : null;
         ReaderAnnotationInputQuote.Text = string.IsNullOrWhiteSpace(_readerPendingSelection)
             ? _selectedReaderAnnotation?.SelectedText
                 ?? T("PDF 第 {0} 页 · 页面批注", _readerPdfPage)
@@ -277,6 +272,7 @@ public partial class MainWindow
 
     private void ReaderAnnotationInputPopup_Closed(object? sender, EventArgs e)
     {
+        _pdfEditorAnchor = null;
         if (CurrentReaderHost is IPdfAnnotationVisualHost pdf)
             pdf.ClearAnnotationCallout();
         // Light dismiss (clicking back into the body) closes the popup without
@@ -447,10 +443,37 @@ public partial class MainWindow
 
     private async Task DeleteReaderAnnotationAsync(ReaderAnnotation annotation)
     {
-        var isEditing = ReferenceEquals(_selectedReaderAnnotation, annotation);
+        var isEditing = _selectedReaderAnnotation?.Id == annotation.Id;
         try
         {
-            await _readerData.DeleteAnnotationAsync(annotation.Id, ReaderToken);
+            var token = ReaderToken;
+            var editingPopup = isEditing && ReaderAnnotationInputPopup.IsOpen;
+            var draft = ReaderAnnotationInputBox.Text;
+            var draftStyle = _readerAnnotationInputStyle;
+            var draftColor = _readerAnnotationInputColor;
+            if (editingPopup) CloseReaderAnnotationInputPopup();
+            var quote = annotation.DisplayQuote;
+            if (!await ConfirmCoreAsync(T("删除批注"), quote.Length > 120 ? quote[..120] + "…" : quote,
+                    T("确认删除"), token, allowDiagnosticAutoConfirm: false, destructive: true))
+            {
+                if (editingPopup && !token.IsCancellationRequested && _readerBookFile?.Id == annotation.BookFileId)
+                {
+                    if (_readerIsPdf) EditReaderPdfAnnotation(annotation);
+                    else
+                    {
+                        EditReaderAnnotation(annotation);
+                        HideReaderSelectionPopup();
+                        ShowReaderAnnotationInputPopup();
+                    }
+                    _readerAnnotationInputStyle = draftStyle;
+                    _readerAnnotationInputColor = draftColor;
+                    RefreshReaderAnnotationInputStyleControls();
+                    ReaderAnnotationInputBox.Text = draft;
+                }
+                return;
+            }
+            if (token.IsCancellationRequested || _readerBookFile?.Id != annotation.BookFileId) return;
+            await _readerData.DeleteAnnotationAsync(annotation.Id, token);
             MarkReadingMaterialsDirty();
             await RefreshReaderAnnotationsAsync(ReaderToken);
             if (IsLinuxReaderTextFallbackActive())
@@ -629,7 +652,7 @@ public partial class MainWindow
             var point = isPoint
                 ? pdf.GetPdfPointPosition(annotation)
                 : null;
-            var bounds = pdf.GetRangeBounds(annotation.StartOffset, annotation.EndOffset);
+            var bounds = pdf.GetAnnotationBounds(annotation);
             var position = point ?? (bounds.Count > 0 ? bounds[0].TopLeft : (Point?)null);
             if (position is { } localPosition
                 && pdfView.TranslatePoint(localPosition, ReaderWebViewHost) is { } anchor)

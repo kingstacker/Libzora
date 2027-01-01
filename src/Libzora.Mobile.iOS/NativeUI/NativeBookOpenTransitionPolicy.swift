@@ -40,6 +40,14 @@ enum NativeBookOpenSource {
     case external
     case restore
     case other
+
+    // A cold restore is unattended; a widget or shelf tap requests this book only.
+    var requestsBookDownload: Bool {
+        switch self {
+        case .library, .continueReading, .widget, .materials, .dashboard: true
+        case .external, .restore, .other: false
+        }
+    }
 }
 
 enum NativeBookOpenAnimation: Equatable {
@@ -195,16 +203,27 @@ enum NativeBookOpenTransitionPolicy {
         (openingSourceKey == key && readerPresentationActive) || closingSourceKey == key
     }
 
+    /// The process launch cover always fades in place, independent of reader settings.
+    static func launchBrandAnimation(reduceMotion: Bool, powerSaving: Bool) -> NativeBookOpenAnimation {
+        reduceMotion || powerSaving ? .none : .fade
+    }
+
     static func openAnimation(
         source: NativeBookOpenSource,
         animated: Bool,
         reduceMotion: Bool,
         powerSaving: Bool,
-        pageAnimation: Int
+        pageAnimation: Int,
+        launchBrandActive: Bool = false
     ) -> NativeBookOpenAnimation {
-        guard animated, !reduceMotion, !powerSaving else { return .none }
+        guard animated else { return .none }
+        if launchBrandActive {
+            return launchBrandAnimation(reduceMotion: reduceMotion, powerSaving: powerSaving)
+        }
+        guard !reduceMotion, !powerSaving else { return .none }
         if source == .library || source == .continueReading || source == .dashboard { return .cover }
-        if source == .widget || source == .materials || source == .restore { return .slide }
+        if source == .widget { return .fade }
+        if source == .materials || source == .restore { return .slide }
         switch pageAnimation {
         case 0: return .none
         case 1: return .fade
@@ -426,9 +445,11 @@ enum NativeBookOpenTransitionPolicy {
 
     /// A cover opens only once its real reading surface is drawn at the
     /// acknowledged viewport, never merely when the modal has appeared.
+    /// Undownloaded books open immediately into the download progress screen.
     static func canStartReaderCoverOpen(ready: Bool, frameReady: Bool, frameRevision: Int64,
-                                       acknowledgedRevision: Int64?, hasError: Bool) -> Bool {
-        hasError || (ready && frameReady && frameRevision > 0 && acknowledgedRevision == frameRevision)
+                                       acknowledgedRevision: Int64?, hasError: Bool,
+                                       isDownloading: Bool = false) -> Bool {
+        hasError || isDownloading || (ready && frameReady && frameRevision > 0 && acknowledgedRevision == frameRevision)
     }
 
     /// On iPad, keep the status bar through the cover flight so the shelf's

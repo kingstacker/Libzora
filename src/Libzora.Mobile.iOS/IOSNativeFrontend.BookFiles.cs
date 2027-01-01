@@ -62,13 +62,34 @@ internal sealed partial class IOSNativeFrontend
             var stored = await _shell.Modules.Sync.Service.LoadSettingsAsync(token);
             if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider)
                 throw new InvalidOperationException(UiText.Get("书籍文件不在本机，请重新导入，或在“我的”里开启同步后重试。"));
-            path = await _shell.Modules.Sync.Service.EnsureBookFileDownloadedAsync(stored.DeviceId,
-                stored.Settings, file, cancellationToken: token) ?? path;
+            var downloadProgress = new ExportDownloadProgress(ratio =>
+                _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", ratio));
+            try
+            {
+                path = await _shell.Modules.Sync.Service.EnsureBookFileDownloadedAsync(stored.DeviceId,
+                    stored.Settings, file, downloadProgress, cancellationToken: token) ?? path;
+                Publish(Data(("type", "libraryChanged")));
+            }
+            finally
+            {
+                _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", null);
+            }
         }
         var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
         using var export = await MobileBookFileExport.CreateAsync(path,
             IOSNativeBookLibraryPolicy.ExportFileName(book.Title, file), token);
         return Data(("shared", await share.ShareFileAsync(export.Path)));
+    }
+
+    private sealed class ExportDownloadProgress(Action<double> onRatio) : IProgress<string>, IProgress<S3SyncFileProgress>
+    {
+        public void Report(string value) { }
+
+        public void Report(S3SyncFileProgress value)
+        {
+            if (value.TotalBytes <= 0) return;
+            onRatio(Math.Clamp((double)value.CompletedBytes / value.TotalBytes, 0d, 1d));
+        }
     }
 }
 #endif

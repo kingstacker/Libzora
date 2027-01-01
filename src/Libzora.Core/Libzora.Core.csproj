@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <DefineConstants Condition="'$(LibzoraFullBeta)' == 'true'">$(DefineConstants);LIBZORA_FULL_BETA</DefineConstants>
     <RootNamespace>Libzora.Core</RootNamespace>
+    <DefineConstants Condition="'$(LibzoraProductionAccounts)' == 'true'">$(DefineConstants);LIBZORA_PRODUCTION_ACCOUNTS</DefineConstants>
+    <DefineConstants Condition="'$(LibzoraAppleStoreKitSandbox)' == 'true'">$(DefineConstants);LIBZORA_APPLE_STOREKIT_SANDBOX</DefineConstants>
   </PropertyGroup>
 </Project>

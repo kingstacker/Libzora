@@ -68,19 +68,22 @@ enum NativeTheme {
     /// the top in a wide window and back to the bottom in compact Split View.
     static var bottomTabBarInset: CGFloat {
         guard let window = activeWindow, let root = window.rootViewController else { return 0 }
-        func tabBar(in controller: UIViewController) -> UITabBar? {
-            if let tabs = controller as? UITabBarController { return tabs.tabBar }
+        func tabBarController(in controller: UIViewController) -> UITabBarController? {
+            if let tabs = controller as? UITabBarController { return tabs }
             for child in controller.children {
-                if let bar = tabBar(in: child) { return bar }
+                if let found = tabBarController(in: child) { return found }
             }
             return nil
         }
-        guard let bar = tabBar(in: root), !bar.isHidden, bar.window === window else { return 0 }
+        guard let tabs = tabBarController(in: root) else { return 0 }
+        if #available(iOS 18.0, *), tabs.isTabBarHidden { return 0 }
+        let bar = tabs.tabBar
+        guard !bar.isHidden, bar.window === window else { return 0 }
         let frame = bar.convert(bar.bounds, to: window)
         return frame.minY > window.bounds.midY ? max(0, window.bounds.maxY - frame.minY) : 0
     }
 
-    private static func color(_ light: UInt32, _ dark: UInt32) -> Color {
+    static func color(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
             let value = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: CGFloat((value >> 16) & 0xff) / 255,
@@ -125,6 +128,12 @@ enum NativeTheme {
         refreshMountedControls()
     }
 
+    private static var selectedTabTitle: [NSAttributedString.Key: Any] {
+        if useSystemFont { return [.font: UIFont.systemFont(ofSize: 10, weight: .semibold)] }
+        // KingHwaOldSong has one weight. Keep its metrics and thicken only the selected title.
+        return [.font: uiKitFont(10), .strokeWidth: -1.5]
+    }
+
     @MainActor static func configureControls() {
         if #unavailable(iOS 16.0) {
             // iOS 15 lists use UITableView and cannot hide their scroll background in SwiftUI.
@@ -142,12 +151,12 @@ enum NativeTheme {
             UISegmentedControl.appearance().setTitleTextAttributes([.font: uiKitFont(13)], for: state)
         }
         UITabBarItem.appearance().setTitleTextAttributes([.font: uiKitFont(10)], for: .normal)
-        UITabBarItem.appearance().setTitleTextAttributes([.font: uiKitFont(10)], for: .selected)
+        UITabBarItem.appearance().setTitleTextAttributes(selectedTabTitle, for: .selected)
         UITabBar.appearance().tintColor = .label
         UITabBar.appearance().unselectedItemTintColor = .secondaryLabel
     }
 
-    @MainActor private static func makeNavigationBarAppearance() -> UINavigationBarAppearance {
+    @MainActor static func makeNavigationBarAppearance() -> UINavigationBarAppearance {
         let navigation = UINavigationBarAppearance()
         navigation.configureWithTransparentBackground()
         navigation.titleTextAttributes = [.font: uiKitFont(17), .foregroundColor: UIColor.label]
@@ -188,7 +197,7 @@ enum NativeTheme {
             if let tabs = controller as? UITabBarController {
                 for item in tabs.tabBar.items ?? [] {
                     item.setTitleTextAttributes(tabFontAttrs, for: .normal)
-                    item.setTitleTextAttributes(tabFontAttrs, for: .selected)
+                    item.setTitleTextAttributes(selectedTabTitle, for: .selected)
                 }
                 tabs.tabBar.setNeedsLayout()
             }
@@ -197,6 +206,24 @@ enum NativeTheme {
         }
 
         func updateView(_ view: UIView) {
+            if let navBar = view as? UINavigationBar {
+                navBar.standardAppearance = navigationAppearance
+                navBar.scrollEdgeAppearance = navigationAppearance
+                navBar.compactAppearance = navigationAppearance
+                for item in navBar.items ?? [] {
+                    for barButton in (item.leftBarButtonItems ?? []) + (item.rightBarButtonItems ?? []) {
+                        if barButton.tintColor == .systemRed {
+                            barButton.setTitleTextAttributes([.font: uiKitFont(15), .foregroundColor: UIColor.systemRed], for: .normal)
+                            barButton.setTitleTextAttributes([.font: uiKitFont(15), .foregroundColor: UIColor.systemRed.withAlphaComponent(0.45)], for: .highlighted)
+                            barButton.setTitleTextAttributes([.font: uiKitFont(15), .foregroundColor: UIColor.tertiaryLabel], for: .disabled)
+                        } else {
+                            barButton.setTitleTextAttributes(barButtonFontAttrs, for: .normal)
+                            barButton.setTitleTextAttributes(barButtonFontAttrs, for: .disabled)
+                        }
+                    }
+                }
+                navBar.setNeedsLayout()
+            }
             if let segmented = view as? UISegmentedControl {
                 for state: UIControl.State in [.normal, .selected, .highlighted, .disabled] {
                     segmented.setTitleTextAttributes(segmentFontAttrs, for: state)
@@ -305,6 +332,43 @@ struct NativeLiquidGlassButtonStyle: ButtonStyle {
     }
 }
 
+/// Keep the segmented control and its one-tap choices. At phone widths
+/// UIKit clips equal-width English segments even when "All" has room left.
+struct NativeFilterPicker<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(Value, String, String)]
+    @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
+
+    private var textWidth: CGFloat {
+        let font = UIFont.systemFont(ofSize: labelSize, weight: .semibold)
+        let longest = options.map { ($0.1 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return (ceil(longest) + 12) * CGFloat(options.count)
+    }
+
+    var body: some View {
+        if NativeLocalization.language == "en-US" {
+            GeometryReader { proxy in
+                picker(symbols: proxy.size.width < textWidth)
+                    .frame(maxHeight: .infinity)
+            }.frame(height: 44)
+        } else {
+            picker(symbols: false)
+        }
+    }
+
+    private func picker(symbols: Bool) -> some View {
+        Picker(L("筛选"), selection: $selection) {
+            ForEach(options, id: \.0) { value, title, symbol in
+                if symbols && !symbol.isEmpty {
+                    Image(systemName: symbol).accessibilityLabel(Text(title)).tag(value)
+                } else {
+                    Text(title).tag(value)
+                }
+            }
+        }.pickerStyle(.segmented)
+    }
+}
+
 struct NativeSettingsRow: View {
     @Environment(\.nativeUiFont) private var uiFont
     let title: String
@@ -312,14 +376,36 @@ struct NativeSettingsRow: View {
     var chevron = true
     var detailColor = NativeTheme.muted
     var verticalPadding: CGFloat = 13
+    var preservesFullValue = false
     var body: some View {
         let _ = uiFont
         HStack(spacing: 8) {
-            Text(title).font(NativeTheme.font()).lineLimit(2)
-            Spacer(minLength: 12)
-            if !value.isEmpty { Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor).lineLimit(1).minimumScaleFactor(0.85) }
+            if #available(iOS 16, *), !value.isEmpty, preservesFullValue || NativeLocalization.language == "en-US" {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(title).font(NativeTheme.font()).fixedSize()
+                        Spacer(minLength: 12)
+                        Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(NativeTheme.font())
+                        Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor)
+                            .multilineTextAlignment(preservesFullValue ? .trailing : .leading)
+                            .frame(maxWidth: preservesFullValue ? .infinity : nil,
+                                   alignment: preservesFullValue ? .trailing : .leading)
+                    }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text(title).font(NativeTheme.font()).lineLimit(2)
+                Spacer(minLength: 12)
+                if !value.isEmpty { Text(value).font(NativeTheme.font(14)).foregroundStyle(detailColor).lineLimit(1).minimumScaleFactor(0.85) }
+            }
             if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(detailColor.opacity(0.85)) }
-        }.frame(minHeight: 22).padding(.vertical, verticalPadding).contentShape(Rectangle())
+        }
+        .frame(minHeight: 22)
+        .padding(.vertical, verticalPadding)
+        .frame(minHeight: preservesFullValue ? 44 : nil)
+        .contentShape(Rectangle())
     }
 }
 
@@ -465,10 +551,17 @@ struct NativeForm<Content: View>: View {
     let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
+        if #available(iOS 17, *), UIDevice.current.userInterfaceIdiom == .pad {
+            form.contentMargins(.horizontal, NativeAdaptiveLayout.pageInset, for: .scrollContent)
+        } else {
+            form
+        }
+    }
+    private var form: some View {
         List {
             content
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-                .listRowBackground(NativeGroupedRowBackground(colorfulMode: store.preferences.colorfulMode))
+                .listRowBackground(NativeGroupedRowBackground(colorfulMode: store.isColorfulModeActive))
         }.listStyle(.insetGrouped).textCase(nil).font(NativeTheme.font()).buttonStyle(.borderless)
             .modifier(NativeGroupedListBackground())
     }
@@ -488,7 +581,7 @@ struct NativeGroupedRowBackground: View {
 struct NativeGroupedListBackground: ViewModifier {
     @EnvironmentObject private var store: NativeStore
     @ViewBuilder func body(content: Content) -> some View {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             if #available(iOS 16.0, *) { content.scrollContentBackground(.hidden).background(NativeAmbientBackground()) }
             else { content.background(NativeAmbientBackground()) }
         } else {
@@ -548,32 +641,25 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
     var tint: Color? = nil
-    var legacyTint: Color? = nil
 
-    /// Frosted reader glass finish. On iOS 26+, `Glass.regular` gives compact
-    /// single-row capsules/pills lighter system blur than the taller bottom
-    /// progress/tag toolbar, so compact surfaces use a 58% neutral surface tint
-    /// while the tall toolbar uses 42% to align their perceived frostiness.
-    /// Older iOS (`< 26` / legacy material) blurs uniformly regardless of view
-    /// height and uses a single shared 35% neutral surface tint.
-    static func readerToolbar(shape: S, compact: Bool = true) -> Self {
-        Self(
-            shape: shape,
-            interactive: false,
-            tint: NativeTheme.surface.opacity(compact ? 0.58 : 0.42),
-            legacyTint: NativeTheme.surface.opacity(0.35)
-        )
+    /// Reader surfaces keep the native lens and specular rim, with more
+    /// diffusion behind the controls so page text does not compete with them.
+    static func readerToolbar(shape: S, compact: Bool = false) -> some ViewModifier {
+        NativeReaderToolbarSurface(shape: shape, compact: compact)
+    }
+
+    fileprivate static var forceLegacyMaterial: Bool {
+        #if DEBUG
+        // Only isolated Debug previews can exercise the old-OS material on a newer simulator.
+        return Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
+            && ProcessInfo.processInfo.arguments.contains("--libzora-test-legacy-glass")
+        #else
+        return false
+        #endif
     }
 
     @ViewBuilder func body(content: Content) -> some View {
-        #if DEBUG
-        // Only isolated Debug previews can exercise the old-OS material on a newer simulator.
-        let forceLegacyMaterial = Bundle.main.bundleIdentifier == "com.kingstacker.libzora.nativepreview"
-            && ProcessInfo.processInfo.arguments.contains("--libzora-test-legacy-glass")
-        #else
-        let forceLegacyMaterial = false
-        #endif
-        if #available(iOS 26.0, *), !forceLegacyMaterial {
+        if #available(iOS 26.0, *), !Self.forceLegacyMaterial {
             let glass = tint.map { Glass.regular.tint($0) } ?? Glass.regular
             content
                 .clipShape(shape)
@@ -583,10 +669,54 @@ struct NativeLiquidGlassSurface<S: Shape>: ViewModifier {
                 .clipShape(shape)
                 .background {
                     shape.fill(.regularMaterial)
-                        .overlay { shape.fill(legacyTint ?? tint ?? .clear) }
+                        .overlay { shape.fill(tint ?? .clear) }
                 }
                 .overlay(shape.stroke(NativeTheme.divider.opacity(0.6), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
+        }
+    }
+}
+
+private struct NativeReaderToolbarSurface<S: Shape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    let shape: S
+    let compact: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let strongContrast = contrast == .increased
+        if #available(iOS 26.0, *), !reduceTransparency, !NativeLiquidGlassSurface<S>.forceLegacyMaterial {
+            content
+                .clipShape(shape)
+                .background {
+                    // Regular glass diffuses less in a short capsule than in the
+                    // tall progress panel. Strengthen only the material inside
+                    // the lens, without blurring its rim, labels or controls.
+                    let diffusion = compact ? (strongContrast ? 0.94 : 0.82) : (strongContrast ? 0.7 : 0.32)
+                    shape.fill(.thinMaterial)
+                        .opacity(diffusion)
+                        .allowsHitTesting(false)
+                }
+                .glassEffect(.regular, in: shape)
+        } else {
+            content
+                .clipShape(shape)
+                .background {
+                    Group {
+                        if reduceTransparency {
+                            shape.fill(NativeTheme.surface)
+                        } else {
+                            shape.fill(.regularMaterial)
+                                .overlay { shape.fill(NativeTheme.surface.opacity(strongContrast ? 0.45 : 0.35)) }
+                        }
+                    }
+                    .overlay {
+                        shape.stroke(NativeTheme.ink.opacity(strongContrast ? 0.35 : 0.10), lineWidth: 0.5)
+                    }
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.24 : 0.10), radius: 10, y: 3)
+                    .allowsHitTesting(false)
+                }
         }
     }
 }
@@ -609,66 +739,15 @@ struct NativeHideTabBar: ViewModifier {
         // On iPadOS 26+, the TabView bar sits in the top safe area; hiding it
         // on pushed detail pages collapses ScrollView top insets underneath
         // and makes the shelf bounce on pop. Only hide bottom bars on compact.
-        if #available(iOS 16.0, *), horizontalSizeClass != .regular {
+        if #available(iOS 18.0, *) {
+            content.background(
+                NativeTabBarHider(horizontalSizeClass: horizontalSizeClass)
+                    .frame(width: 0, height: 0)
+            )
+        } else if #available(iOS 16.0, *), horizontalSizeClass != .regular {
             content.toolbar(.hidden, for: .tabBar)
         } else {
             content
         }
     }
-}
-
-/// The system back button grows into a translucent history menu on long press;
-/// over a transparent bar that pill blurs the page title into a ghost. A plain
-/// chevron keeps the same back behavior without that overlay.
-struct NativeBackButton: ViewModifier {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var uiLocale
-    func body(content: Content) -> some View {
-        let _ = uiLocale
-        return content.navigationBarBackButtonHidden(true)
-            .background(NativeSwipeBackEnabler().frame(width: 0, height: 0))
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel(L("返回"))
-                }
-            }
-    }
-}
-
-/// Hiding the system back button also disables the leading-edge swipe. Hook the
-/// existing pop gesture back up, but only while there is a page to pop to.
-private struct NativeSwipeBackEnabler: UIViewControllerRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        let controller = UIViewController()
-        context.coordinator.host = controller
-        DispatchQueue.main.async { context.coordinator.install() }
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        context.coordinator.host = uiViewController
-        DispatchQueue.main.async { context.coordinator.install() }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        weak var host: UIViewController?
-
-        func install() {
-            guard let navigation = host?.navigationController,
-                  let gesture = navigation.interactivePopGestureRecognizer else { return }
-            gesture.delegate = self
-            gesture.isEnabled = true
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            (host?.navigationController?.viewControllers.count ?? 0) > 1
-        }
-    }
-}
-
-extension View {
-    func nativeBackButton() -> some View { modifier(NativeBackButton()) }
 }

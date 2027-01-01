@@ -72,7 +72,8 @@ public sealed partial class S3SyncService
         var normalized = relative.Replace('\\', '/');
         if (Path.IsPathRooted(relative) || normalized.Split('/').Any(part => part is "." or "..")
             || !(normalized.StartsWith("library/", StringComparison.OrdinalIgnoreCase)
-                || normalized.StartsWith("covers/", StringComparison.OrdinalIgnoreCase)))
+                || normalized.StartsWith("covers/", StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith("trash/", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Local cleanup path is outside the managed library/covers.");
         var absolute = Path.GetFullPath(Path.Combine(_paths.Data, normalized.Replace('/', Path.DirectorySeparatorChar)));
         var boundary = Path.GetFullPath(_paths.Data).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;

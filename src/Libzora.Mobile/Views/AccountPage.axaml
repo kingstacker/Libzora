@@ -64,10 +64,10 @@
             <TextBlock Name="UsernameHintText" Classes="muted" FontSize="12" Text="使用用户名或邮箱登录同一个账号" TextWrapping="Wrap" />
           </StackPanel>
           <StackPanel Name="RegistrationCodePanel" IsVisible="False" Spacing="10">
-            <TextBlock Classes="muted" Text="验证码已发送，验证邮箱后才会创建账号并登录。" TextWrapping="Wrap" />
-            <TextBox Name="RegistrationCodeBox" MaxLength="8" PlaceholderText="邮箱验证码（8 位）"
+            <TextBlock Classes="muted" Text="请输入邮件中的验证码。" TextWrapping="Wrap" />
+            <TextBox Name="RegistrationCodeBox" MaxLength="8" PlaceholderText="邮箱验证码"
                      TextInputOptions.ContentType="Digits" TextInputOptions.IsSensitive="True"
-                     AutomationProperties.Name="邮箱验证码（8 位）" />
+                     AutomationProperties.Name="邮箱验证码" />
             <TextBlock Name="RegistrationCountdownText" Classes="muted" TextWrapping="Wrap" />
             <Button Name="RegistrationConfirmButton" Classes="primary" Content="验证并完成注册" Click="OnRegistrationConfirmClick"
                     AutomationProperties.Name="验证并完成注册" />
@@ -80,6 +80,7 @@
             <TextBlock Classes="label" Text="邮箱" />
             <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email"
                      TextInputOptions.AutoCapitalization="False" TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True" />
+            <Button Name="RegistrationResumeButton" Classes="secondary" Click="OnRegistrationResumeClick" />
             <TextBlock Classes="muted" FontSize="12" Text="注册邮箱不可修改。" TextWrapping="Wrap" />
           </StackPanel>
           <StackPanel Name="LoginPasswordPanel" Spacing="6">
@@ -98,10 +99,10 @@
           <Button Name="ForgotPasswordButton" Classes="secondary" Content="忘记密码？" Click="OnForgotPasswordClick" />
           <StackPanel Name="ResetPanel" IsVisible="False" Spacing="10">
             <TextBlock Classes="label" Text="邮箱验证码" />
-            <TextBox Name="ResetCodeBox" MaxLength="8" PlaceholderText="8 位数字"
+            <TextBox Name="ResetCodeBox" MaxLength="8" PlaceholderText="邮箱验证码"
                      TextInputOptions.ContentType="Digits" TextInputOptions.AutoCapitalization="False"
                      TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True" />
-            <TextBlock Classes="muted" FontSize="12" Text="验证码 15 分钟内有效" TextWrapping="Wrap" />
+            <TextBlock Classes="muted" FontSize="12" Text="有效期以邮件为准。" TextWrapping="Wrap" />
             <TextBlock Classes="label" Text="新密码" />
             <TextBox Name="ResetPasswordBox" PasswordChar="•" MaxLength="128"
                      TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
@@ -136,12 +137,12 @@
               </Grid>
               <TextBlock Name="MembershipSummary" TextWrapping="Wrap" />
               <TextBlock Name="MembershipStatus" Classes="muted" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
-              <TextBlock Classes="muted" FontSize="12" Text="Free 保留完整本地阅读。7 天试用订阅与买断订阅解锁相同的自备 S3 / WebDAV 多端同步功能；买断永久有效。所有方案均不提供官方云存储或官方云同步。试用到期不删除本地书库或自备存储数据，每个账号最多登录 6 台设备。" TextWrapping="Wrap" />
+              <TextBlock Classes="muted" FontSize="12" Text="Free 保留完整本地阅读。试用与买断解锁相同的自备 S3 / WebDAV 多端同步功能；买断永久有效。所有方案均不提供官方云存储或官方云同步。试用到期不删除本地书库或自备存储数据，每个账号最多登录 6 台设备。" TextWrapping="Wrap" />
               <Border Name="TrialCard" IsVisible="False" Background="{DynamicResource SurfaceBrush}" CornerRadius="14" Padding="12">
                 <StackPanel Spacing="7">
-                  <TextBlock Classes="label" FontSize="16" Text="7 天试用订阅" />
+                  <TextBlock Classes="label" FontSize="16" Text="7 天试用" />
                   <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="每账号仅可主动领取一次。试用与买断同步功能相同；试用到期只停用同步，不删除本地或自备存储数据。" />
-                  <ToggleSwitch Name="TrialClaimSwitch" OnContent="试用已领取" OffContent="领取 7 天免费试用" IsCheckedChanged="OnTrialClaimChanged" />
+                  <ToggleSwitch Name="TrialClaimSwitch" OnContent="试用已领取" OffContent="领取免费试用" IsCheckedChanged="OnTrialClaimChanged" />
                   <TextBlock Name="TrialStatusText" Classes="muted" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
                 </StackPanel>
               </Border>
@@ -152,6 +153,22 @@
                 <Button Name="LifetimeRightsButton" Classes="secondary" Content="刷新权益" Click="OnMembershipRefreshClick" />
               </StackPanel>
               <Button Name="MembershipSectionRefreshButton" Classes="secondary" Content="刷新会员与设备" Click="OnMembershipRefreshClick" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="SetPasswordSection" IsVisible="False">
+          <Border Background="{DynamicResource SunkBrush}" CornerRadius="16" Padding="14">
+            <StackPanel Spacing="10">
+              <TextBlock Name="SetPasswordTitleText" Classes="label" Text="设置登录密码" />
+              <TextBlock Name="SetPasswordHintText" Classes="muted" FontSize="12" TextWrapping="Wrap"
+                         Text="当前账号尚未设置登录密码。设置密码后可在其他平台登录，或解绑 Apple ID。" />
+              <TextBox Name="SetPasswordBox" PasswordChar="•" MaxLength="128" PlaceholderText="新密码（8–128 位）"
+                       TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
+                       TextInputOptions.AutoCapitalization="False" TextInputOptions.ShowSuggestions="False" />
+              <TextBox Name="SetPasswordConfirmBox" PasswordChar="•" MaxLength="128" PlaceholderText="确认新密码"
+                       TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
+                       TextInputOptions.AutoCapitalization="False" TextInputOptions.ShowSuggestions="False" />
+              <Button Name="SetPasswordButton" Classes="secondary" Content="设置登录密码" Click="OnSetPasswordClick" />
             </StackPanel>
           </Border>
         </StackPanel>

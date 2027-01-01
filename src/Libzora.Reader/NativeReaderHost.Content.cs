@@ -25,15 +25,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         var stride = Math.Max(1, ComposePageWidth(Math.Max(1, Bounds.Width)));
         var page = (int)Math.Clamp(Math.Round(scrollPosition / stride), 0, Math.Max(0, PageCount - 1));
-        if (IsSpread)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         return page;
     }
 
     public string? BodyText => _content?.BodyText;
+    internal double HorizontalPageInset => _options?.InsetHorizontal ?? _settings.BodyPadding;
 
     public IReadOnlyList<(int Start, int Length)> RubyAnnotationRanges =>
         _content?.RubyAnnotationRanges ?? [];
@@ -76,6 +74,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return options.WritingMode == expected.WritingMode
             && Math.Abs(options.BaseFontSize - expected.BaseFontSize) < 0.01f
             && Math.Abs(options.LineHeight - expected.LineHeight) < 0.001f
+            && options.TypographyMode == expected.TypographyMode
             && options.ParagraphIndent == expected.ParagraphIndent
             && Math.Abs(options.ParagraphSpacingEm - expected.ParagraphSpacingEm) < 0.001f
             && options.ParagraphSpacingMatchesLineHeight == expected.ParagraphSpacingMatchesLineHeight
@@ -88,6 +87,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             && options.CjkLatinSpacing == expected.CjkLatinSpacing
             && options.MangaMode == expected.MangaMode
             && options.MangaAutoCrop == expected.MangaAutoCrop
+            && options.MangaImageGap == expected.MangaImageGap
             && options.SeamlessImageScroll == expected.SeamlessImageScroll
             && options.ContinuousScroll == expected.ContinuousScroll
             && string.Equals(settings.FontFamily, _settings.FontFamily, StringComparison.OrdinalIgnoreCase)

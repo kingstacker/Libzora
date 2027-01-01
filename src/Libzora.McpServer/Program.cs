@@ -20,7 +20,7 @@ var serializerOptions = new JsonSerializerOptions(McpJsonUtilities.DefaultOption
     DefaultIgnoreCondition = JsonIgnoreCondition.Never,
 };
 var paths = McpRootPath.ResolvePaths(args);
-var settingsReader = new McpSettingsReader(paths, trackActiveRegion: true);
+var settingsReader = new McpSettingsReader(paths);
 var metadata = new BookMetadataService();
 var library = new SqliteBookLibraryService(paths, metadata);
 var readerData = new ReaderDataService(paths);

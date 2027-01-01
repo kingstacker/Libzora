@@ -16,6 +16,7 @@ public sealed partial class NativePdfReaderHost
 {
     public void SelectRange(int start, int end)
     {
+        _touchPages = null;
         _selectionRanges = null;
         var text = PageContent?.Text ?? string.Empty;
         start = Math.Clamp(start, 0, text.Length);
@@ -55,7 +56,6 @@ public sealed partial class NativePdfReaderHost
 
         // Long-press word selection overrides active hand-panning so users can
         // highlight, look up, or annotate text even while zoomed into a PDF.
-        _isPanning = false;
         _selectionPage = page;
 
         var pageBounds = GetPageBounds(page);
@@ -89,6 +89,7 @@ public sealed partial class NativePdfReaderHost
 
         var (start, end) = ReaderWordSelection.GetRange(text, best.Offset);
         if (end <= start) return false;
+        _touchPages = null;
         _selectionRanges = null;
         start = Math.Clamp(start, 0, text.Length);
         end = Math.Clamp(end, start, text.Length);
@@ -97,6 +98,8 @@ public sealed partial class NativePdfReaderHost
         _selectionPage = PageNumber;
         _selectionStart = start;
         _selectionEnd = end;
+        _isPanning = false;
+        _anchorOffset = HitOffset(page, point, true, readingOrder: true);
         _wordSelectionActive = true;
         InvalidateVisual();
         if (_pointerStart is null)

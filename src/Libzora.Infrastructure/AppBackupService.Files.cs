@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
 using System.Text.Json;
 using Libzora.Core;
 
@@ -11,9 +13,8 @@ public sealed partial class AppBackupService
 {
     private void MoveCurrentDataToRollback(string rollbackRoot, ImportJournal journal)
     {
-        foreach (var name in ManagedImportPaths)
+        foreach (var name in ReplacementPaths(journal))
         {
-            if (name == ReadingMaterialCoversDirectory && !journal.ReplaceReadingMaterialCovers) continue;
             var source = Path.Combine(_paths.Data, name);
             if (!File.Exists(source) && !Directory.Exists(source)) continue;
             var backup = Path.Combine(rollbackRoot, name);
@@ -34,11 +35,67 @@ public sealed partial class AppBackupService
             .Replace(Path.DirectorySeparatorChar, '/')
             .Replace(Path.AltDirectorySeparatorChar, '/');
 
+    private sealed record RequiredBookFile(long Size, string Sha256)
+    {
+        // A historical row without a SHA-256 still requires a nonempty matching file.
+        public bool HasDigest => Sha256.Length == 64 && Sha256.All(Uri.IsHexDigit);
+        public bool Matches(long length, byte[]? hash) => length > 0 && (Size == 0 || Size == length)
+            && (!HasDigest || hash is not null && Sha256.Equals(Convert.ToHexString(hash), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static async Task<Dictionary<string, RequiredBookFile>> CheckBookFilesAsync(
+        string databasePath, int fileCount, IEnumerable<(string Path, string Entry)> files,
+        bool restoring, CancellationToken cancellationToken)
+    {
+        var required = new Dictionary<string, RequiredBookFile>(StringComparer.Ordinal);
+        if (fileCount == 0) return required;
+
+        // Index only files that will actually enter the archive or were staged from it.
+        // Never open an arbitrary path supplied by the SQLite snapshot.
+        var available = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (file.Entry.StartsWith("library/", StringComparison.Ordinal))
+                available.Add(file.Entry, file.Path);
+        }
+        var invalid = 0;
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        await connection.OpenAsync(cancellationToken);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT RelativePath, Size, Sha256 FROM BookFiles;";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = reader.GetString(0);
+            var expected = new RequiredBookFile(reader.GetInt64(1), reader.IsDBNull(2) ? "" : reader.GetString(2));
+            if (!available.TryGetValue(name, out var path) || !required.TryAdd(name, expected))
+            {
+                invalid++;
+                continue;
+            }
+            // Export verifies the same bytes written to the ZIP, without an extra read.
+            if (!restoring) continue;
+            await using var stream = File.OpenRead(path);
+            var hash = expected.HasDigest ? await SHA256.HashDataAsync(stream, cancellationToken) : null;
+            if (!expected.Matches(stream.Length, hash)) invalid++;
+        }
+        if (invalid != 0 || required.Count != fileCount)
+            throw new IncompleteBookBackupException(Math.Max(invalid, fileCount - required.Count), restoring);
+        return required;
+    }
+
     private static async Task<long> AddFileEntryAsync(
         ZipArchive archive,
         string sourcePath,
         string entryName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RequiredBookFile? expected = null,
+        Action<long>? onBytesCopied = null)
     {
         var entry = archive.CreateEntry(entryName, CompressionLevel.Fastest);
         await using var source = new FileStream(
@@ -49,8 +106,36 @@ public sealed partial class AppBackupService
             81920,
             useAsync: true);
         await using var destination = entry.Open();
-        await source.CopyToAsync(destination, 81920, cancellationToken);
-        return source.Length;
+        byte[]? hash = null;
+        if (expected?.HasDigest == true)
+        {
+            using var digest = SHA256.Create();
+            await using var checkedOutput = new CryptoStream(destination, digest, CryptoStreamMode.Write, leaveOpen: true);
+            await CopyStreamWithProgressAsync(source, checkedOutput, cancellationToken, onBytesCopied);
+            await checkedOutput.FlushFinalBlockAsync(cancellationToken);
+            hash = digest.Hash;
+        }
+        else
+            await CopyStreamWithProgressAsync(source, destination, cancellationToken, onBytesCopied);
+        if (expected is not null && !expected.Matches(source.Position, hash))
+            throw new IncompleteBookBackupException(1, restoring: false);
+        return source.Position;
+    }
+
+    private static async Task CopyStreamWithProgressAsync(
+        Stream source,
+        Stream destination,
+        CancellationToken cancellationToken,
+        Action<long>? onBytesCopied)
+    {
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(), cancellationToken);
+            if (read == 0) break;
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            onBytesCopied?.Invoke(read);
+        }
     }
 
     private static async Task AddJsonEntryAsync<T>(
@@ -68,7 +153,7 @@ public sealed partial class AppBackupService
         ZipArchive archive,
         string stagingRoot,
         CancellationToken cancellationToken,
-        Action<long>? onEntryExtracted = null)
+        Action<long>? onBytesExtracted = null)
     {
         foreach (var entry in archive.Entries)
         {
@@ -93,8 +178,7 @@ public sealed partial class AppBackupService
                 FileShare.None,
                 81920,
                 useAsync: true);
-            await source.CopyToAsync(destination, 81920, cancellationToken);
-            onEntryExtracted?.Invoke(entry.Length);
+            await CopyStreamWithProgressAsync(source, destination, cancellationToken, onBytesExtracted);
         }
     }
 

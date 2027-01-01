@@ -34,7 +34,7 @@ public partial class ReaderPage
     {
         var now = Stopwatch.GetTimestamp();
         var age = _lastDragTicks > 0 ? (now - _lastDragTicks) / (double)Stopwatch.Frequency : 0;
-        var velocity = MobileReaderScrollPhysics.ReleaseVelocity(_dragVelocityY, age, amplifyDrag: IsEpubScrollMode);
+        var velocity = MobileReaderScrollPhysics.ReleaseVelocity(_dragVelocityY, age, amplifyDrag: IsContinuousVerticalScroll);
         if (velocity == 0)
         {
             FlushScrollPositionPresentation(notifyNative: true);
@@ -43,9 +43,9 @@ public partial class ReaderPage
         var generation = ++_scrollInertiaGeneration;
         _scrollInertiaVelocityY = velocity;
         _scrollInertiaLastTicks = now;
-        _scrollInertiaLastFrameTicks = 0;
-        var frameDriven = _usesNativeFrontend && IsEpubScrollMode;
+        var frameDriven = _usesNativeFrontend && UsesContinuousChapterScroll;
         var topLevel = frameDriven ? TopLevel.GetTopLevel(host) : null;
+        _scrollInertiaLastFrameTicks = topLevel is not null ? now : 0;
         void OnFrame(TimeSpan _)
         {
             if (generation != _scrollInertiaGeneration || _disposed) return;
@@ -58,7 +58,7 @@ public partial class ReaderPage
         // motion alive if a scene/headless host temporarily stops delivering RAF.
         _scrollInertiaTimer ??= new DispatcherTimer(DispatcherPriority.Render);
         _scrollInertiaTimer.Stop();
-        _scrollInertiaTimer.Interval = TimeSpan.FromMilliseconds(frameDriven ? 16 : 8);
+        _scrollInertiaTimer.Interval = TimeSpan.FromMilliseconds(frameDriven && topLevel is not null ? 32 : 8);
         _scrollInertiaTimer.Tick -= OnScrollInertiaTimer;
         _scrollInertiaTimer.Tick += OnScrollInertiaTimer;
         _scrollInertiaTimer.Start();
@@ -67,15 +67,15 @@ public partial class ReaderPage
 
     private void OnScrollInertiaTimer(object? sender, EventArgs e)
     {
-        if (_usesNativeFrontend && IsEpubScrollMode && _scrollInertiaLastFrameTicks > 0
-            && (Stopwatch.GetTimestamp() - _scrollInertiaLastFrameTicks) / (double)Stopwatch.Frequency < 0.024)
+        if (_usesNativeFrontend && UsesContinuousChapterScroll && _scrollInertiaLastFrameTicks > 0
+            && (Stopwatch.GetTimestamp() - _scrollInertiaLastFrameTicks) / (double)Stopwatch.Frequency < 0.050)
             return;
         AdvanceScrollInertia();
     }
 
     private void AdvanceScrollInertia()
     {
-        if (_disposed || IsChromeVisible || (_turning && !IsEpubScrollMode)
+        if (_disposed || IsChromeVisible || (_turning && !UsesContinuousChapterScroll)
             || !IsContinuousVerticalScroll || IsMangaZoomed || _readerHost is not NativeReaderHost scrollHost)
         {
             StopScrollInertia();
@@ -84,7 +84,7 @@ public partial class ReaderPage
         var ticks = Stopwatch.GetTimestamp();
         var elapsed = (ticks - _scrollInertiaLastTicks) / (double)Stopwatch.Frequency;
         _scrollInertiaLastTicks = ticks;
-        var step = MobileReaderScrollPhysics.Advance(_scrollInertiaVelocityY, elapsed, prose: IsEpubScrollMode);
+        var step = MobileReaderScrollPhysics.Advance(_scrollInertiaVelocityY, elapsed, prose: IsContinuousVerticalScroll);
         _scrollInertiaVelocityY = step.Velocity;
         scrollHost.ScrollByPixel(step.Distance);
         if (Math.Abs(_scrollInertiaVelocityY) < MobileReaderScrollPhysics.StopVelocity)
@@ -113,14 +113,15 @@ public partial class ReaderPage
                 && !(direction < 0 && cached.PaginatedChapterPreloadEnabled && cached.IsPaginated
                     && !_layout.MangaMode && cached.CurrentPage == 0 && !cached.IsNavigationPending)))
                 await EnsureLayoutCompleteAsync();
-            if (_isPdf && (_pdfPage + direction < 1 || _pdfPage + direction > _pdfPageCount))
+            var targetPage = (_readerHost as NativePdfReaderHost)?.GetAdjacentPage(direction) ?? _pdfPage;
+            if (_isPdf && targetPage == _pdfPage)
             {
                 ShowEdgeNotice(direction);
                 return;
             }
             if (!_isPdf && _readerHost is NativeReaderHost current && !current.CanTurn(direction))
             {
-                var target = _epubDocument is null ? -1 : ResolveReadingChapter(_chapterIndex + direction, direction);
+                var target = _epubDocument is null ? -1 : ResolveReadingChapter(current.AdjacentReadingChapter(_chapterIndex, direction), direction);
                 if (_epubDocument is null || target < 0 || target >= _epubDocument.Chapters.Count)
                 {
                     ShowEdgeNotice(direction);
@@ -130,40 +131,41 @@ public partial class ReaderPage
             PauseSpeechForManualNavigation();
             var surface = CreateTransitionSurface();
             var animation = IsPowerSavingActive ? ReaderTransitionPlayer.AnimationNone
-                : ResolveTransitionAnimation(_shell.Preferences.Current.ReaderPageAnimation);
+                : ResolveTransitionAnimation(PageAnimation);
             var visualDirection = MobileReaderPagingPolicy.VisualDirection(
                 direction, _layout.VerticalWriting, _isPdf, IsRightToLeftPaging);
             transitionCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             var transitionToken = transitionCts.Token;
             _transitionCts = transitionCts;
-            var contentSwitched = false;
+            var contentSwitched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             transitionTask = ReaderTransitionPlayer.RunAsync(surface, animation, visualDirection, async () =>
             {
                 ClearActiveSyncedMarker();
                 if (_isPdf)
                 {
-                    await GoToPdfPageAsync(_pdfPage + direction, cancellationToken: transitionToken);
-                    contentSwitched = true;
+                    await GoToPdfPageAsync(targetPage, cancellationToken: transitionToken, spreadTurn: true);
+                    contentSwitched.TrySetResult();
                     return true;
                 }
                 if (_readerHost is not NativeReaderHost host) return false;
                 if (!host.TurnPage(direction))
                 {
-                    await GoToChapterAsync(host, _chapterIndex + direction, fromEnd: direction < 0, direction);
+                    await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction),
+                        fromEnd: direction < 0, direction, readingTurn: true);
                     TraceChapterTurnStage("animation_ready", direction, turnStarted);
                 }
-                contentSwitched = true;
+                contentSwitched.TrySetResult();
                 return true;
             }, transitionToken, durationScale: MobileReaderPagingPolicy.PageAnimationDurationScale(
-                _usesNativeFrontend, _shell.Preferences.Current.ReaderPageAnimation));
+                _usesNativeFrontend, PageAnimation));
             _activeTransitionTask = transitionTask;
             // Unlock the next page turn once content has switched; settle its
             // remaining visual animation before the next navigation starts.
-            while (!transitionTask.IsCompleted && !contentSwitched)
-                await Task.WhenAny(transitionTask, Task.Delay(8, transitionToken));
-            if (contentSwitched && turnId == _activeTurnId) _turning = false;
+            if (!contentSwitched.Task.IsCompleted && !transitionTask.IsCompleted)
+                await Task.WhenAny(transitionTask, contentSwitched.Task);
+            if (contentSwitched.Task.IsCompleted && turnId == _activeTurnId) _turning = false;
             await transitionTask;
-            if (contentSwitched && !transitionToken.IsCancellationRequested)
+            if (contentSwitched.Task.IsCompleted && !transitionToken.IsCancellationRequested)
                 ScheduleSpeechRestartAfterNavigation();
         }
         catch (OperationCanceledException) { }
@@ -179,9 +181,35 @@ public partial class ReaderPage
         }
     }
 
-    private async Task GoToChapterAsync(NativeReaderHost host, int chapter, bool fromEnd, int direction,
-        double carryOffset = 0, double carryUpDelta = 0)
+    private async Task FinishChapterDragAsync(NativeReaderHost host,
+        ReaderTransitionPlayer.InteractiveTransitionSession drag, bool commit, double durationMs,
+        CancellationToken token)
     {
+        var direction = _interactiveDragDirection;
+        _chapterDragHost = null;
+        _interactiveDragDirection = 0;
+        // Start the normal navigation and settle together. If navigation
+        // finishes first, another swipe can interrupt the remaining animation.
+        async Task NavigateAsync()
+        {
+            _turning = true;
+            try { await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), direction < 0, direction, readingTurn: true); }
+            finally { _turning = false; }
+        }
+        try
+        {
+            var advance = commit && ReferenceEquals(host, _readerHost) && host.IsChapterDragPreviewCurrent(direction);
+            var navigate = advance ? NavigateAsync() : Task.CompletedTask;
+            await Task.WhenAll(navigate, drag.FinishAsync(advance ? 1 : 0, durationMs, token));
+        }
+        finally { host.EndChapterDragPreview(); }
+    }
+
+    private async Task GoToChapterAsync(NativeReaderHost host, int chapter, bool fromEnd, int direction,
+        double carryOffset = 0, double carryUpDelta = 0, bool readingTurn = false)
+    {
+        var delta = readingTurn && direction == 1 && (host.IsPaginated || host.GetScrollState().Ratio >= 0.99)
+            ? _readingWords?.CaptureTurn() ?? default : default;
         ClearActiveSyncedMarker();
         HideSelectionBar();
         if (_epubDocument is null) return;
@@ -211,6 +239,8 @@ public partial class ReaderPage
             host.SeekToBoundary(toEnd: true);
         }
         TraceChapterTurnStage("target_positioned", direction, chapterStarted);
+        _readingWords?.Commit(delta);
+        ObserveReadingWords();
         UpdateEpubLabels();
         _ = SaveProgressSoonAsync(force: true);
     }
@@ -222,8 +252,11 @@ public partial class ReaderPage
         Console.WriteLine($"[Libzora.PageTurn] stage={stage} direction={direction} elapsed_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F2}");
     }
 
-    private void ShowEdgeNotice(int direction) =>
+    private void ShowEdgeNotice(int direction)
+    {
+        if (direction > 0 && !IsContinuousSpeechActive) _readingWords?.FinishBook(_readerHost);
         _shell.ShowToast(direction < 0 ? UiText.Get("已经是第一页") : UiText.Get("已经是最后一页"));
+    }
 
     private async Task MoveChapterAsync(int direction)
     {
@@ -231,9 +264,14 @@ public partial class ReaderPage
         PauseSpeechForManualNavigation();
         try
         {
-            if (_isPdf) await GoToPdfPageAsync(_pdfPage + direction);
+            if (_readerHost is NativePdfReaderHost pdf)
+            {
+                var target = pdf.GetAdjacentPage(direction);
+                if (target != _pdfPage) await GoToPdfPageAsync(target, spreadTurn: true);
+                else ShowEdgeNotice(direction);
+            }
             else if (_readerHost is NativeReaderHost host)
-                await GoToChapterAsync(host, _chapterIndex + direction, fromEnd: false, direction);
+                await GoToChapterAsync(host, host.AdjacentReadingChapter(_chapterIndex, direction), fromEnd: false, direction);
             ScheduleSpeechRestartAfterNavigation();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }

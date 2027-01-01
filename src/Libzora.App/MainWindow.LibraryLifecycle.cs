@@ -111,6 +111,7 @@ public partial class MainWindow
             InitializeCrossProcessDatabaseWatcher();
             UpdateLibraryUi();
             SetTaskStatus(ViewModel.StatusText);
+            ScheduleDesktopReaderMaintenance();
             if (Environment.GetEnvironmentVariable("LIBZORA_SEND_DIAG") == "1" && ViewModel.Books.Count > 0)
             {
                 _selectedCard = ViewModel.Books[0];
@@ -174,6 +175,80 @@ public partial class MainWindow
         }
     }
 
+    private CancellationTokenSource? _desktopReaderPruneCancellation;
+    private Task _desktopReaderPrune = Task.CompletedTask;
+    private long _nextDesktopReaderPrune;
+    private bool _desktopReaderCatalogChecked;
+
+    private void ScheduleDesktopReaderMaintenance()
+    {
+        var token = _lifetimeCancellation.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(1500, token).ConfigureAwait(false);
+                NativeReaderHost.WarmSharedFontLibrary();
+            }
+            catch { /* Optional font discovery. */ }
+        }, token);
+        ScheduleDesktopReaderPrune();
+    }
+
+    private void ScheduleDesktopReaderPrune()
+    {
+        if (!_stage3Ready || _applicationShuttingDown || _lifetimeCancellation.IsCancellationRequested
+            || !_desktopReaderPrune.IsCompleted) return;
+        _desktopReaderPruneCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+        _desktopReaderPrune = PruneDesktopReaderCacheAsync(_desktopReaderPruneCancellation.Token);
+    }
+
+    private async Task StopDesktopReaderPruneAsync()
+    {
+        _desktopReaderPruneCancellation?.Cancel();
+        await _desktopReaderPrune;
+    }
+
+    private async Task PruneDesktopReaderCacheAsync(CancellationToken token)
+    {
+        try
+        {
+            // Coalesce rapid closes into one trailing pass. Reading can cancel
+            // both the delay and the scan, even before _readerBookFile is set.
+            var delay = Math.Max(1500L, _nextDesktopReaderPrune - Environment.TickCount64);
+            await Task.Delay(TimeSpan.FromMilliseconds(delay), token);
+            if (_bookOpenInProgress != 0 || _readerBookFile is not null || _readerCloseInProgress != 0
+                || _dataRootMigrationInProgress || _backupBusy || _storageUsageBusy || _readingDataResetBusy) return;
+            var options = ReaderCachePruner.DesktopBudget(_appSettings.ReaderCacheMode);
+            await Task.Run(async () =>
+            {
+                // Only the first idle pass needs a full library query. Later
+                // closes enforce the disk limits without rebuilding the catalog.
+                if (!_desktopReaderCatalogChecked)
+                {
+                    var books = await _library.SearchAsync(cancellationToken: token).ConfigureAwait(false);
+                    var files = books.SelectMany(book => book.Files);
+                    options = options with
+                    {
+                        KnownBookHashes = files.Select(file => file.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                        PruneUnknownExtractions = !files.Any(file => file.Sha256.Length != 64
+                            || file.Format.TrimStart('.').ToLowerInvariant() is "azw3" or "mobi" or "txt")
+                    };
+                }
+                ReaderCachePruner.Prune(_paths, options, token);
+            }, token);
+            _desktopReaderCatalogChecked = true;
+            _nextDesktopReaderPrune = Environment.TickCount64 + (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch { /* Disk maintenance is best-effort. */ }
+        finally
+        {
+            _desktopReaderPruneCancellation?.Dispose();
+            _desktopReaderPruneCancellation = null;
+        }
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -227,7 +302,7 @@ public partial class MainWindow
         if (WindowFrameOverlay is not null)
             WindowFrameOverlay.Margin = new Thickness(0);
         if (WindowResizeLayer is not null)
-            WindowResizeLayer.IsVisible = !maximized;
+            WindowResizeLayer.IsVisible = !maximized && !MacTrafficLights.IsSupported;
     }
 
     // Let the platform own the resize gesture where it can. Avalonia's macOS
@@ -337,6 +412,7 @@ public partial class MainWindow
         CancelWindowStateAnimation();
         _library.DataChanged -= LocalLibraryDataChanged;
         _readerData.DataChanged -= LocalReaderDataChanged;
+        _appSettingsStore.SyncedPreferencesChanged -= LocalSyncedPreferencesChanged;
         _databaseChangeWatcher?.Dispose();
         _databaseChangeWatcher = null;
         _crossProcessDataRefreshTimer?.Stop();
@@ -344,6 +420,7 @@ public partial class MainWindow
         _s3LocalChangeSyncTimer.Stop();
         UiText.LanguageChanged -= MainWindowLanguageChanged;
         UiText.LanguageChanged -= TrayLanguageChanged;
+        DisposeSystemTrayTheme();
         UiText.LanguageChanged -= MacMenuLanguageChanged;
         _stage3Timer.Stop();
         _readingDashboardRefreshTimer.Stop();
@@ -420,6 +497,7 @@ public partial class MainWindow
         _readerTtsResumeAfterUserNavigationTimer?.Stop();
         _readerTts.EnvironmentChanged -= ReaderTts_EnvironmentChanged;
         _readerTts.StateChanged -= ReaderTts_StateChanged;
+        _readerMediaControls?.Dispose();
         _readerTts.Dispose();
         _ttsNetworkMonitor.Dispose();
         _readerNavigationCancellation?.Dispose();

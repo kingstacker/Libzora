@@ -19,11 +19,13 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly AVSpeechSynthesizer _speech = new();
     private readonly string _directory;
+    private readonly bool _requireExactVoice;
     private bool _disposed;
 
-    public IOSTtsEngine(string directory)
+    public IOSTtsEngine(string directory, bool requireExactVoice = false)
     {
         _directory = directory;
+        _requireExactVoice = requireExactVoice;
         Directory.CreateDirectory(directory);
     }
 
@@ -111,9 +113,14 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
         var path = Path.Combine(_directory, id + ".wav");
         try
         {
+            var explicitVoice = _requireExactVoice && options.Voice != TtsOptions.DefaultVoice;
+            var voice = explicitVoice ? AVSpeechSynthesisVoice.FromIdentifier(options.Voice)
+                : SelectVoice(options.Voice, text, options.Language);
+            if (explicitVoice && voice is null)
+                return TtsResult.Failure("所选系统语音未下载，请在系统设置中下载后重试。");
             var utterance = new AVSpeechUtterance(text)
             {
-                Voice = SelectVoice(options.Voice, text, options.Language),
+                Voice = voice,
                 Rate = MapRate(options.RatePercent),
                 PitchMultiplier = Math.Clamp(1f + options.PitchHz / 100f, 0.5f, 2f),
                 Volume = Math.Clamp((options.VolumePercent + 100) / 100f, 0f, 1f),
@@ -135,51 +142,73 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
                     if (done.Task.IsCompleted) return;
                     try
                     {
-                        if (buffer is not AVAudioPcmBuffer pcm || pcm.FrameLength == 0)
+                        if (buffer is not AVAudioPcmBuffer pcm)
                         {
-                            audio.WriteWav(path);
+                            done.TrySetResult(false);
+                            return;
+                        }
+                        // AVSpeech on iOS 27 sends a single-frame terminator instead of
+                        // a zero-length buffer, with and without the marker callback.
+                        // Neither terminator is speech or evidence of a playable file.
+                        if (pcm.FrameLength <= 1)
+                        {
                             done.TrySetResult(audio.FrameCount > 0);
                             return;
                         }
-                        bufferCount++;
-                        var sampleBytes = pcm.Format.CommonFormat switch
-                        {
-                            AVAudioCommonFormat.PCMInt16 => 2,
-                            AVAudioCommonFormat.PCMInt32 or AVAudioCommonFormat.PCMFloat32 => 4,
-                            AVAudioCommonFormat.PCMFloat64 => 8,
-                            _ => 0,
-                        };
-                        bytesPerFrame = sampleBytes * (pcm.Format.Interleaved ? (int)pcm.Format.ChannelCount : 1);
+                        bytesPerFrame = audio.Append(pcm);
                         sampleRate = pcm.Format.SampleRate;
-                        audio.Append(pcm);
+                        bufferCount++;
                     }
                     catch (Exception exception) { done.TrySetException(exception); }
                 }
             }
 
-            if (OperatingSystem.IsIOSVersionAtLeast(16))
+            // AVSpeech may finish an unspoken utterance without any buffer callback.
+            // Ignore delayed events for earlier utterances; only a PCM end marker
+            // can publish a non-empty render, never a cancellation or partial file.
+            void OnFinished(object? sender, AVSpeechSynthesizerUteranceEventArgs e)
             {
-                _speech.WriteUtterance(utterance, ReceiveBuffer, markers =>
-                {
-                    if (!OperatingSystem.IsIOSVersionAtLeast(16)) return;
-                    lock (callbackGate)
-                    {
-                        if (done.Task.IsCompleted) return;
-                        foreach (var marker in markers)
-                        {
-                            if (marker.Mark != AVSpeechSynthesisMarkerMark.Word) continue;
-                            var range = marker.TextRange;
-                            if ((ulong)range.Location > int.MaxValue || (ulong)range.Length > int.MaxValue) continue;
-                            rawMarkers.Add(((int)range.Location, (int)range.Length, (ulong)marker.ByteSampleOffset));
-                        }
-                    }
-                });
+                if (e.Utterance.Handle != utterance.Handle) return;
+                lock (callbackGate)
+                    if (audio.FrameCount == 0) done.TrySetResult(false);
             }
-            else _speech.WriteUtterance(utterance, ReceiveBuffer);
+            void OnCanceled(object? sender, AVSpeechSynthesizerUteranceEventArgs e)
+            {
+                if (e.Utterance.Handle == utterance.Handle) done.TrySetResult(false);
+            }
 
-            using var registration = cancellationToken.Register(() => done.TrySetCanceled(cancellationToken));
-            bool succeeded;
-            try { succeeded = await done.Task.WaitAsync(SynthesisTimeout, cancellationToken); }
+            _speech.DidFinishSpeechUtterance += OnFinished;
+            _speech.DidCancelSpeechUtterance += OnCanceled;
+            try
+            {
+                if (OperatingSystem.IsIOSVersionAtLeast(16))
+                {
+                    _speech.WriteUtterance(utterance, ReceiveBuffer, markers =>
+                    {
+                        if (!OperatingSystem.IsIOSVersionAtLeast(16)) return;
+                        lock (callbackGate)
+                        {
+                            if (done.Task.IsCompleted) return;
+                            foreach (var marker in markers)
+                            {
+                                if (marker.Mark != AVSpeechSynthesisMarkerMark.Word) continue;
+                                var range = marker.TextRange;
+                                if ((ulong)range.Location > int.MaxValue || (ulong)range.Length > int.MaxValue) continue;
+                                rawMarkers.Add(((int)range.Location, (int)range.Length, (ulong)marker.ByteSampleOffset));
+                            }
+                        }
+                    });
+                }
+                else _speech.WriteUtterance(utterance, ReceiveBuffer);
+
+                var succeeded = await done.Task.WaitAsync(SynthesisTimeout, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!succeeded) return TtsResult.Failure("系统语音合成失败，请稍后重试。");
+                // Keep filesystem work off the native audio callback. The temporary
+                // directory can be purged separately from the persistent cache.
+                Directory.CreateDirectory(_directory);
+                audio.WriteWav(path);
+            }
             catch
             {
                 lock (callbackGate) done.TrySetCanceled();
@@ -187,7 +216,11 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
                 try { File.Delete(path); } catch { }
                 throw;
             }
-            if (!succeeded || !File.Exists(path)) return TtsResult.Failure("系统语音合成失败，请稍后重试。");
+            finally
+            {
+                _speech.DidFinishSpeechUtterance -= OnFinished;
+                _speech.DidCancelSpeechUtterance -= OnCanceled;
+            }
 
             // Apple does not specify how separate callbacks associate markers with
             // multiple buffers. Only a single non-empty buffer is unambiguous.
@@ -203,6 +236,10 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
                 }
             }
             return TtsResult.Success(path, "wav") with { TimingMarkers = timing };
+        }
+        catch (InvalidDataException)
+        {
+            return TtsResult.Failure("系统语音合成失败，请稍后重试。");
         }
         catch (TimeoutException)
         {
@@ -387,23 +424,36 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
 
         public long FrameCount => _frameCount;
 
-        public void Append(AVAudioPcmBuffer buffer)
+        public int Append(AVAudioPcmBuffer buffer)
         {
             var format = buffer.Format;
             var frames = checked((int)buffer.FrameLength);
-            var channels = Math.Max(1, checked((int)format.ChannelCount));
-            if (frames <= 0)
+            var channels = checked((int)format.ChannelCount);
+            var rate = checked((int)Math.Round(format.SampleRate));
+            if (channels <= 0 || rate <= 0 || (_sampleRate != 0 && _sampleRate != rate))
+                throw new InvalidDataException();
+            _sampleRate = rate;
+            var sampleBytes = format.CommonFormat switch
             {
-                return;
-            }
-
-            _sampleRate = _sampleRate == 0 ? (int)Math.Round(format.SampleRate) : _sampleRate;
+                AVAudioCommonFormat.PCMInt16 => 2,
+                AVAudioCommonFormat.PCMInt32 or AVAudioCommonFormat.PCMFloat32 => 4,
+                AVAudioCommonFormat.PCMFloat64 => 8,
+                _ => throw new InvalidDataException(),
+            };
             var interleaved = format.Interleaved;
-            var samples = interleaved ? frames * channels : frames;
+            var samples = checked(interleaved ? frames * channels : frames);
             var mixed = new float[frames];
+            // ChannelData pointers already include the channel offset for interleaved
+            // audio, and FloatChannelData is nil for Float64. Copy from the start of
+            // each underlying AudioBuffer instead, within its declared byte count.
+            using var buffers = buffer.AudioBufferList;
+            if (buffers.Count != (interleaved ? 1 : channels)) throw new InvalidDataException();
             for (var channel = 0; channel < channels; channel++)
             {
-                ReadChannel(buffer, format, channel, interleaved, samples, mixed, channels);
+                var source = buffers[interleaved ? 0 : channel];
+                if (source.Data == IntPtr.Zero || source.DataByteSize < checked(samples * sampleBytes))
+                    throw new InvalidDataException();
+                ReadChannel(source.Data, format, channel, interleaved, samples, mixed, channels);
             }
 
             for (var frame = 0; frame < frames; frame++)
@@ -413,10 +463,11 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
             }
 
             _frameCount += frames;
+            return checked(sampleBytes * (interleaved ? channels : 1));
         }
 
         private static void ReadChannel(
-            AVAudioPcmBuffer buffer,
+            IntPtr pointer,
             AVAudioFormat format,
             int channel,
             bool interleaved,
@@ -424,12 +475,6 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
             float[] mixed,
             int channels)
         {
-            var pointer = ChannelData(buffer, format, channel);
-            if (pointer == IntPtr.Zero)
-            {
-                return;
-            }
-
             switch (format.CommonFormat)
             {
                 case AVAudioCommonFormat.PCMInt16:
@@ -483,28 +528,10 @@ internal sealed class IOSTtsEngine : ITtsEngine, ITtsEngineCapabilities
             }
         }
 
-        private static IntPtr ChannelData(
-            AVAudioPcmBuffer buffer,
-            AVAudioFormat format,
-            int channel)
-        {
-            var list = format.CommonFormat switch
-            {
-                AVAudioCommonFormat.PCMInt16 => buffer.Int16ChannelData,
-                AVAudioCommonFormat.PCMInt32 => buffer.Int32ChannelData,
-                _ => buffer.FloatChannelData,
-            };
-            return list == IntPtr.Zero
-                ? IntPtr.Zero
-                : Marshal.ReadIntPtr(list, channel * IntPtr.Size);
-        }
-
         public void WriteWav(string path)
         {
             if (_frameCount == 0 || _sampleRate == 0)
-            {
-                return;
-            }
+                throw new InvalidDataException();
 
             var dataLength = checked((int)_samples.Length);
             using var file = File.Create(path);

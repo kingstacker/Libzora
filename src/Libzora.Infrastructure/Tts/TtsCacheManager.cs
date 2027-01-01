@@ -11,7 +11,7 @@ namespace Libzora.Infrastructure;
 /// SQLite metadata index (<c>tts-cache.db</c>) tracking LRU access, generation
 /// status, playback checkpoints, and local cache/prefetch telemetry.
 /// </summary>
-public sealed class TtsCacheManager
+public sealed partial class TtsCacheManager
 {
     public const long DefaultMaximumBytes = 2L * 1024 * 1024 * 1024;
     private static readonly string[] CacheAudioExtensions = [".mp3", ".wav", ".ogg", ".opus"];
@@ -63,6 +63,12 @@ public sealed class TtsCacheManager
             rateKey,
             normalized.PitchHz.ToString(CultureInfo.InvariantCulture),
             normalized.VolumePercent.ToString(CultureInfo.InvariantCulture));
+        // Older Fish audio ignored Language even though it was already in the
+        // key. Do not replay those potentially mispronounced files after the
+        // request starts using language-guided normalization. Other providers'
+        // keys stay unchanged; old Fish files remain subject to normal LRU.
+        if (normalized.Provider == FishAudioTtsEngine.ProviderId)
+            canonical += "\u001ffish-language-normalization-v1";
         return Convert.ToHexString(SHA256.HashData(
                 Encoding.UTF8.GetBytes(canonical)))
             .ToLowerInvariant();

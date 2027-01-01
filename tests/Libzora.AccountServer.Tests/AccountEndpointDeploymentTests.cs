@@ -36,7 +36,7 @@ public sealed partial class AccountIntegrationTests
             await File.WriteAllTextAsync(Path.Combine(paths.Data, "account-session.json"),
                 JsonSerializer.Serialize(new { activeRegion = region, connections = new[] { stored } }));
             var protector = new TestProtector();
-            using var client = new AccountService(paths, protector, defaultServerUrl: FictionalDeploymentEndpoint);
+            using var client = new AccountService(paths, protector, defaultServerUrl: FictionalDeploymentEndpoint, enforceRegionalAvailability: false);
             var status = await client.GetStatusAsync();
             Assert.False(status.IsLoggedIn);
             Assert.Equal(region, status.Region);
@@ -45,7 +45,7 @@ public sealed partial class AccountIntegrationTests
             // same default/custom distinction even for HTTPS or loopback URLs.
             await client.SelectRegionAsync(region);
             using var restarted = new AccountService(paths, protector,
-                defaultServerUrl: selected => FictionalDeploymentEndpoint(selected) + "/next");
+                defaultServerUrl: selected => FictionalDeploymentEndpoint(selected) + "/next", enforceRegionalAvailability: false);
             var afterRestart = await restarted.GetStatusAsync();
             Assert.Equal(changes ? FictionalDeploymentEndpoint(region) + "/next" : oldEndpoint, afterRestart.ServerUrl);
         }
@@ -60,13 +60,13 @@ public sealed partial class AccountIntegrationTests
         {
             var paths = new AppPaths(root);
             var protector = new TestProtector();
-            using var client = new AccountService(paths, protector, defaultServerUrl: FictionalDeploymentEndpoint);
+            using var client = new AccountService(paths, protector, defaultServerUrl: FictionalDeploymentEndpoint, enforceRegionalAvailability: false);
             Assert.Equal(FictionalDeploymentEndpoint(AccountRegion.International), (await client.GetStatusAsync()).ServerUrl);
             await client.SelectRegionAsync(AccountRegion.China);
             Assert.Equal(FictionalDeploymentEndpoint(AccountRegion.International),
                 (await client.SelectRegionAsync(AccountRegion.International)).ServerUrl);
             using var restarted = new AccountService(paths, protector,
-                defaultServerUrl: region => FictionalDeploymentEndpoint(region) + "/next");
+                defaultServerUrl: region => FictionalDeploymentEndpoint(region) + "/next", enforceRegionalAvailability: false);
             var status = await restarted.GetStatusAsync();
             Assert.Equal(AccountRegion.International, status.Region);
             Assert.Equal(FictionalDeploymentEndpoint(AccountRegion.International) + "/next", status.ServerUrl);
@@ -87,7 +87,7 @@ public sealed partial class AccountIntegrationTests
         await using var server = await LocalServer.CreateAsync(region: region);
         var paths = new AppPaths(Path.Combine(server.Directory, "endpoint-client"));
         var protector = new TestProtector();
-        using (var original = new AccountService(paths, protector, defaultServerUrl: _ => server.Url))
+        using (var original = new AccountService(paths, protector, defaultServerUrl: _ => server.Url, enforceRegionalAvailability: false))
         {
             await original.SelectRegionAsync(region);
             await original.RegisterFixtureAsync(server.Url, "endpoint_reader", TestPassword,
@@ -95,7 +95,7 @@ public sealed partial class AccountIntegrationTests
         }
         using var handler = new EndpointGuardHandler(new Uri(server.Url));
         using var http = new HttpClient(handler);
-        using var updated = new AccountService(paths, protector, http, defaultServerUrl: FictionalDeploymentEndpoint);
+        using var updated = new AccountService(paths, protector, http, defaultServerUrl: FictionalDeploymentEndpoint, enforceRegionalAvailability: false);
         var status = await updated.GetStatusAsync(validateSession: true);
         Assert.True(status.IsLoggedIn);
         Assert.Equal(server.Url, status.ServerUrl);
@@ -115,7 +115,7 @@ public sealed partial class AccountIntegrationTests
         Assert.Equal(FictionalDeploymentEndpoint(region), (await updated.GetStatusAsync()).ServerUrl);
         Assert.True(handler.AuthenticatedRequests >= 2);
         Assert.Equal(0, handler.RejectedRequests);
-        using var restarted = new AccountService(paths, protector, defaultServerUrl: FictionalDeploymentEndpoint);
+        using var restarted = new AccountService(paths, protector, defaultServerUrl: FictionalDeploymentEndpoint, enforceRegionalAvailability: false);
         Assert.Equal(FictionalDeploymentEndpoint(region), (await restarted.GetStatusAsync()).ServerUrl);
     }
 
@@ -126,7 +126,7 @@ public sealed partial class AccountIntegrationTests
         await using var server = await LocalServer.CreateAsync(clock);
         var paths = new AppPaths(Path.Combine(server.Directory, "endpoint-client"));
         var protector = new TestProtector();
-        using (var original = new AccountService(paths, protector, clock: clock, defaultServerUrl: _ => server.Url))
+        using (var original = new AccountService(paths, protector, clock: clock, defaultServerUrl: _ => server.Url, enforceRegionalAvailability: false))
         {
             await original.SelectRegionAsync(AccountRegion.China);
             await original.RegisterFixtureAsync(server.Url, "endpoint_reader", TestPassword,
@@ -135,7 +135,7 @@ public sealed partial class AccountIntegrationTests
         clock.Advance(TimeSpan.FromDays(31));
         using var handler = new EndpointGuardHandler(new Uri(server.Url));
         using var http = new HttpClient(handler);
-        using var updated = new AccountService(paths, protector, http, clock, defaultServerUrl: FictionalDeploymentEndpoint);
+        using var updated = new AccountService(paths, protector, http, clock, defaultServerUrl: FictionalDeploymentEndpoint, enforceRegionalAvailability: false);
         var status = await updated.GetStatusAsync(validateSession: true);
         Assert.False(status.IsLoggedIn);
         Assert.Equal(FictionalDeploymentEndpoint(AccountRegion.China), status.ServerUrl);
@@ -151,7 +151,7 @@ public sealed partial class AccountIntegrationTests
         await using var server = await LocalServer.CreateAsync(region: AccountRegion.International);
         var paths = new AppPaths(Path.Combine(server.Directory, "endpoint-client"));
         var protector = new TestProtector();
-        using (var original = new AccountService(paths, protector, defaultServerUrl: _ => server.Url))
+        using (var original = new AccountService(paths, protector, defaultServerUrl: _ => server.Url, enforceRegionalAvailability: false))
         {
             await original.RegisterFixtureAsync(server.Url, "endpoint_reader", TestPassword,
                 email: "endpoint_reader@example.invalid", confirmPassword: TestPassword);
@@ -159,7 +159,7 @@ public sealed partial class AccountIntegrationTests
         using var handler = new EndpointGuardHandler(new Uri(server.Url));
         using var http = new HttpClient(handler);
         using var updated = new AccountService(paths, protector, http,
-            defaultServerUrl: region => AccountServerEndpoints.Resolve(region, "invalid-deployment-value"));
+            defaultServerUrl: region => AccountServerEndpoints.Resolve(region, "invalid-deployment-value"), enforceRegionalAvailability: false);
         Assert.True((await updated.GetStatusAsync(validateSession: true)).IsLoggedIn);
         Assert.True(await updated.SignOutAsync());
         using var stored = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(paths.Data, "account-session.json")));

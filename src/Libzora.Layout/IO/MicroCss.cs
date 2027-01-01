@@ -1,7 +1,11 @@
+using SkiaSharp;
+
 namespace Libzora.Layout;
 
 public sealed class CssHints
 {
+    public SKColor? BackgroundColor { get; init; }
+    public SKColor? TextColor { get; init; }
     public bool Bold { get; init; }
     public bool Italic { get; init; }
     public bool Center { get; init; }
@@ -56,6 +60,9 @@ public sealed class CssHints
     public float MarginBottomEm { get; init; } = float.NaN;
     public float MarginLeftEm { get; init; } = float.NaN;
     public float MarginRightEm { get; init; } = float.NaN;
+    internal BorderColors Colors { get; init; }
+    public float PaddingTopEm { get; init; } = float.NaN;
+    public float PaddingBottomEm { get; init; } = float.NaN;
     public float PaddingLeftEm { get; init; } = float.NaN;
     public float PaddingRightEm { get; init; } = float.NaN;
     /// <summary>Visible border widths in em; NaN means no border was declared.</summary>
@@ -157,6 +164,7 @@ public sealed partial class MicroCss
     {
         var bold = false;
         var italic = false;
+        SKColor? backgroundColor = null, textColor = null;
         var center = false;
         var alignRight = false;
         var noJustify = false;
@@ -189,6 +197,9 @@ public sealed partial class MicroCss
         var marginBottom = float.NaN;
         var marginLeft = float.NaN;
         var marginRight = float.NaN;
+        var colors = new BorderColors();
+        var paddingTop = float.NaN;
+        var paddingBottom = float.NaN;
         var paddingLeft = float.NaN;
         var paddingRight = float.NaN;
         var borderTop = float.NaN;
@@ -209,6 +220,13 @@ public sealed partial class MicroCss
             {
                 switch (name)
                 {
+                    case "background":
+                    case "background-color":
+                        backgroundColor = ParseSolidColor(value) ?? backgroundColor;
+                        break;
+                    case "color":
+                        textColor = ParseSolidColor(value) ?? textColor;
+                        break;
                     case "font-weight":
                         bold = value is "bold" or "bolder" || (int.TryParse(value, out var weight) && weight >= 600);
                         break;
@@ -358,6 +376,12 @@ public sealed partial class MicroCss
                     case "margin-right":
                         marginRight = ParseLengthEm(value);
                         break;
+                    case "padding-top":
+                        paddingTop = ParseLengthEm(value);
+                        break;
+                    case "padding-bottom":
+                        paddingBottom = ParseLengthEm(value);
+                        break;
                     case "padding-left":
                         paddingLeft = ParseLengthEm(value);
                         break;
@@ -376,12 +400,19 @@ public sealed partial class MicroCss
                         }
                         else
                         {
+                            paddingTop = box.Top;
+                            paddingBottom = box.Bottom;
                             paddingLeft = box.Left;
                             paddingRight = box.Right;
                         }
 
                         break;
+                    case "border-color":
+                        if (ParseSolidColor(value) is { } all) colors = new(all, all, all, all);
+                        break;
                     case "border":
+                        var edge = ParseSolidColor(value);
+                        colors = new(edge, edge, edge, edge);
                         var border = ParseBorderSide(value);
                         if (!float.IsNaN(border))
                         {
@@ -392,10 +423,25 @@ public sealed partial class MicroCss
                         }
 
                         break;
+                    case "border-left-color":
+                    case "border-right-color":
+                    case "border-top-color":
+                    case "border-bottom-color":
                     case "border-top":
                     case "border-right":
                     case "border-bottom":
                     case "border-left":
+                        if (ParseSolidColor(value) is { } color)
+                        {
+                            colors = name switch
+                            {
+                                "border-top" or "border-top-color" => colors with { Top = color },
+                                "border-right" or "border-right-color" => colors with { Right = color },
+                                "border-bottom" or "border-bottom-color" => colors with { Bottom = color },
+                                _ => colors with { Left = color },
+                            };
+                        }
+                        if (name.EndsWith("-color", StringComparison.Ordinal)) break;
                         var sideWidth = ParseBorderSide(value);
                         if (!float.IsNaN(sideWidth))
                         {
@@ -463,6 +509,8 @@ public sealed partial class MicroCss
         return matched
             ? new CssHints
             {
+                BackgroundColor = backgroundColor,
+                TextColor = textColor,
                 Bold = bold,
                 Italic = italic,
                 Center = center,
@@ -497,6 +545,9 @@ public sealed partial class MicroCss
                 MarginBottomEm = marginBottom,
                 MarginLeftEm = marginLeft,
                 MarginRightEm = marginRight,
+                Colors = colors,
+                PaddingTopEm = paddingTop,
+                PaddingBottomEm = paddingBottom,
                 PaddingLeftEm = paddingLeft,
                 PaddingRightEm = paddingRight,
                 BorderTopEm = borderTop,

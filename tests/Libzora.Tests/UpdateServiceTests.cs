@@ -139,6 +139,44 @@ public sealed class UpdateServiceTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DevelopmentReleaseSeparatesLongBilingualNotesBeforeCaching(bool hasSeparateEnglish)
+    {
+        var chinese = new string('修', 2400);
+        const string combinedEnglish = "Fixed the Kindle connection.";
+        const string separateEnglish = "Separate English notes.";
+        var responseJson = System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                tag_name = "v1.2.0-dev.4",
+                html_url = "https://github.com/kingstacker/Libzora/releases/tag/v1.2.0-dev.4",
+                body = $"<!-- libzora-release-notes:zh-CN -->\n## 中文\n{chinese}\n\n<!-- libzora-release-notes:en-US -->\n## English\n{combinedEnglish}",
+                body_en = hasSeparateEnglish ? separateEnglish : null,
+                draft = false,
+                prerelease = true,
+                assets = new[]
+                {
+                    new { name = "Libzora-1.2.0-dev.4-win-x64-setup.exe", browser_download_url = "https://example.test/setup.exe", size = 1234 },
+                    new { name = "SHA256SUMS.txt", browser_download_url = "https://example.test/SHA256SUMS.txt", size = 128 }
+                }
+            }
+        });
+        using var client = new HttpClient(new StubHandler(request =>
+            request.RequestUri!.Host == "libzora.org"
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : JsonResponse(responseJson)));
+        using var service = new UpdateService(new TestInstaller(), client, Path.GetTempPath());
+
+        var update = await service.CheckForUpdateAsync("1.2.0-dev.1", AppUpdateChannel.Development);
+
+        Assert.NotNull(update);
+        Assert.Equal(chinese, update.ReleaseNotes);
+        Assert.Equal(hasSeparateEnglish ? separateEnglish : combinedEnglish, update.ReleaseNotesEnglish);
+    }
+
+    [Theory]
     [InlineData("success")]
     [InlineData("404")]
     [InlineData("json")]
@@ -150,8 +188,8 @@ public sealed class UpdateServiceTests
             {"tag_name":"v1.2.0-dev.4","html_url":"https://github.com/kingstacker/Libzora/releases/tag/v1.2.0-dev.4",
              "body":"Mirrored development release","draft":false,"prerelease":true,
              "mirror_generated_at":"2026-10-03","assets":[
-             {"name":"Libzora-1.2.0-dev.4-win-x64-setup.exe","browser_download_url":"https://libzora.stacker.beauty/dl/v1.2.0-dev.4/Libzora-1.2.0-dev.4-win-x64-setup.exe","size":1234,"mirror":true},
-             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.stacker.beauty/dl/v1.2.0-dev.4/SHA256SUMS.txt","size":128,"mirror":true}]}
+             {"name":"Libzora-1.2.0-dev.4-win-x64-setup.exe","browser_download_url":"https://libzora.org/dl/v1.2.0-dev.4/Libzora-1.2.0-dev.4-win-x64-setup.exe","size":1234,"mirror":true},
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.org/dl/v1.2.0-dev.4/SHA256SUMS.txt","size":128,"mirror":true}]}
             """;
         const string githubJson = """
             [
@@ -180,7 +218,7 @@ public sealed class UpdateServiceTests
         using var client = new HttpClient(new StubHandler(request =>
         {
             requests.Add(request.RequestUri!.AbsoluteUri);
-            if (request.RequestUri.Host == "libzora.stacker.beauty")
+            if (request.RequestUri.Host == "libzora.org")
                 return scenario switch
                 {
                     "404" => new HttpResponseMessage(HttpStatusCode.NotFound),
@@ -199,13 +237,13 @@ public sealed class UpdateServiceTests
 
         Assert.NotNull(update);
         Assert.Equal("1.2.0-dev.4", update.Version);
-        Assert.Equal("https://libzora.stacker.beauty/update-manifest-dev.json", requests[0]);
+        Assert.Equal("https://libzora.org/update-manifest-dev.json", requests[0]);
         if (scenario == "success")
         {
             Assert.Single(requests);
             Assert.Equal("Mirrored development release", update.ReleaseNotes);
             Assert.Equal(
-                "https://libzora.stacker.beauty/dl/v1.2.0-dev.4/Libzora-1.2.0-dev.4-win-x64-setup.exe",
+                "https://libzora.org/dl/v1.2.0-dev.4/Libzora-1.2.0-dev.4-win-x64-setup.exe",
                 update.Package.DownloadUrl.AbsoluteUri);
         }
         else
@@ -228,7 +266,7 @@ public sealed class UpdateServiceTests
         const string mirrorJson = """
             {"tag_name":"v1.2.0-dev.4","html_url":"https://github.com/kingstacker/Libzora/releases/tag/v1.2.0-dev.4",
              "body":"Mirrored development release","draft":false,"prerelease":true,"assets":[
-             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.stacker.beauty/dl/v1.2.0-dev.4/SHA256SUMS.txt","size":128}]}
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.org/dl/v1.2.0-dev.4/SHA256SUMS.txt","size":128}]}
             """;
         const string githubJson = """
             [
@@ -257,7 +295,7 @@ public sealed class UpdateServiceTests
         using var client = new HttpClient(new StubHandler(request =>
         {
             requests.Add(request.RequestUri!.AbsoluteUri);
-            return request.RequestUri.Host == "libzora.stacker.beauty"
+            return request.RequestUri.Host == "libzora.org"
                 ? JsonResponse(mirrorJson)
                 : JsonResponse(githubJson);
         }));
@@ -272,7 +310,7 @@ public sealed class UpdateServiceTests
         Assert.Equal(
             new[]
             {
-                "https://libzora.stacker.beauty/update-manifest-dev.json",
+                "https://libzora.org/update-manifest-dev.json",
                 "https://api.github.com/repos/kingstacker/Libzora/releases?per_page=100"
             },
             requests);
@@ -284,8 +322,8 @@ public sealed class UpdateServiceTests
         const string mirrorJson = """
             {"tag_name":"v1.2.0-dev.4","html_url":"https://github.com/kingstacker/Libzora/releases/tag/v1.2.0-dev.4",
              "body":"Mirrored development release","draft":false,"prerelease":true,"assets":[
-             {"name":"Libzora-1.2.0-dev.4-win-x64-setup.exe","browser_download_url":"https://libzora.stacker.beauty/dl/v1.2.0-dev.4/Libzora-1.2.0-dev.4-win-x64-setup.exe","size":1234},
-             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.stacker.beauty/dl/v1.2.0-dev.4/SHA256SUMS.txt","size":128}]}
+             {"name":"Libzora-1.2.0-dev.4-win-x64-setup.exe","browser_download_url":"https://libzora.org/dl/v1.2.0-dev.4/Libzora-1.2.0-dev.4-win-x64-setup.exe","size":1234},
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.org/dl/v1.2.0-dev.4/SHA256SUMS.txt","size":128}]}
             """;
         const string githubJson = """
             [
@@ -314,7 +352,7 @@ public sealed class UpdateServiceTests
         using var client = new HttpClient(new StubHandler(request =>
         {
             requests.Add(request.RequestUri!.AbsoluteUri);
-            return request.RequestUri.Host == "libzora.stacker.beauty"
+            return request.RequestUri.Host == "libzora.org"
                 ? JsonResponse(mirrorJson)
                 : JsonResponse(githubJson);
         }));
@@ -330,7 +368,7 @@ public sealed class UpdateServiceTests
         Assert.Equal(
             new[]
             {
-                "https://libzora.stacker.beauty/update-manifest-dev.json",
+                "https://libzora.org/update-manifest-dev.json",
                 "https://api.github.com/repos/kingstacker/Libzora/releases?per_page=100"
             },
             requests);
@@ -430,7 +468,7 @@ public sealed class UpdateServiceTests
 
         Assert.NotNull(update);
         Assert.Equal(3, requestedUris.Count);
-        Assert.Equal("https://libzora.stacker.beauty/update-manifest.json", requestedUris[0].AbsoluteUri);
+        Assert.Equal("https://libzora.org/update-manifest.json", requestedUris[0].AbsoluteUri);
         Assert.Equal("github.com", requestedUris[1].Host);
         Assert.EndsWith("/releases/latest/download/update-manifest.json", requestedUris[1].AbsolutePath);
         Assert.Equal("https://github.com/kingstacker/Libzora/releases/latest", requestedUris[2].AbsoluteUri);
@@ -544,14 +582,14 @@ public sealed class UpdateServiceTests
         const string json = """
             {"tag_name":"v1.2.0","html_url":"https://github.com/kingstacker/Libzora/releases/tag/v1.2.0",
              "mirror_generated_at":"2026-10-02","assets":[
-             {"name":"Libzora-1.2.0-win-x64-setup.exe","browser_download_url":"https://libzora.stacker.beauty/dl/setup.exe","mirror":true},
-             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.stacker.beauty/dl/SHA256SUMS.txt"}]}
+             {"name":"Libzora-1.2.0-win-x64-setup.exe","browser_download_url":"https://libzora.org/dl/setup.exe","mirror":true},
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.org/dl/SHA256SUMS.txt"}]}
             """;
         var requests = new List<string>();
         using var client = new HttpClient(new StubHandler(request =>
         {
             requests.Add(request.RequestUri!.AbsoluteUri);
-            if (request.RequestUri.Host == "libzora.stacker.beauty")
+            if (request.RequestUri.Host == "libzora.org")
                 return scenario switch
                 {
                     "404" => new HttpResponseMessage(HttpStatusCode.NotFound),
@@ -567,8 +605,8 @@ public sealed class UpdateServiceTests
         Assert.NotNull(update);
         Assert.Equal("1.2.0", update.Version);
         Assert.Equal("Libzora-1.2.0-win-x64-setup.exe", update.Package.Name);
-        Assert.Equal("https://libzora.stacker.beauty/dl/setup.exe", update.Package.DownloadUrl.AbsoluteUri);
-        Assert.Equal("https://libzora.stacker.beauty/update-manifest.json", requests[0]);
+        Assert.Equal("https://libzora.org/dl/setup.exe", update.Package.DownloadUrl.AbsoluteUri);
+        Assert.Equal("https://libzora.org/update-manifest.json", requests[0]);
         if (scenario == "success")
         {
             Assert.Single(requests);
@@ -603,7 +641,7 @@ public sealed class UpdateServiceTests
         using var client = new HttpClient(new AsyncStubHandler(async (request, token) =>
         {
             requests.Add(request.RequestUri!.Host);
-            if (request.RequestUri.Host == "libzora.stacker.beauty")
+            if (request.RequestUri.Host == "libzora.org")
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
             return JsonResponse(channel == AppUpdateChannel.Development
                 ? "[]"
@@ -615,7 +653,7 @@ public sealed class UpdateServiceTests
         var update = await service.CheckForUpdateAsync("1.0.0", channel).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Null(update);
-        Assert.Equal(new[] { "libzora.stacker.beauty", channel == AppUpdateChannel.Development
+        Assert.Equal(new[] { "libzora.org", channel == AppUpdateChannel.Development
             ? "api.github.com" : "github.com" }, requests);
     }
 
@@ -640,7 +678,7 @@ public sealed class UpdateServiceTests
             metadataRequestTimeout: TimeSpan.FromMilliseconds(100));
 
         Assert.Null(await service.CheckForUpdateAsync("1.0.0").WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Equal(new[] { "libzora.stacker.beauty", "github.com", "github.com", "api.github.com" }, requests);
+        Assert.Equal(new[] { "libzora.org", "github.com", "github.com", "api.github.com" }, requests);
     }
 
     [Theory]
@@ -670,7 +708,7 @@ public sealed class UpdateServiceTests
     {
         using var client = new HttpClient(new AsyncStubHandler(async (request, token) =>
         {
-            if (request.RequestUri!.Host == "libzora.stacker.beauty")
+            if (request.RequestUri!.Host == "libzora.org")
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             return JsonResponse("[]");
@@ -818,7 +856,7 @@ public sealed class UpdateServiceTests
         Assert.Equal(
             new[]
             {
-                "https://libzora.stacker.beauty/update-manifest.json",
+                "https://libzora.org/update-manifest.json",
                 "https://github.com/kingstacker/Libzora/releases/latest/download/update-manifest.json",
                 "https://github.com/kingstacker/Libzora/releases/latest"
             },
@@ -831,9 +869,9 @@ public sealed class UpdateServiceTests
         const string multiPlatformManifest = """
             {"tag_name":"v1.2.0","html_url":"https://github.com/kingstacker/Libzora/releases/tag/v1.2.0",
              "assets":[
-             {"name":"Libzora-1.2.0-win-x64-setup.exe","browser_download_url":"https://libzora.stacker.beauty/dl/setup.exe","size":1234},
-             {"name":"Libzora-1.2.0-osx-arm64.dmg","browser_download_url":"https://libzora.stacker.beauty/dl/arm64.dmg","size":2345,"mirror_urls":["https://mirror.example.test/arm64.dmg","http://invalid.example.test/arm64.dmg"]},
-             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.stacker.beauty/dl/SHA256SUMS.txt","size":128}]}
+             {"name":"Libzora-1.2.0-win-x64-setup.exe","browser_download_url":"https://libzora.org/dl/setup.exe","size":1234},
+             {"name":"Libzora-1.2.0-osx-arm64.dmg","browser_download_url":"https://libzora.org/dl/arm64.dmg","size":2345,"mirror_urls":["https://mirror.example.test/arm64.dmg","http://invalid.example.test/arm64.dmg"]},
+             {"name":"SHA256SUMS.txt","browser_download_url":"https://libzora.org/dl/SHA256SUMS.txt","size":128}]}
             """;
         var requests = new List<string>();
         using var client = new HttpClient(new StubHandler(request =>
@@ -850,7 +888,7 @@ public sealed class UpdateServiceTests
 
         Assert.NotNull(update);
         Assert.Equal("Libzora-1.2.0-osx-arm64.dmg", update.Package.Name);
-        Assert.Equal("https://libzora.stacker.beauty/dl/arm64.dmg", update.Package.DownloadUrl.AbsoluteUri);
+        Assert.Equal("https://libzora.org/dl/arm64.dmg", update.Package.DownloadUrl.AbsoluteUri);
         Assert.Equal("https://mirror.example.test/arm64.dmg", Assert.Single(update.Package.MirrorUrls).AbsoluteUri);
         Assert.Single(requests);
     }

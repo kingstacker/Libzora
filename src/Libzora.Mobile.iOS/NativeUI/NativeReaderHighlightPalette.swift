@@ -197,6 +197,7 @@ struct NativeHighlightColorSwatch: View {
 struct NativeHighlightStyleMenuButton: View {
     let style: NativeHighlightStyle
     let onSelect: (NativeHighlightStyle) -> Void
+    var compact = false
 
     var body: some View {
         Menu {
@@ -225,9 +226,11 @@ struct NativeHighlightStyleMenuButton: View {
             HStack(spacing: 4) {
                 NativeHighlightStylePreview(style: style)
                     .frame(width: 16, height: 12)
-                Text(style.label)
-                    .font(NativeTheme.font(12, relativeTo: .caption))
-                    .lineLimit(1)
+                if !compact {
+                    Text(style.label)
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(NativeTheme.secondary)
@@ -253,7 +256,14 @@ struct NativeSelectionHighlightBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            NativeHighlightStyleMenuButton(style: currentStyle, onSelect: onSelectStyle)
+            if #available(iOS 16, *) {
+                ViewThatFits(in: .horizontal) {
+                    NativeHighlightStyleMenuButton(style: currentStyle, onSelect: onSelectStyle).fixedSize()
+                    NativeHighlightStyleMenuButton(style: currentStyle, onSelect: onSelectStyle, compact: true)
+                }
+            } else {
+                NativeHighlightStyleMenuButton(style: currentStyle, onSelect: onSelectStyle, compact: true)
+            }
             Divider()
                 .frame(height: 16)
                 .padding(.horizontal, 2)
@@ -268,7 +278,7 @@ struct NativeSelectionHighlightBar: View {
         }
         .padding(.horizontal, 10)
         .frame(height: NativeSelectionToolbarLayout.paletteHeight)
-        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule()))
+        .modifier(NativeLiquidGlassSurface.readerToolbar(shape: Capsule(), compact: true))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.highlight.palette")
     }
@@ -280,26 +290,42 @@ struct NativeHighlightStyleColorPickerRow: View {
     @Binding var colorHex: String
 
     var body: some View {
-        HStack(spacing: 6) {
-            NativeHighlightStyleMenuButton(style: style) { chosen in
-                style = chosen
-                if chosen != .marker && colorHex == "#000000" {
-                    colorHex = "#000000"
-                }
-            }
-            Spacer(minLength: 4)
-            ForEach(NativeHighlightPalette.colors) { option in
-                let isSelected = style == .marker ? option.hex == colorHex : (option.hex == colorHex && !option.isBlack)
-                NativeHighlightColorSwatch(option: option, isSelected: isSelected, size: 17) {
-                    colorHex = option.hex
-                    if style != .marker {
-                        style = .marker
+        Group {
+            if #available(iOS 16, *) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        styleMenu.fixedSize()
+                        Spacer(minLength: 4)
+                        swatches.fixedSize()
                     }
+                    stacked
                 }
+            } else {
+                stacked
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.note.palette")
+    }
+
+    private var styleMenu: some View {
+        NativeHighlightStyleMenuButton(style: style, onSelect: { style = $0 })
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 6) { styleMenu; swatches }
+    }
+
+    private var swatches: some View {
+        HStack(spacing: 6) {
+            ForEach(NativeHighlightPalette.colors) { option in
+                let isSelected = option.hex == colorHex && (style == .marker || !option.isBlack)
+                NativeHighlightColorSwatch(option: option, isSelected: isSelected, size: 17) {
+                    colorHex = option.hex
+                    style = .marker
+                }
+            }
+        }
     }
 }
 

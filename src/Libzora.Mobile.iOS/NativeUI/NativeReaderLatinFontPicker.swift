@@ -40,7 +40,7 @@ struct NativeReaderLatinFontPicker: View {
                                 }
                                 Spacer(minLength: 8)
                                 if selectedKey == "auto" {
-                                    Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                                    Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tint)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -73,7 +73,7 @@ struct NativeReaderLatinFontPicker: View {
                                         }
                                         Spacer(minLength: 8)
                                         if selectedKey == option.key {
-                                            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                                            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tint)
                                         }
                                     }
                                     .contentShape(Rectangle())
@@ -104,7 +104,7 @@ struct NativeReaderLatinFontPicker: View {
             }
         }
         .navigationViewStyle(.stack)
-        .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
+        .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(Color(uiColor: .systemBlue))
         .task(id: store.uiLanguage) { await load() }
     }
 

@@ -1,0 +1,14 @@
+{
+  "听书缓存完成，共 {0} 章": "Offline audio ready · Chapters cached: {0}",
+  "听书缓存未完成，请查看缓存列表。": "Audio caching incomplete. Check the cache list.",
+  "缓存列表": "Cache list",
+  "等待缓存": "Queued",
+  "准备中": "Preparing",
+  "缓存中": "Caching",
+  "已完成": "Completed",
+  "缓存失败": "Caching failed",
+  "已取消": "Canceled",
+  "已缓存 {0} / {1} 段 · {2}%": "Paragraphs cached: {0} of {1} · {2}%",
+  "重新发送并缓存？": "Send again and cache?",
+  "发送并缓存": "Send and cache"
+}

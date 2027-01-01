@@ -27,6 +27,7 @@ public partial class ReaderPage : UserControl
 {
     private const double SwipeDistance = 44;
     private const double TapSlop = 12;
+    private const double VerticalScrollSlop = 5;
     private const double SwipeDominance = 1.3;
     private const string PdfPageChapterPrefix = "pdf:page:";
     private static readonly TimeSpan LongPressDelay = TimeSpan.FromMilliseconds(450);
@@ -45,6 +46,7 @@ public partial class ReaderPage : UserControl
     private EpubReaderDocument? _epubDocument;
     private EpubProgressiveSession? _epubPreparationSession;
     private BookFile? _bookFile;
+    public Guid? CurrentBookFileId => _bookFile?.Id;
     private string? _epubPath;
     private int _chapterIndex;
     private int _pdfPage = 1;
@@ -75,7 +77,8 @@ public partial class ReaderPage : UserControl
                 marker.ChapterIndex,
                 marker.ScrollPosition,
                 marker.Fragment,
-                ReaderContentPosition.Validate(marker.ContentPosition));
+                ReaderContentPosition.Validate(marker.ContentPosition),
+                UiText.Get("上次阅读位置"));
 
     private void ClearActiveSyncedMarker(bool clearPersisted = true)
     {
@@ -181,6 +184,8 @@ public partial class ReaderPage : UserControl
 
     private bool ResolveViewportLandscape()
     {
+        // Plus-sized phones also exceed 760pt in landscape. Only iPads offer manga spreads.
+        if (_usesNativeFrontend && !_nativeTablet && (IsMangaMode || OperatingSystem.IsIOS())) return false;
         if (_usesNativeFrontend && _nativeViewportHint is { Width: > 0, Height: > 0 } hint)
             return hint.Width > hint.Height && hint.Width >= 760;
         var slot = ReaderHostSlot.Bounds;
@@ -193,11 +198,39 @@ public partial class ReaderPage : UserControl
     private void OnReaderSurfaceSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (_disposed || !_started || !_ready || _isPdf) return;
-        var desired = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
-        if (desired.FlowMode != _layout.FlowMode || desired.TwoPageMode != _layout.TwoPageMode)
+        _ = ReconcileViewportLayoutAsync();
+    }
+
+    private Task ReconcileViewportLayoutAsync()
+    {
+        var desired = ViewportLayout();
+        return desired.FlowMode != _layout.FlowMode || desired.TwoPageMode != _layout.TwoPageMode
+            ? ApplyReaderSettingsAsync() : Task.CompletedTask;
+    }
+
+    private bool _publisherVertical;
+    private ReaderLayoutSettings ViewportLayout()
+    {
+        var prefs = _shell.Preferences.Current;
+        if (OperatingSystem.IsIOS())
         {
-            _ = ApplyReaderSettingsAsync();
+            var language = _epubDocument?.Language;
+            var indent = language?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true
+                || language?.StartsWith("ja", StringComparison.OrdinalIgnoreCase) == true;
+            prefs = prefs with
+            {
+                ReaderVerticalWriting = prefs.ReaderVerticalWriting || (prefs.ReaderAutomaticDirection && _publisherVertical && prefs.ReaderFlowMode == 1),
+                ReaderTwoPageInLandscape = prefs.ReaderTwoPageInLandscape && prefs.ReaderFlowMode == 1,
+                ReaderParagraphIndent = !prefs.MangaMode && (prefs.ReaderParagraphIndent || (prefs.ReaderAutomaticIndent && indent))
+            };
         }
+        var layout = BuildLayoutForViewport(prefs, ResolveViewportLandscape());
+        // Swift reserves the home indicator and any footer height not already
+        // covered by the page margin. A wide side margin need not add a second gap.
+        if (OperatingSystem.IsIOS() && !layout.MangaMode && !layout.VerticalWriting && layout.FlowMode == 1
+            && prefs.ReaderProgressDisplay != MobileReaderProgressDisplay.Off && layout.BodyPadding > 24)
+            return layout with { BodyBottomPadding = 24 };
+        return layout;
     }
 
     private static ReaderLayoutSettings BuildLayout(MobilePreferences preferences) =>
@@ -206,9 +239,13 @@ public partial class ReaderPage : UserControl
     private static ReaderLayoutSettings BuildLayoutForViewport(MobilePreferences preferences, bool isLandscape)
     {
         var mangaMode = preferences.MangaMode;
+        var typography = mangaMode ? ReaderTypographyMode.Smart : MobilePreferences.NormalizeTypographyMode(preferences.ReaderTypographyMode);
+        var original = typography == ReaderTypographyMode.Original;
         var verticalScrollManga = mangaMode && preferences.MangaDirection == (int)MobileMangaDirection.VerticalScroll;
         var verticalWriting = !mangaMode && preferences.ReaderVerticalWriting;
-        var twoPageMode = !mangaMode && !verticalWriting && isLandscape && preferences.ReaderTwoPageInLandscape;
+        var twoPageMode = isLandscape && (mangaMode
+            ? !verticalScrollManga && preferences.MangaTwoPageInLandscape
+            : !verticalWriting && preferences.ReaderTwoPageInLandscape);
         var flowMode = mangaMode
             ? (verticalScrollManga ? 0 : 1)
             : (twoPageMode ? 1 : (preferences.ReaderFlowMode == 0 ? 0 : 1));
@@ -222,33 +259,60 @@ public partial class ReaderPage : UserControl
             VerticalWriting: verticalWriting,
             TwoPageMode: twoPageMode)
         {
-            ParagraphSpacing = preferences.ReaderParagraphSpacing,
+            TypographyMode = typography,
+            ParagraphSpacing = original ? 0 : preferences.ReaderParagraphSpacing,
             MangaMode = mangaMode,
-            MangaAutoCrop = mangaMode && preferences.MangaAutoCrop
+            MangaAutoCrop = mangaMode && preferences.MangaAutoCrop,
+            MangaRightToLeft = mangaMode && preferences.MangaDirection == (int)MobileMangaDirection.RightToLeft,
+            MangaCoverAlone = mangaMode && preferences.MangaCoverAlone,
+            MangaSmartSpread = !mangaMode || preferences.MangaSmartSpread,
+            MangaSpreadOffset = mangaMode && preferences.MangaSpreadOffset,
+            MangaFitMode = mangaMode && !verticalScrollManga ? preferences.MangaFitMode : 0,
+            MangaImageGap = verticalScrollManga ? preferences.MangaImageGap : 0,
+            MangaContrast = mangaMode ? preferences.MangaContrast : 100,
+            MangaSharpness = mangaMode ? preferences.MangaSharpness : 0,
+            MangaAutoScrollSpeed = verticalScrollManga ? preferences.MangaAutoScrollSpeed : 40,
+            AutoScrollSpeed = preferences.ReaderAutoScrollSpeed,
+            MangaZoom = mangaMode ? preferences.MangaZoom : 1
         });
         // Applied after Normalize: a phone reads better with a narrower column
         // than the desktop's 24-point floor allows, and manga fills edge to edge.
         return normalized with
         {
             // Compact spacing makes paragraph lines follow the normal line pitch.
-            ParagraphSpacingMatchesLineHeight = normalized.ParagraphSpacing <= 0,
-            OverridePublisherLineHeight = true,
-            OverridePublisherParagraphSpacing = true,
-            NaturalLatinTypography = true,
+            ParagraphSpacingMatchesLineHeight = !original && normalized.ParagraphSpacing <= 0,
+            OverridePublisherLineHeight = !original,
+            OverridePublisherParagraphSpacing = !original,
+            NaturalLatinTypography = !original,
             HyphenateEnglish = preferences.ReaderHyphenation,
             AvoidWidowsAndOrphans = preferences.ReaderAvoidWidowsAndOrphans,
-            AlignLeft = preferences.ReaderAlignLeft,
+            AlignLeft = !original && preferences.ReaderAlignLeft,
             CjkLatinSpacing = preferences.ReaderCjkLatinSpacing,
             LatinFontFamily = string.IsNullOrWhiteSpace(preferences.ReaderLatinFontFamily)
                 || string.Equals(preferences.ReaderLatinFontFamily, "auto", StringComparison.OrdinalIgnoreCase)
                 ? null
                 : preferences.ReaderLatinFontFamily,
-            ParagraphIndent = preferences.ReaderParagraphIndent,
+            ParagraphIndent = preferences.LoadParagraphIndent,
             BodyPadding = mangaMode ? 0 : Math.Clamp(preferences.ReaderBodyPadding, 16, 64),
             // The footer shares the normal bottom paper margin. When hidden,
             // let text use that strip, retaining a small inset inside the safe area.
             BodyBottomPadding = mangaMode ? 0 : (preferences.ReaderProgressDisplay == MobileReaderProgressDisplay.Off ? 8 : null)
         };
+    }
+
+    /// <summary>
+    /// Starts opening the book immediately instead of waiting for Avalonia's
+    /// visual-tree <c>Loaded</c> callback to fire on a later layout frame.
+    /// Idempotent with <see cref="OnLoaded"/>.
+    /// </summary>
+    public void BeginOpen()
+    {
+        if (_started || _disposed) return;
+        _started = true;
+        _shell.ActualThemeVariantChanged += OnAppThemeVariantChanged;
+        ApplyTheme();
+        _shell.Services.SystemBars?.SetEdgeGesturesCaptured(true);
+        _ = OpenAsync();
     }
 
     private async void OnLoaded(object? sender, RoutedEventArgs e)
@@ -289,7 +353,6 @@ public partial class ReaderPage : UserControl
             // must not block opening a book.
             var fontsTask = WarmFontIndexAsync(_lifetime.Token);
             await _shell.EnsureReaderDataAsync();
-            await fontsTask;
             if (!File.Exists(path) && await TryDownloadAsync(_bookFile) is { } downloaded) path = downloaded;
             if (!File.Exists(path))
             {
@@ -301,13 +364,14 @@ public partial class ReaderPage : UserControl
             var format = _bookFile.Format.Trim().TrimStart('.').ToLowerInvariant();
             if (format == "pdf")
             {
+                await fontsTask;
                 await OpenPdfAsync(path, bookmarksTask, _lifetime.Token);
                 return;
             }
 
             if (format is "epub" or "azw3" or "mobi" or "txt")
             {
-                await OpenEpubAsync(path, format, bookmarksTask, _lifetime.Token);
+                await OpenEpubAsync(path, format, bookmarksTask, fontsTask, _lifetime.Token);
                 return;
             }
 
@@ -329,14 +393,105 @@ public partial class ReaderPage : UserControl
         catch { /* A damaged font manifest must not block opening a book. */ }
     }
 
+    /// <summary>One explicit open, not a change to the automatic sync preference.</summary>
+    public bool UserRequestedDownload { get; init; }
+
     /// <summary>Synced books arrive as metadata; their files download when first opened.</summary>
     private async Task<string?> TryDownloadAsync(BookFile file)
     {
-        var stored = await _modules.Sync.Service.LoadSettingsAsync(_lifetime.Token);
+        // Only unattended restores honor a legacy pause. Explicit downloads
+        // remain bound to this reader and the sync service's account checks.
+        var permit = UserRequestedDownload ? CancellationToken.None : _shell.Services.NetworkPermit;
+        if (permit.IsCancellationRequested) return null;
+        using var download = permit.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, permit) : null;
+        var token = download?.Token ?? _lifetime.Token;
+        var stored = await _modules.Sync.Service.LoadSettingsAsync(token);
         if (!stored.Settings.Enabled || !stored.Settings.IsConfigured || !stored.Settings.HasChosenCustomProvider) return null;
-        LoadingDetailText.Text = UiText.Get("正在从云端下载…");
-        var progress = new Progress<string>(message => LoadingDetailText.Text = UiText.Localize(message));
-        return await _modules.Sync.Service.EnsureBookFileDownloadedAsync(
-            stored.DeviceId, stored.Settings, file, progress, _lifetime.Token);
+        LoadingDetailText.Text = UiText.Get("正在加载书籍…");
+        _nativeIsDownloading = true;
+        _nativeLoadingMessage = UiText.Get("正在加载书籍…");
+        _nativeDownloadProgress = 0d;
+        _nativeDownloadCompletedBytes = 0;
+        _nativeDownloadTotalBytes = file.Size > 0 ? file.Size : null;
+        _lastNativeDownloadNotifyTickMs = 0;
+        _lastNativeDownloadNotifyRatio = -1;
+        NotifyNativeState();
+        var progress = new BookDownloadProgress(
+            message => Dispatcher.UIThread.Post(() =>
+            {
+                var localized = UiText.Localize(message);
+                LoadingDetailText.Text = localized;
+                if (!string.IsNullOrWhiteSpace(localized))
+                {
+                    _nativeLoadingMessage = localized;
+                    NotifyNativeState();
+                }
+            }),
+            fileProgress =>
+            {
+                var ratio = fileProgress.TotalBytes > 0
+                    ? Math.Clamp((double)fileProgress.CompletedBytes / fileProgress.TotalBytes, 0d, 1d)
+                    : 0d;
+                _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", ratio);
+                var now = Environment.TickCount64;
+                if (ratio < 1d && now - _lastNativeDownloadNotifyTickMs < 80
+                    && Math.Abs(ratio - _lastNativeDownloadNotifyRatio) < 0.01)
+                    return;
+                _lastNativeDownloadNotifyTickMs = now;
+                _lastNativeDownloadNotifyRatio = ratio;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_disposed || _ready) return;
+                    _nativeDownloadProgress = ratio;
+                    _nativeDownloadCompletedBytes = Math.Min(fileProgress.CompletedBytes, fileProgress.TotalBytes);
+                    _nativeDownloadTotalBytes = fileProgress.TotalBytes;
+                    if (string.IsNullOrWhiteSpace(_nativeLoadingMessage))
+                        _nativeLoadingMessage = UiText.Get("正在加载书籍…");
+                    NotifyNativeState();
+                });
+            });
+        var succeeded = false;
+        try
+        {
+            var downloaded = await _modules.Sync.Service.EnsureBookFileDownloadedAsync(
+                stored.DeviceId, stored.Settings, file, progress, token);
+            if (!string.IsNullOrWhiteSpace(downloaded))
+            {
+                succeeded = true;
+                _shell.NativeLibraryChanged?.Invoke();
+            }
+            return downloaded;
+        }
+        finally
+        {
+            _shell.NativeBookTransferProgress?.Invoke(file.BookId, "download", null);
+            _nativeIsDownloading = false;
+            if (succeeded)
+            {
+                _nativeLoadingMessage = UiText.Get("正在打开书籍…");
+                _nativeDownloadProgress = 1d;
+            }
+            else
+            {
+                _nativeLoadingMessage = null;
+                _nativeDownloadProgress = null;
+                _nativeDownloadCompletedBytes = null;
+                _nativeDownloadTotalBytes = null;
+            }
+            NotifyNativeState();
+        }
+    }
+
+    private sealed class BookDownloadProgress(Action<string> onMessage, Action<S3SyncFileProgress> onProgress)
+        : IProgress<string>, IProgress<S3SyncFileProgress>
+    {
+        public void Report(string value) => onMessage(value);
+
+        public void Report(S3SyncFileProgress value)
+        {
+            if (value.TotalBytes <= 0) return;
+            onProgress(value);
+        }
     }
 }

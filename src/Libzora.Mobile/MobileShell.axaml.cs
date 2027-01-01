@@ -33,7 +33,7 @@ public partial class MobileShell : UserControl
     public static class AutoSyncGap
     {
         public static readonly TimeSpan OnStart = TimeSpan.Zero;
-        public static readonly TimeSpan OnResume = TimeSpan.FromMinutes(2);
+        public static readonly TimeSpan OnResume = TimeSpan.FromSeconds(30);
         public static readonly TimeSpan AfterReading = TimeSpan.Zero;
     }
 
@@ -71,7 +71,14 @@ public partial class MobileShell : UserControl
         if (services.PreferredLanguages is { } preferredLanguages)
             UiLanguage = new MobileUiLanguageService(preferences, preferredLanguages);
         Covers = new CoverCache(modules.Paths);
-        Sync = new MobileSync(modules);
+        Sync = new MobileSync(modules)
+        {
+            ActiveReadingBookFileIdProvider = () => _realtimeForeground ? VisibleReaderPage?.CurrentBookFileId : null
+        };
+        modules.Library.Books.DataChanged += OnLocalSyncDataChanged;
+        modules.Reader.Data.DataChanged += OnLocalSyncDataChanged;
+        modules.Accounts.Service.StatusChanged += OnAutomaticSyncAccountChanged;
+        modules.Accounts.Service.MaintenanceChanged += OnMaintenanceChanged;
         InitializeComponent();
         SheetPanel.SizeChanged += (_, _) =>
         {
@@ -98,7 +105,7 @@ public partial class MobileShell : UserControl
         ApplyThemeMode();
         if (MobileDataCoordinator.IsRestartRequired)
             ShowRestartRequired(MobileDataCoordinator.IsRecoveryIncomplete);
-        else
+        else if (!services.UsesNativeRoot)
         {
             ShowLibrary();
             if (!Preferences.Current.OnboardingAccepted)
@@ -124,14 +131,32 @@ public partial class MobileShell : UserControl
     public ApplicationModules Modules => _modules;
 
     public Func<string, string, string, Task<bool>>? NativeConfirmation { get; set; }
+    public Func<string, string, IReadOnlyList<(string Id, string Title, bool IsCancel)>, CancellationToken, Task<string?>>? NativeChoicePrompt { get; set; }
     public Action<string>? NativeToast { get; set; }
     public Action? NativeRestartRequired { get; set; }
     public Action? NativeLibraryChanged { get; set; }
+    public Action<S3SyncResult>? NativeSyncApplied { get; set; }
+    public Action<Guid, string, double?>? NativeBookTransferProgress { get; set; }
     private bool _deviceChecksStarted;
+
+    // The iOS shell mounts behind its welcome screen. A Loaded or foreground
+    // event is not consent, even if a restored regional session already exists.
+    private bool CanRunAutomaticServices => !_services.UsesNativeRoot ||
+        (Preferences.Current.OnboardingAccepted && !_services.NetworkPermit.IsCancellationRequested);
+
+    public void StartNativeServices()
+    {
+        if (!CanRunAutomaticServices || MobileDataCoordinator.IsRestartRequired) return;
+        if (_deviceChecksStarted) _ = CheckDevicesIfDueAsync();
+        else StartDeviceChecks();
+        RequestAutoSync(AutoSyncGap.OnStart);
+        RequestForegroundProfileRefresh();
+        SetRealtimeSyncForeground(true);
+    }
 
     public void StartDeviceChecks()
     {
-        if (_deviceChecksStarted) return;
+        if (!CanRunAutomaticServices || _deviceChecksStarted) return;
         _deviceChecksStarted = true;
         _modules.Accounts.Service.DeviceInvalidated += (_, args) => Dispatcher.UIThread.Post(async () =>
         {
@@ -141,78 +166,54 @@ public partial class MobileShell : UserControl
         _modules.Accounts.Monitor.MembershipExpired += (_, args) => Dispatcher.UIThread.Post(async () =>
         {
             if (_modules.IsDisposed) return;
-            await ConfirmAsync("会员已过期", args.Message, "知道了");
+            await ConfirmAsync("试用已到期", args.Message, "知道了");
         });
         _modules.Accounts.Monitor.MembershipExpiring += (_, args) => Dispatcher.UIThread.Post(async () =>
         {
             if (_modules.IsDisposed) return;
-            await ConfirmAsync("会员即将到期", args.Message, "知道了");
+            await ConfirmAsync("试用即将到期", args.Message, "知道了");
         });
-        _modules.Accounts.Monitor.Start();
+        _modules.Accounts.Monitor.Start(() => _services.NetworkPermit);
     }
 
     public async Task CheckDevicesIfDueAsync()
     {
-        try { await _modules.Accounts.Monitor.CheckIfDueAsync(); }
+        if (!CanRunAutomaticServices) return;
+        var permit = _services.NetworkPermit;
+        try { await _modules.Accounts.Monitor.CheckIfDueAsync(permit); }
+        catch (OperationCanceledException) when (permit.IsCancellationRequested) { }
         catch (Exception error) when (error is InvalidOperationException or IOException) { }
     }
 
-    /// <summary>
-    /// Developer mode holds features outside the normal product.
-    /// Like the desktop app it lasts for this run only.
-    /// </summary>
+#if DEBUG
+    // Diagnostics are a build-time choice, not a credential-protected feature.
     public bool IsDeveloperMode { get; private set; }
-
-    public event EventHandler? DeveloperModeChanged;
 
     public void ToggleDeveloperMode()
     {
-        if (IsDeveloperMode)
-        {
-            SetDeveloperMode(false);
-            return;
-        }
-        ShowSheet("开发者模式", new PromptSheet(null, "进入", password =>
-        {
-            if (password != BookDetailEditing.DeveloperPassword)
-            {
-                ShowToast("密码错误");
-                return Task.CompletedTask;
-            }
-            HideSheet();
-            SetDeveloperMode(true);
-            return Task.CompletedTask;
-        }, placeholder: "请输入密码", isPassword: true));
+        IsDeveloperMode = !IsDeveloperMode;
+        ShowToast(IsDeveloperMode ? "已进入开发者模式" : "已退出开发者模式");
     }
-
-    private void SetDeveloperMode(bool enabled)
-    {
-        IsDeveloperMode = enabled;
-        DeveloperModeChanged?.Invoke(this, EventArgs.Empty);
-        ShowToast(enabled ? "已进入开发者模式" : "已退出开发者模式");
-    }
-
-    public bool TryToggleDeveloperMode(string? password)
-    {
-        if (!IsDeveloperMode && password != BookDetailEditing.DeveloperPassword) return false;
-        SetDeveloperMode(!IsDeveloperMode);
-        return true;
-    }
+#endif
 
     public CoverCache Covers { get; }
 
     public MobileSync Sync { get; }
 
-    public Task ExportBackupAsync(string path, CancellationToken token = default) =>
-        RunBackupAsync(path, restore: false, token);
+    public Task ExportBackupAsync(string path, CancellationToken token = default, IProgress<AppBackupProgress>? progress = null) =>
+        RunBackupAsync(path, restore: false, token, progress);
 
-    public Task RestoreBackupAsync(string path, CancellationToken token = default) =>
-        RunBackupAsync(path, restore: true, token);
+    public Task RestoreBackupAsync(string path, CancellationToken token = default, IProgress<AppBackupProgress>? progress = null) =>
+        RunBackupAsync(path, restore: true, token, progress);
+
+    public Task RestorePreparedCloudBackupAsync(S3SyncService service, string path, CancellationToken token = default,
+        IProgress<AppBackupProgress>? progress = null) => RunBackupAsync(path, true, token, progress, service);
 
     public Task EnsureBackupEncryptionAsync(CancellationToken token = default) =>
-        new AppBackupService(_services.Paths, _services.SecretProtector).EnsureEncryptionConfiguredAsync(token);
+        _modules.Library.Backups.EnsureEncryptionConfiguredAsync(token);
 
-    private async Task RunBackupAsync(string path, bool restore, CancellationToken token)
+    private async Task RunBackupAsync(string path, bool restore, CancellationToken token,
+        IProgress<AppBackupProgress>? externalProgress = null, S3SyncService? cloudRestore = null)
     {
         await EnsureBackupEncryptionAsync(token);
         if (_backupBlocked) throw new InvalidOperationException("备份或恢复正在进行，请稍候。");
@@ -229,17 +230,20 @@ public partial class MobileShell : UserControl
         {
             BackupBlockerProgress.Value = Math.Clamp(update.Fraction, 0, 1);
             if (!string.IsNullOrWhiteSpace(update.Message)) BackupBlockerText.Text = update.Message;
+            externalProgress?.Report(update);
         });
         try
         {
             using var lease = await MobileDataCoordinator.BeginRestoreAsync(token)
                 ?? throw new InvalidOperationException("数据操作暂不可用，请重新启动应用。");
-            var backup = new AppBackupService(_services.Paths, _services.SecretProtector);
+            var backup = _modules.Library.Backups;
             if (restore)
             {
                 try
                 {
-                    await backup.ImportAsync(path, token, progress);
+                    if (cloudRestore is not null) await cloudRestore.ImportPreparedCloudRestoreAsync(backup, path, token, progress);
+                    else if (_services.UsesNativeRoot) await Task.Run(() => backup.ImportAsync(path, token, progress), token);
+                    else await backup.ImportAsync(path, token, progress);
                 }
                 catch (AppBackupRollbackException)
                 {
@@ -252,6 +256,8 @@ public partial class MobileShell : UserControl
                 lease.Complete();
                 ShowRestartRequired();
             }
+            else if (_services.UsesNativeRoot)
+                await Task.Run(() => backup.ExportAsync(path, token, progress), token);
             else
                 await backup.ExportAsync(path, token, progress);
         }

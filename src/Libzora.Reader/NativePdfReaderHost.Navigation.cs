@@ -27,7 +27,13 @@ public sealed partial class NativePdfReaderHost
         _forwardHistory.Clear();
         Emit(new { type = "pdfHistory" });
     }
-    public async Task<bool> NavigateHistoryAsync(int direction, CancellationToken token = default)
+    public Task<bool> NavigateHistoryAsync(int direction, CancellationToken token = default) =>
+        NavigateHistoryCoreAsync(direction, token, keepLayout: false);
+
+    public Task<bool> NavigateMobileHistoryAsync(int direction, CancellationToken token) =>
+        NavigateHistoryCoreAsync(direction, token, keepLayout: true);
+
+    private async Task<bool> NavigateHistoryCoreAsync(int direction, CancellationToken token, bool keepLayout)
     {
         var from = direction < 0 ? _backHistory : _forwardHistory;
         var to = direction < 0 ? _forwardHistory : _backHistory;
@@ -41,11 +47,13 @@ public sealed partial class NativePdfReaderHost
             // Navigate with the destination's layout so a spread also loads
             // its second page before the saved pan is restored.
             var offset = PageNumberOffset;
-            RestoreViewSettings(point.State);
+            if (keepLayout) RestoreMobilePageSettings(point.State);
+            else RestoreViewSettings(point.State);
             PageNumberOffset = offset;
             if (!await NavigateAsync(new Uri(new Uri(_documentPath!).AbsoluteUri + $"#page={point.Page}"), token, recordHistory: false)) return false;
             var version = _version;
-            await RestoreViewStateAsync(point.State);
+            if (keepLayout) await RestoreMobilePositionAsync(point.State);
+            else await RestoreViewStateAsync(point.State);
             PageNumberOffset = offset;
             if (_disposed || token.IsCancellationRequested || version != _version) return false;
             from.RemoveAt(from.Count - 1);
@@ -88,6 +96,13 @@ public sealed partial class NativePdfReaderHost
 
     public async Task<Bitmap?> RenderThumbnailAsync(int page, CancellationToken token, int maxWidth = 144, int maxHeight = 180)
     {
+        var png = await RenderThumbnailBytesAsync(page, token, maxWidth, maxHeight);
+        return png is null ? null : new Bitmap(new MemoryStream(png));
+    }
+
+    public async Task<byte[]?> RenderThumbnailBytesAsync(int page, CancellationToken token, int maxWidth = 240, int maxHeight = 320)
+    {
+        if (page < 1 || page > PageCount) return null;
         var documentToken = _documentCancellation?.Token ?? new CancellationToken(true);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, documentToken);
         var path = _documentPath;
@@ -101,7 +116,7 @@ public sealed partial class NativePdfReaderHost
             }
         }, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
-        return png is null ? null : new Bitmap(new MemoryStream(png));
+        return png;
     }
 
     private PdfPageLink? LinkAt(Point point)

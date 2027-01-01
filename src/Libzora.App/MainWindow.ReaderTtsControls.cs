@@ -130,6 +130,7 @@ public partial class MainWindow
             ReaderTtsSpeedSlider.Value = _readerTtsSettings.Speed;
             ReaderTtsVolumeSlider.Value = _readerTtsSettings.Volume;
             ReaderTtsAutoAdvanceCheck.IsChecked = _readerTtsSettings.AutoAdvance;
+            ReaderTtsMediaControlsCheck.IsChecked = _readerTtsSettings.SystemMediaControls;
             ReaderTtsShowAllVoicesCheck.IsChecked = _readerTtsSettings.ShowAllVoices;
             UpdateReaderTtsValueLabels();
             RefreshReaderTtsModels();
@@ -161,8 +162,9 @@ public partial class MainWindow
         if (_desktopTtsEngine?.FishSelected == true)
         {
             _readerTtsSettings.AudioFormat = "mp3";
+            _readerTtsSettings.Model = _fishAudioModel;
         }
-        if (ReaderTtsModelBox?.SelectedItem is ComboBoxItem selectedModel
+        if (_desktopTtsEngine?.FishSelected != true && ReaderTtsModelBox?.SelectedItem is ComboBoxItem selectedModel
             && selectedModel.Tag is string modelId)
         {
             _readerTtsSettings.Model = modelId;
@@ -230,6 +232,7 @@ public partial class MainWindow
         _readerTtsOptionsTimer?.Stop();
         var settings = _readerTtsSettings.Clone();
         _readerTts.UpdateSettings(settings);
+        UpdateReaderMediaControls();
         await SaveReaderTtsSettingsAsync(settings, saveFishSettings: false);
     }
 
@@ -258,6 +261,7 @@ public partial class MainWindow
             if (_desktopTtsEngine?.FishSelected == true)
             {
                 settingsToPersist = settings.Clone();
+                settingsToPersist.Model = _platformTtsModel;
                 settingsToPersist.Voice = !string.IsNullOrWhiteSpace(_platformTtsVoice)
                     ? _platformTtsVoice
                     : TtsOptions.DefaultVoice;
@@ -287,6 +291,7 @@ public partial class MainWindow
             : _readerDocument is not null
                 && CurrentReaderHost is not null;
         var state = _readerTts.State;
+        RefreshReaderTtsErrorText();
         UpdateReaderTtsStatusText(state);
         UpdateReaderTtsButtonVisualState(state);
         ReaderTtsButton.IsEnabled = _readerTts.CanOpen
@@ -326,6 +331,9 @@ public partial class MainWindow
             _readerTtsApplyingControls = wasApplying;
         }
         ReaderTtsAutoAdvanceCheck.Content = T("自动朗读下一章");
+        ReaderTtsMediaControlsCheck.IsVisible = _readerMediaControls is not null;
+        ReaderTtsMediaControlsCheck.Content = T("系统媒体控制");
+        AutomationProperties.SetName(ReaderTtsMediaControlsCheck, T("系统媒体控制"));
 
         if (ReaderTtsModelPanel is not null)
         {
@@ -345,6 +353,7 @@ public partial class MainWindow
 
     private void RefreshReaderTtsLanguageStatus()
     {
+        RefreshReaderTtsErrorText();
         var state = _readerTts.State;
         if (!ReaderTtsPopup.IsOpen
             && !_readerTts.EnvironmentSetupInProgress

@@ -12,17 +12,27 @@ public sealed partial class S3SyncService
     private sealed record BlobNamingMaterial(string Namespace, byte[] Key);
     private sealed record BlobNamingSession(IReadOnlyList<string> Salts, IReadOnlyList<BlobNamingMaterial> Materials);
 
-    private void InitializeBlobNamingSession(S3SyncSettings settings, S3SyncSnapshot? baseline,
+    private void InitializeBlobNamingSession(S3SyncSettings settings, S3SyncState state,
         IReadOnlyList<S3SyncSnapshot> remotes, bool createIfMissing)
     {
         if (settings.EncryptionKey.Length == 0) return;
+        var salts = CollectBlobNamingSalts(remotes, state, createIfMissing);
+        _blobNamingSession = new(salts, salts.Select(salt =>
+            CreateBlobNamingMaterial(settings.EncryptionKey, "LIBZORA-CUSTOM-OBJECTS3|" + salt)).ToArray());
+    }
+
+    private static string[] CollectBlobNamingSalts(IReadOnlyList<S3SyncSnapshot> snapshots,
+        S3SyncState? state = null, bool createIfMissing = false)
+    {
         // A custom store has no account ID. Keep its random salt in encrypted
         // snapshots, not in a key-derived public path or an overwriteable singleton
         // salt file. Union handles simultaneous first-device syncs without losing
         // either namespace; all later devices select the same canonical salt.
-        var sources = remotes.Concat(baseline is null ? [] : new[] { baseline });
+        var sources = snapshots.SelectMany(snapshot => snapshot.BlobNamingSalts ?? [])
+            .Concat(state?.LastUploadedSnapshot?.BlobNamingSalts ?? [])
+            .Concat(state?.PendingBlobNamingSalts ?? []);
         var salts = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var salt in sources.SelectMany(snapshot => snapshot.BlobNamingSalts ?? []))
+        foreach (var salt in sources)
         {
             if (!IsSha256(salt)) throw new InvalidDataException("云端同步对象命名盐无效。请检查同步数据。");
             salts.Add(salt.ToLowerInvariant());
@@ -31,8 +41,7 @@ public sealed partial class S3SyncService
         }
         if (salts.Count == 0 && createIfMissing)
             salts.Add(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
-        _blobNamingSession = new(salts.ToArray(), salts.Select(salt =>
-            CreateBlobNamingMaterial(settings.EncryptionKey, "LIBZORA-CUSTOM-OBJECTS3|" + salt)).ToArray());
+        return salts.ToArray();
     }
 
     private BlobNamingMaterial CreateBlobNamingMaterial(string passphrase, string identity)
@@ -61,7 +70,7 @@ public sealed partial class S3SyncService
             remotes = await DownloadRemoteSnapshotsAsync(client, settings, objects, storageIdentity,
                 deviceId, skipOwnSnapshot: false, progress: null, token);
         }
-        InitializeBlobNamingSession(settings, state.LastUploadedSnapshot, remotes, createIfMissing: false);
+        InitializeBlobNamingSession(settings, state, remotes, createIfMissing: false);
     }
 
     private string BlobPrefix(S3SyncSettings settings) =>
@@ -123,34 +132,43 @@ public sealed partial class S3SyncService
         if (settings.EncryptionKey.Length == 0)
             throw new SyncObjectNotFoundException("远端同步对象不存在。");
 
-        // Read old released and dev names only if the store already listed them.
+        var legacyKey = await FindLegacyBlobKeyAsync(client, settings, hash, token);
+        if (legacyKey is null) throw new SyncObjectNotFoundException("远端同步对象不存在。");
+        return await client.OpenReadAsync(legacyKey, token, rangeStart: 0);
+    }
+
+    private async Task<string?> FindLegacyBlobKeyAsync(ISyncObjectStore client, S3SyncSettings settings,
+        string hash, CancellationToken token)
+    {
         // Never probe a guessed plaintext-hash or passphrase-fingerprint path.
         await _legacyBlobGate.WaitAsync(token);
-        string? legacyKey;
         try
         {
             if (_legacyBlobKeys is null)
             {
-                var root = $"{settings.Prefix}/objects/encrypted/";
                 IReadOnlyList<string> listed;
-                try { listed = await client.ListKeysAsync(root, token); }
+                try { listed = await client.ListKeysAsync($"{settings.Prefix}/objects/encrypted/", token); }
                 catch (SyncListingUnavailableException)
                 {
                     throw new InvalidDataException("读取旧版加密对象需要目录列表权限，请允许列出加密对象目录后重试。");
                 }
-                var prefixes = new[] { root + "v2/", root + SyncProviderIdentity.EncryptionKeyFingerprint(settings.EncryptionKey) + "/" };
-                var discovered = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var prefix in prefixes)
-                    foreach (var key in listed.Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                        && IsSha256(key[prefix.Length..])))
-                        discovered.TryAdd(key[prefix.Length..], key);
-                _legacyBlobKeys = discovered;
+                _legacyBlobKeys = DiscoverLegacyBlobKeys(settings, listed);
             }
-            legacyKey = _legacyBlobKeys.GetValueOrDefault(hash);
+            return _legacyBlobKeys.GetValueOrDefault(hash);
         }
         finally { _legacyBlobGate.Release(); }
-        if (legacyKey is null) throw new SyncObjectNotFoundException("远端同步对象不存在。");
-        return await client.OpenReadAsync(legacyKey, token, rangeStart: 0);
+    }
+
+    internal static Dictionary<string, string> DiscoverLegacyBlobKeys(S3SyncSettings settings, IReadOnlyList<string> listed)
+    {
+        var root = $"{settings.Prefix}/objects/encrypted/";
+        var prefixes = new[] { root + "v2/", root + SyncProviderIdentity.EncryptionKeyFingerprint(settings.EncryptionKey) + "/" };
+        var discovered = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prefix in prefixes)
+            foreach (var key in listed.Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                && IsSha256(key[prefix.Length..])))
+                discovered.TryAdd(key[prefix.Length..], key);
+        return discovered;
     }
 
     private void ResetEncryptionSession()

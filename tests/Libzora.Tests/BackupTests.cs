@@ -9,6 +9,39 @@ namespace Libzora.Tests;
 public sealed partial class BackupTests
 {
     [Fact]
+    public async Task ImportReportsAuthenticatedRestoreStagesAndByteProgressForLargeEntries()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var source = new AppPaths(Path.Combine(root, "source"));
+            var target = new AppPaths(Path.Combine(root, "target"));
+            await SetBackupKeyAsync(source);
+            await SetBackupKeyAsync(target);
+            var protector = new TestHelpers.PlaintextSecretProtector();
+            await new SqliteBookLibraryService(source, new BookMetadataService()).InitializeAsync();
+            await new ReaderDataService(source).InitializeAsync();
+            // The importer takes a rollback snapshot of the current library first.
+            await new SqliteBookLibraryService(target, new BookMetadataService()).InitializeAsync();
+            var data = new byte[1024 * 1024];
+            new Random(42).NextBytes(data);
+            Directory.CreateDirectory(source.Covers);
+            await File.WriteAllBytesAsync(Path.Combine(source.Covers, "test.jpg"), data);
+            var file = Path.Combine(root, "sample.libzora");
+            await new AppBackupService(source, protector).ExportAsync(file);
+            var reports = new List<AppBackupProgress>();
+            await new AppBackupService(target, protector).ImportAsync(file, progress:
+                new TestHelpers.InlineProgress<AppBackupProgress>(reports.Add));
+            Assert.Equal(1, reports[^1].Fraction);
+            Assert.True(reports.Zip(reports.Skip(1)).All(pair => pair.First.Fraction <= pair.Second.Fraction));
+            Assert.Contains(reports, x => x.Fraction <= 0.35 && x.CompletedBytes > 0 && x.TotalBytes == new FileInfo(file).Length);
+            Assert.Contains(reports, x => x.Fraction > 0.35 && x.Fraction < 0.8 && x.CompletedBytes > 0 && x.CompletedBytes < x.TotalBytes);
+            Assert.Equal(data, await File.ReadAllBytesAsync(Path.Combine(target.Covers, "test.jpg")));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    [Fact]
     public async Task ExportsAndRestoresLibraryReaderDataAndSafeSettings()
     {
         var root = TestHelpers.CreateTempDirectory();

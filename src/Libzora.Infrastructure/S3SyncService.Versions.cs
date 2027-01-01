@@ -15,26 +15,6 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService : ISyncService
 {
-    private static void PreserveSettingsTimestampsForUnchangedValues(
-        S3SyncSettingsSnapshot? current,
-        S3SyncSettingsSnapshot? previous)
-    {
-        if (current is null || previous is null) return;
-        if (AppSyncSettingsEqual(current.App, previous.App))
-            current.AppUpdatedAt = previous.AppUpdatedAt;
-        if (AiSyncSettingsEqual(current.Ai, previous.Ai))
-            current.AiUpdatedAt = previous.AiUpdatedAt;
-        if (EmailSyncSettingsEqual(current.KindleEmail, previous.KindleEmail))
-            current.KindleEmailUpdatedAt = previous.KindleEmailUpdatedAt;
-
-        current.UpdatedAt = new[]
-        {
-            current.AppUpdatedAt ?? DateTimeOffset.MinValue,
-            current.AiUpdatedAt ?? DateTimeOffset.MinValue,
-            current.KindleEmailUpdatedAt ?? DateTimeOffset.MinValue
-        }.Max();
-    }
-
     private static void LiftLocalDeletionVersionsOverObservedRemoteRows(
         S3SyncSnapshot local,
         IReadOnlyList<S3SyncSnapshot> remoteSnapshots,
@@ -42,20 +22,12 @@ public sealed partial class S3SyncService : ISyncService
         DateTimeOffset existingWatermark)
     {
         if (localDeletions.Count == 0 || local.Tombstones.Count == 0) return;
-        var localDeletionKeys = localDeletions
+        var localDeletionKeys = FilterReadingTombstones(localDeletions, local.ReadingDataReset)
             .Select(tombstone => VersionKey(tombstone.EntityType, tombstone.Key))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var remoteVersions = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, version) in GetSnapshotOrderingVersions(local))
-            remoteVersions[key] = version;
-        foreach (var snapshot in remoteSnapshots)
-        {
-            foreach (var (key, version) in GetSnapshotOrderingVersions(snapshot))
-                if (!remoteVersions.TryGetValue(key, out var existing) || version > existing)
-                    remoteVersions[key] = version;
-        }
+        var remoteVersions = GetSnapshotOrderingVersions(local, remoteSnapshots);
 
-        foreach (var tombstone in local.Tombstones)
+        foreach (var tombstone in FilterReadingTombstones(local.Tombstones, local.ReadingDataReset))
         {
             var key = VersionKey(tombstone.EntityType, tombstone.Key);
             if (localDeletionKeys.Contains(key)
@@ -80,11 +52,14 @@ public sealed partial class S3SyncService : ISyncService
     /// timestamp lets a local deletion look newer than a row it must suppress,
     /// or older than a row that re-imported the deleted identity.
     /// </summary>
-    private static Dictionary<string, DateTimeOffset> GetSnapshotOrderingVersions(S3SyncSnapshot snapshot)
+    private static Dictionary<string, DateTimeOffset> GetSnapshotOrderingVersions(
+        S3SyncSnapshot local, IReadOnlyList<S3SyncSnapshot> remotes)
     {
         var result = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        foreach (var snapshot in remotes.Prepend(local))
         foreach (var entity in SyncEntities.Where(entity => entity.TrackDeletion))
         {
+            if (snapshot.ReadingDataReset != local.ReadingDataReset && IsResetReadingEntity(entity.Type)) continue;
             foreach (var row in entity.Rows(snapshot))
             {
                 var ticks = row.Value is ISyncVersionedRow versioned
@@ -108,28 +83,27 @@ public sealed partial class S3SyncService : ISyncService
         var unchangedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entity in SyncEntities.Where(entity => entity.TrackDeletion))
         {
+            if (previousLocal.ReadingDataReset != local.ReadingDataReset && IsResetReadingEntity(entity.Type)) continue;
             var previous = entity.Rows(previousLocal).ToDictionary(row => row.Key, StringComparer.OrdinalIgnoreCase);
             foreach (var row in entity.Rows(local))
-                if (previous.TryGetValue(row.Key, out var old) && SnapshotRowsEqual(row.Value, old.Value))
+                if (previous.TryGetValue(row.Key, out var old)
+                    && (ReferenceEquals(row.Value, old.Value) || SnapshotRowsEqual(row.Value, old.Value)))
                     unchangedKeys.Add(VersionKey(entity.Type, row.Key));
         }
         if (unchangedKeys.Count == 0) return;
 
-        var remoteVersions = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, version) in GetSnapshotOrderingVersions(local))
-            remoteVersions[key] = version;
-        foreach (var snapshot in remoteSnapshots)
-        {
-            foreach (var (key, version) in GetSnapshotOrderingVersions(snapshot))
-                if (!remoteVersions.TryGetValue(key, out var existing) || version > existing)
-                    remoteVersions[key] = version;
-        }
+        var remoteVersions = GetSnapshotOrderingVersions(local, remoteSnapshots);
 
-        var tombstones = local.Tombstones.ToDictionary(
+        // The merged list can contain several generations for the same file.
+        // Only the local generation can have an unchanged local row to suppress.
+        var reset = local.ReadingDataReset;
+        var tombstones = FilterReadingTombstones(local.Tombstones, reset).ToDictionary(
             tombstone => VersionKey(tombstone.EntityType, tombstone.Key),
             StringComparer.OrdinalIgnoreCase);
-        var previouslyObservedDeletions = BuildTombstoneIndex(previousLocal.Tombstones ?? []);
-        foreach (var remoteTombstone in remoteSnapshots.SelectMany(snapshot => snapshot.Tombstones ?? []))
+        var previouslyObservedDeletions = BuildTombstoneIndex(
+            FilterReadingTombstones(previousLocal.Tombstones ?? [], reset));
+        foreach (var remoteTombstone in FilterReadingTombstones(
+                     remoteSnapshots.SelectMany(snapshot => snapshot.Tombstones ?? []), reset))
         {
             var key = VersionKey(remoteTombstone.EntityType, remoteTombstone.Key);
             if (!unchangedKeys.Contains(key)) continue;
@@ -186,8 +160,9 @@ public sealed partial class S3SyncService : ISyncService
         var deletionVersions = MergeTombstones(
                 local.Tombstones,
                 remoteSnapshots.SelectMany(snapshot => snapshot.Tombstones ?? []))
-            .GroupBy(tombstone => VersionKey(tombstone.EntityType, tombstone.Key), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Max(item => item.DeletedAt), StringComparer.OrdinalIgnoreCase);
+            .Where(tombstone => tombstone.EntityType is "book" or "file")
+            .ToDictionary(tombstone => VersionKey(tombstone.EntityType, tombstone.Key),
+                tombstone => tombstone.DeletedAt, StringComparer.OrdinalIgnoreCase);
         var resolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var updatedBookVersions = new Dictionary<Guid, DateTimeOffset>();
         var updatedFileVersions = new Dictionary<Guid, DateTimeOffset>();
@@ -315,14 +290,40 @@ public sealed partial class S3SyncService : ISyncService
         CancellationToken cancellationToken)
     {
         var markerPath = GetPendingBaselineResetPath();
-        var markerTemporaryPath = markerPath + ".tmp";
-        await File.WriteAllTextAsync(
-            markerTemporaryPath,
-            DateTimeOffset.UtcNow.ToString("O"),
-            cancellationToken);
-        SettingsFile.Publish(markerTemporaryPath, markerPath);
+        RestoredAppVersions? restored = null;
+        if (File.Exists(markerPath))
+        {
+            // Keep the import's marker intact across retries. Older and portable
+            // imports only wrote a timestamp, without any preference provenance.
+            var marker = await File.ReadAllTextAsync(markerPath, cancellationToken);
+            if (marker.StartsWith('{')) restored = JsonSerializer.Deserialize<RestoredAppVersions>(marker, JsonOptions);
+        }
+        else
+        {
+            var markerTemporaryPath = markerPath + ".tmp";
+            await File.WriteAllTextAsync(markerTemporaryPath, DateTimeOffset.UtcNow.ToString("O"), cancellationToken);
+            SettingsFile.Publish(markerTemporaryPath, markerPath);
+        }
 
         await ClearRecordedDeletionTimesAsync(cancellationToken);
+        // A portable restore replaces the shared local library. Clear every
+        // account's derived baseline so omissions cannot become remote deletes.
+        var accountStates = Path.Combine(_paths.Data, "sync-account-state");
+        if (Directory.Exists(accountStates))
+        {
+            if (File.GetAttributes(accountStates).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException(UiText.Get("无法读取同步详情"));
+            foreach (var directory in Directory.EnumerateDirectories(accountStates))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(directory);
+                if (name.Length != 64 || !name.All(char.IsAsciiHexDigit)) continue;
+                if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException(UiText.Get("无法读取同步详情"));
+                File.Delete(Path.Combine(directory, "s3-sync-state.json"));
+                File.Delete(Path.Combine(directory, "s3-sync-baseline.json.gz"));
+            }
+        }
         await SaveStateAsync(new S3SyncState
         {
             DeviceId = NormalizeDeviceId(deviceId),
@@ -332,60 +333,19 @@ public sealed partial class S3SyncService : ISyncService
             RemoteBookIds = [],
             RemoteOnlyFileHashes = []
         }, cancellationToken);
+        // Only the original connection may inherit the restored field versions.
+        // No old snapshot, deletion watermark or cache survives the replacement.
+        if (restored is { Versions.Count: > 0, StorageIdentity.Length: > 0 } && restored.DeviceId == deviceId)
+            await SaveStateAsync(new S3SyncState
+            {
+                DeviceId = deviceId,
+                StorageIdentity = restored.StorageIdentity,
+                PendingAppVersions = restored.Versions
+            }, cancellationToken);
         try { File.Delete(markerPath); }
         catch (FileNotFoundException) { }
     }
 
     private string GetPendingBaselineResetPath() =>
         Path.Combine(_paths.Data, AppBackupService.PendingSyncBaselineResetFileName);
-
-    private static bool AppSyncSettingsEqual(S3SyncAppSettings? left, S3SyncAppSettings? right)
-    {
-        if (left is null || right is null) return left is null && right is null;
-        var leftValues = JsonSerializer.Serialize(new
-        {
-            left.UiLanguage,
-            left.PreferredOpenFormat,
-            left.AutoBackupEnabled,
-            left.AutoGenerateEpubAndAzw3OnImport,
-            left.CollectionsMutuallyExclusive,
-            left.AutoBackupRetention,
-            left.AiEnabled,
-            left.AutoUpdateCheckEnabled,
-            left.DevelopmentUpdateCheckEnabled,
-            left.CompareKindleLibraryEnabled,
-            left.GridGalleryDisplay,
-            left.ShowSyncStatusIcon,
-            left.ShowLibraryPresenceIcon,
-            left.ShowUnearnedReadingMedals,
-            left.ReadingMaterialsCollapsedByDefault,
-            left.PinyinContextMenuEnabled,
-            left.PinyinLocalOnly,
-            left.PinyinEngineId,
-            left.DefaultReaderLayout
-        });
-        var rightValues = JsonSerializer.Serialize(new
-        {
-            right.UiLanguage,
-            right.PreferredOpenFormat,
-            right.AutoBackupEnabled,
-            right.AutoGenerateEpubAndAzw3OnImport,
-            right.CollectionsMutuallyExclusive,
-            right.AutoBackupRetention,
-            right.AiEnabled,
-            right.AutoUpdateCheckEnabled,
-            right.DevelopmentUpdateCheckEnabled,
-            right.CompareKindleLibraryEnabled,
-            right.GridGalleryDisplay,
-            right.ShowSyncStatusIcon,
-            right.ShowLibraryPresenceIcon,
-            right.ShowUnearnedReadingMedals,
-            right.ReadingMaterialsCollapsedByDefault,
-            right.PinyinContextMenuEnabled,
-            right.PinyinLocalOnly,
-            right.PinyinEngineId,
-            right.DefaultReaderLayout
-        });
-        return string.Equals(leftValues, rightValues, StringComparison.Ordinal);
-    }
 }

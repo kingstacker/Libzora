@@ -58,6 +58,71 @@ public sealed class ReaderTablePreviewTests
         }
     }
 
+    [Fact]
+    public void RenderBitmapProducesInMemoryThemeBitmapWithoutWritingTempFiles()
+    {
+        var directory = Directory.CreateTempSubdirectory("libzora-table-bitmap-tests").FullName;
+        var previewDir = Path.Combine(Path.GetTempPath(), "libzora-reader-preview");
+        var beforeFiles = Directory.Exists(previewDir)
+            ? Directory.GetFiles(previewDir, "table-*.png").ToHashSet(StringComparer.Ordinal)
+            : [];
+        try
+        {
+            var chapterPath = Path.Combine(directory, "chapter.xhtml");
+            File.WriteAllText(chapterPath, """
+                <?xml version="1.0" encoding="utf-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml"><body>
+                <table>
+                  <tr><th>项目</th><th>数值</th></tr>
+                  <tr><td>代谢率</td><td>0.75</td></tr>
+                </table>
+                </body></html>
+                """);
+            var chapter = new XhtmlChapterLoader().Load(chapterPath);
+            var table = Assert.Single(chapter.Blocks, block => block.Kind == BlockKind.Table);
+            using var fonts = new TypesetFontLibrary(FindBundledFont());
+            var settings = new ReaderLayoutSettings(FontScale: 1.0, MaxWidth: 900);
+            var darkTheme = new TypesetPaintTheme
+            {
+                Background = new SKColor(0x16, 0x16, 0x16),
+                Text = new SKColor(0xE8, 0xE8, 0xE8),
+                Muted = new SKColor(0x99, 0x99, 0x99),
+                Selection = SKColors.White,
+                SelectionText = SKColors.Black,
+                Highlight = new SKColor(0x28, 0x28, 0x28),
+                SearchMark = new SKColor(0x38, 0x38, 0x38),
+                Rule = new SKColor(0xE8, 0xE8, 0xE8, 0x3D),
+            };
+            var rendered = ReaderTablePreviewRenderer.RenderBitmap(
+                table,
+                settings,
+                460f,
+                darkTheme,
+                fonts,
+                null,
+                CancellationToken.None,
+                inset: 10f,
+                maxTotalHeight: 2400f,
+                maxPixels: 8_000_000f);
+
+            Assert.NotNull(rendered);
+            using var bitmap = rendered!.Value.Bitmap;
+            Assert.True(bitmap.Width > 400);
+            Assert.True(bitmap.Height > 40);
+            Assert.Equal(2f, rendered.Value.RenderScale);
+            Assert.Equal(darkTheme.Background, bitmap.GetPixel(0, 0));
+
+            var afterFiles = Directory.Exists(previewDir)
+                ? Directory.GetFiles(previewDir, "table-*.png").ToHashSet(StringComparer.Ordinal)
+                : [];
+            Assert.Equal(beforeFiles, afterFiles);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static string FindBundledFont()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

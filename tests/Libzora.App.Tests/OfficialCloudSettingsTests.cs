@@ -18,7 +18,7 @@ public sealed partial class SettingsTests
     {
         await using var scope = await TestWindow.Create();
         var stored = await scope.Sync.LoadSettingsAsync();
-        var custom = CustomMembershipSyncSettings();
+        var custom = CustomMembershipSyncSettings() with { Enabled = false };
         await scope.Sync.SaveSettingsAsync(stored.DeviceId, custom);
         scope.Set("_s3SyncStoredSettings", stored with { Settings = custom });
         scope.Call("PopulateS3SyncControls", (object?)null);
@@ -29,11 +29,13 @@ public sealed partial class SettingsTests
         Assert.Equal(2, scope.Get<ComboBox>("SyncProviderBox").Items.Count);
         Assert.Null(scope.Window.FindControl<Control>("AccountSyncProviderItem"));
         Assert.Null(scope.Window.FindControl<Control>("AccountSyncEncryptionKeyBox"));
-        Assert.True(scope.Get<TextBox>("S3EncryptionKeyBox").IsEffectivelyVisible);
-        Assert.Equal(custom.EncryptionKey, scope.Get<TextBox>("S3EncryptionKeyBox").Text);
+        Assert.False(scope.Get<TextBox>("S3EncryptionKeyBox").IsEffectivelyVisible);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBox>("S3EncryptionKeyBox").Text));
+        Assert.Equal(custom.EncryptionKey, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").EncryptionKey);
+        scope.Call("S3ChangeEncryptionKeyButton_Click", null, new RoutedEventArgs());
         scope.Get<TextBox>("S3EncryptionKeyBox").Text = "fictional-updated-sync-key";
         Assert.Equal(custom, (await scope.Sync.LoadSettingsAsync()).Settings);
-        Assert.True(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
+        Assert.False(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
         Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled);
         scope.Get<TextBox>("S3EncryptionKeyConfirmBox").Text = "fictional-mismatched-sync-key";
         Assert.False(await scope.Call<Task<bool>>("SaveS3SyncSettingsFromControlsAsync", true, CancellationToken.None));
@@ -58,7 +60,8 @@ public sealed partial class SettingsTests
             Assert.True(scope.Get<Button>("S3TestConnectionButton").IsVisible);
             Assert.Equal(custom.SecretKey, scope.Get<TextBox>("S3SecretKeyBox").Text);
             Assert.Equal(custom.WebDavPassword, scope.Get<TextBox>("WebDavPasswordBox").Text);
-            Assert.Equal(saved.EncryptionKey, scope.Get<TextBox>("S3EncryptionKeyBox").Text);
+            Assert.True(string.IsNullOrEmpty(scope.Get<TextBox>("S3EncryptionKeyBox").Text));
+            Assert.Equal(saved.EncryptionKey, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").EncryptionKey);
         }
         Assert.Equal(saved, (await scope.Sync.LoadSettingsAsync()).Settings);
     });
@@ -103,7 +106,13 @@ public sealed partial class SettingsTests
             if (state == "region-switch") Assert.Contains("重新打开应用", notice.Text);
         }
         else Assert.True(string.IsNullOrEmpty(notice.Text));
-        Assert.Contains("不提供官方云同步", ToolTip.GetTip(scope.Get<ComboBox>("SyncProviderBox"))?.ToString());
+        // The picker describes the available personal-storage providers;
+        // official cloud has its own capability-gated option, not a blanket denial.
+        var providerHint = ToolTip.GetTip(scope.Get<ComboBox>("SyncProviderBox"))?.ToString();
+        Assert.Contains("S3", providerHint);
+        Assert.Contains("WebDAV", providerHint);
+        Assert.Equal(new[] { "s3", "webdav" }, scope.Get<ComboBox>("SyncProviderBox").Items.OfType<ComboBoxItem>()
+            .Select(item => Assert.IsType<SyncProviderDescriptor>(item.Tag).Id));
         Assert.True(scope.Get<Button>("S3TestConnectionButton").IsVisible);
         Assert.True(scope.Get<Button>("AccountNavigationButton").IsEnabled);
         Assert.Null(scope.Window.FindControl<Control>("AccountSyncProviderItem"));
@@ -116,9 +125,10 @@ public sealed partial class SettingsTests
     [InlineData(SyncProvider.WebDav, false, true)]
     public Task SigningInNeverChangesCustomStorageEvenWithoutASavedProviderChoice(SyncProvider provider, bool chosen, bool lifetime) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        const AccountRegion region = AccountRegion.International;
+        await using var scope = await TestWindow.Create(initialAccountRegion: region, syncProviders: SyncProviderRegistry.CreateDefault());
         var stored = await scope.Sync.LoadSettingsAsync();
-        var custom = CustomMembershipSyncSettings() with { Provider = provider, ProviderChosenByUser = chosen };
+        var custom = CustomMembershipSyncSettings() with { Provider = provider, ProviderChosenByUser = chosen, AccountRegion = region };
         await scope.Sync.SaveSettingsAsync(stored.DeviceId, custom);
         scope.Set("_s3SyncStoredSettings", stored with { Settings = custom });
         scope.Call("PopulateS3SyncControls", (object?)null);
@@ -127,14 +137,16 @@ public sealed partial class SettingsTests
         using var http = new HttpClient(handler);
         var accounts = scope.Field<ApplicationModules>("_modules").Accounts.Service;
         typeof(AccountService).GetField("_http", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(accounts, http);
-        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password,
+        await accounts.SignInAsync(AccountRegions.DefaultServerUrl(region), handler.User.Username, MembershipHttpHandler.Password,
             email: handler.User.Email);
+        Assert.Equal(handler.User.Id, (await accounts.GetStatusAsync()).User?.Id);
         await scope.Call<Task>("RefreshAccountSummaryAsync");
         await Render();
 
         Assert.Equal(custom, (await scope.Sync.LoadSettingsAsync()).Settings);
         Assert.Equal((int)provider, scope.Get<ComboBox>("SyncProviderBox").SelectedIndex);
-        Assert.Equal(custom.EncryptionKey, scope.Get<TextBox>("S3EncryptionKeyBox").Text);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBox>("S3EncryptionKeyBox").Text));
+        Assert.Equal(custom.EncryptionKey, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").EncryptionKey);
         Assert.Null(typeof(MainWindow).GetMethod("PersistPlusCloudSyncSettingsAsync", BindingFlags.Instance | BindingFlags.NonPublic));
     });
 
@@ -160,7 +172,8 @@ public sealed partial class SettingsTests
         Assert.False(scope.Get<Button>("S3SyncNowButton").IsEnabled);
         Assert.Equal(historical.SecretKey, scope.Get<TextBox>("S3SecretKeyBox").Text);
         Assert.Equal(historical.WebDavPassword, scope.Get<TextBox>("WebDavPasswordBox").Text);
-        Assert.Equal(historical.EncryptionKey, scope.Get<TextBox>("S3EncryptionKeyBox").Text);
+        Assert.True(string.IsNullOrEmpty(scope.Get<TextBox>("S3EncryptionKeyBox").Text));
+        Assert.Equal(historical.EncryptionKey, scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").EncryptionKey);
         Assert.False(scope.Call<S3SyncSettings>("ReadS3SyncSettingsFromControls").ProviderChosenByUser);
         Assert.True(scope.Get<Button>("S3SaveSettingsButton").IsEnabled);
         Assert.Contains("确认自备", scope.Get<TextBlock>("S3DraftStatusText").Text);
@@ -243,10 +256,11 @@ public sealed partial class SettingsTests
             AssertWithinWindow(control, scope.Window);
         }
         scope.Get<Expander>("SettingsS3AdvancedExpander").IsExpanded = true;
-        scope.Get<TextBox>("S3EncryptionKeyBox").BringIntoView();
+        var keyBox = scope.Get<TextBox>("S3EncryptionKeyBox");
+        keyBox.BringIntoView();
         await Render();
-        Assert.True(scope.Get<TextBox>("S3EncryptionKeyBox").IsEffectivelyVisible);
-        var help = scope.Get<TextBlock>("S3EncryptionKeyHelpText").Text ?? "";
+        Assert.True(keyBox.IsEffectivelyVisible);
+        var help = ToolTip.GetTip(keyBox)?.ToString() ?? "";
         Assert.Contains(language == "en-US" ? "cloud sync and data backups require a sync key" : "云同步与数据备份都必须设置同步密钥", help);
         Assert.DoesNotContain("Plus", help);
     });

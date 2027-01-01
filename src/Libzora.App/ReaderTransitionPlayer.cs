@@ -16,6 +16,7 @@ namespace Libzora;
 /// <param name="Edge">Slide/cover edge shadow.</param>
 /// <param name="BackdropSource">Panel providing the paper background behind transparent reader hosts.</param>
 /// <param name="IncomingSheet">Optional live control transformed for Push and backward Cover transitions.</param>
+/// <param name="PageInk">Optional self-drawn leaf that paints all ink without children or transforms.</param>
 internal sealed record ReaderTransitionSurface(
     Visual SnapshotSource,
     Image Snapshot,
@@ -23,7 +24,8 @@ internal sealed record ReaderTransitionSurface(
     Rectangle Front,
     Rectangle Edge,
     Panel BackdropSource,
-    Control? IncomingSheet = null);
+    Control? IncomingSheet = null,
+    Control? PageInk = null);
 
 /// <summary>
 /// Native playback of reader page-turn animations: a Retina-scaled
@@ -113,8 +115,8 @@ internal static class ReaderTransitionPlayer
         // only live reader content.
         Reset(surface);
         var scaling = ResolveCaptureScaling(surface.SnapshotSource);
-        using var backdrop = CaptureBackdrop(surface, scaling);
-        var snapshot = backdrop is null ? null : Capture(surface.SnapshotSource, backdrop, scaling);
+        var snapshot = CaptureOutgoing(surface, animation, scaling, out var paper);
+        using var backdrop = paper;
         if (snapshot is null)
         {
             Reset(surface);
@@ -124,7 +126,7 @@ internal static class ReaderTransitionPlayer
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Begin(surface, snapshot, backdrop!, animation, visualDirection);
+            Begin(surface, snapshot, backdrop, animation, visualDirection);
 
             // Keep the outgoing snapshot visible while the new content is
             // being composed/configured. Starting the clock before this task
@@ -168,15 +170,15 @@ internal static class ReaderTransitionPlayer
 
         Reset(surface);
         var scaling = ResolveCaptureScaling(surface.SnapshotSource);
-        using var backdrop = CaptureBackdrop(surface, scaling);
-        var snapshot = backdrop is null ? null : Capture(surface.SnapshotSource, backdrop, scaling);
+        var snapshot = CaptureOutgoing(surface, animation, scaling, out var paper);
+        using var backdrop = paper;
         if (snapshot is null)
         {
             Reset(surface);
             return null;
         }
 
-        Begin(surface, snapshot, backdrop!, animation, visualDirection);
+        Begin(surface, snapshot, backdrop, animation, visualDirection);
         DrawProgress(surface, animation, visualDirection, 0d);
         return new InteractiveTransitionSession(surface, snapshot, animation, visualDirection);
     }
@@ -912,7 +914,7 @@ internal static class ReaderTransitionPlayer
     private static void Begin(
         ReaderTransitionSurface surface,
         RenderTargetBitmap snapshot,
-        RenderTargetBitmap backdrop,
+        RenderTargetBitmap? backdrop,
         int animation,
         int visualDirection)
     {
@@ -939,7 +941,7 @@ internal static class ReaderTransitionPlayer
             // Fade repurposes the trail rectangle as a background-coloured
             // veil between the incoming page and the outgoing snapshot.
             Pin(surface.Trail, ZDimBetween);
-            surface.Trail.Fill = new ImageBrush(backdrop) { Stretch = Stretch.Fill };
+            surface.Trail.Fill = new ImageBrush(backdrop!) { Stretch = Stretch.Fill };
             surface.Trail.Width = width;
             surface.Trail.Height = height;
             surface.Trail.Opacity = 1;
@@ -1012,7 +1014,21 @@ internal static class ReaderTransitionPlayer
         return double.IsFinite(raw) ? Math.Clamp(raw, 1d, 4d) : 1d;
     }
 
-    internal static RenderTargetBitmap? CaptureBackdrop(ReaderTransitionSurface surface, double scaling)
+    private static RenderTargetBitmap? CaptureOutgoing(ReaderTransitionSurface surface, int animation,
+        double scaling, out RenderTargetBitmap? backdrop)
+    {
+        // Fade needs a standalone paper veil. Other iOS prose transitions
+        // can draw ink directly on the paper instead of allocating and
+        // copying two additional screen-sized Retina targets.
+        backdrop = null;
+        if (surface.PageInk is { IsVisible: true, Opacity: 1, RenderTransform: null } && animation != AnimationFade
+            && CaptureBackdrop(surface, scaling, includeContent: true) is { } combined) return combined;
+        backdrop = CaptureBackdrop(surface, scaling);
+        return backdrop is null ? null : Capture(surface.SnapshotSource, backdrop, scaling);
+    }
+
+    internal static RenderTargetBitmap? CaptureBackdrop(ReaderTransitionSurface surface, double scaling,
+        bool includeContent = false)
     {
         RenderTargetBitmap? bitmap = null;
         try
@@ -1031,8 +1047,20 @@ internal static class ReaderTransitionPlayer
                 // Sample the shared paper at the reader's actual offset so
                 // texture does not jump when an overlay appears or disappears.
                 using (context.PushTransform(Matrix.CreateScale(scaling, scaling)))
-                using (context.PushTransform(Matrix.CreateTranslation(-origin.X, -origin.Y)))
-                    context.FillRectangle(paper.Background ?? Brushes.White, new Rect(paper.Bounds.Size));
+                {
+                    using (context.PushTransform(Matrix.CreateTranslation(-origin.X, -origin.Y)))
+                        context.FillRectangle(paper.Background ?? Brushes.White, new Rect(paper.Bounds.Size));
+                    if (includeContent && surface.PageInk is { } ink)
+                    {
+                        // The iOS prose canvas draws every visible overlay
+                        // itself. Preserve the full sheet's top/safe-area insets.
+                        if (ink.TranslatePoint(default, surface.SnapshotSource) is not { } offset)
+                            throw new InvalidOperationException();
+                        using (context.PushTransform(Matrix.CreateTranslation(offset.X, offset.Y)))
+                        using (context.PushClip(new Rect(ink.Bounds.Size)))
+                            ink.Render(context);
+                    }
+                }
             }
             return bitmap;
         }

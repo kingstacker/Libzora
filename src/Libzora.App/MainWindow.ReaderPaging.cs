@@ -89,14 +89,14 @@ public partial class MainWindow
         }
     }
 
-    private async Task SaveReaderProgressAfterScrollAsync(int sequence)
+    private async Task SaveReaderProgressAfterScrollAsync(int sequence, bool userInitiated = true)
     {
         var token = _readerSession.GetTokenOr(CancellationToken.None);
         try
         {
             await Task.Delay(700, token);
             if (sequence != _readerProgressSaveSequence || (_readerDocument is null && !_readerIsPdf)) return;
-            await SaveReaderProgressAsync(token);
+            await SaveReaderProgressAsync(token, isUserNavigation: userInitiated);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -213,8 +213,9 @@ public partial class MainWindow
         if (direction == 0 || _readerIsPdf || _readerLayout.FlowMode != 0) return;
         if (_readerScrollPollRunning || _readerDocument is null) return;
         if (direction < 0 && _readerChapterIndex <= 0) return;
-        if (direction > 0 && _readerChapterIndex + 1 >= _readerDocument.Chapters.Count)
+        if (direction > 0 && ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) >= _readerDocument.Chapters.Count)
         {
+            if (!_readerTtsAutoNavigation) _readerWords?.FinishBook(CurrentReaderHost);
             TryShowReaderNextVolumePrompt();
             return;
         }
@@ -236,9 +237,18 @@ public partial class MainWindow
     private async Task MoveReaderChapterFromScrollAsync(int direction)
     {
         var resumeTtsAfterNavigation = CaptureReaderTtsForUserNavigation();
+        var resumeAutoScroll = direction > 0 && !_readerIsPdf && !IsReaderMangaMode
+            && CurrentReaderHost is NativeReaderHost { IsAutoScrolling: true };
         try
         {
-            await MoveReaderChapterAsync(direction);
+            await MoveReaderChapterCoreAsync(direction, startAtChapterTitle: false, positionAtStart: false, readingTurn: true);
+            if (resumeAutoScroll && !_readerIsPdf && !IsReaderMangaMode && _readerLayout.FlowMode == 0
+                && CurrentReaderHost is NativeReaderHost nextHost)
+            {
+                nextHost.CanContinueAutoScrollPastEnd = _readerDocument is not null && ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) < _readerDocument.Chapters.Count;
+                SetReaderAutoScrollHost(nextHost);
+                nextHost.SetAutoScroll(true);
+            }
         }
         finally
         {
@@ -579,37 +589,32 @@ public partial class MainWindow
             return;
         }
 
-        if (!chapterOnly
-            && host is NativeReaderHost { IsShowingCompanionSpread: true }
-            && _readerDocument is not null)
+        if (host is NativeReaderHost spreadHost && _readerDocument is not null
+            && _readerLayout is { MangaMode: true, TwoPageMode: true })
         {
-            if (direction > 0)
+            var chapter = spreadHost.AdjacentReadingChapter(_readerChapterIndex, direction);
+            if (chapter >= 0 && chapter < _readerDocument.Chapters.Count)
             {
-                if (_readerChapterIndex + 2 < _readerDocument.Chapters.Count)
-                {
-                    await MoveReaderChapterAsync(2);
-                    return;
-                }
+                if (direction < 0) HideReaderNextVolumePrompt();
+                await MoveReaderChapterAsync(direction);
+            }
+            else if (direction > 0)
+            {
                 ReaderStatusText.Text = T("已经是最后一页。");
                 TryShowReaderNextVolumePrompt();
-                return;
             }
-
-            if (direction < 0 && _readerChapterIndex > 0)
-            {
-                HideReaderNextVolumePrompt();
-                var step = _readerChapterIndex >= 2 ? -2 : -1;
-                await MoveReaderChapterAsync(step, positionAtStart: true);
-                return;
-            }
+            return;
         }
 
         if (direction > 0 && _readerDocument is not null)
         {
-            if (_readerChapterIndex < _readerDocument.Chapters.Count - 1)
-                await MoveReaderChapterAsync(1);
+            if (ResolveReadingReaderChapter(_readerChapterIndex + 1, 1) < _readerDocument.Chapters.Count)
+                await MoveReaderChapterCoreAsync(1, startAtChapterTitle: false, positionAtStart: false, readingTurn: true);
             else
+            {
+                if (!_readerTtsAutoNavigation) _readerWords?.FinishBook(host);
                 TryShowReaderNextVolumePrompt();
+            }
         }
         else if (direction < 0 && _readerChapterIndex > 0)
         {

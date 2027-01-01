@@ -133,6 +133,203 @@ public sealed class KindleDeviceIndexTests
         Assert.Null(KindleDeviceIndex.TryParse(payload));
     }
 
+    private static readonly KindleReadingBaseline Baseline = new(42, new string('A', 64), new string('B', 64), 2,
+        new DateTimeOffset(2026, 5, 1, 12, 0, 0, TimeSpan.Zero), 37.125);
+
+    private static KindleScanCacheEntry ScanEntry(string path = "book.azw3") => new()
+    {
+        DeviceIdentity = "private-hardware-id", RelativePath = path, Format = "azw3", Size = 321,
+        Sha256 = new string('c', 64), ModifiedAt = Baseline.LastSyncedAt, Title = "Book"
+    };
+
+    private static KindleBook Book(Guid id, string path = "documents/book.azw3") => new()
+    {
+        ReadingDeviceId = id, RelativePath = path, Format = "AZW3", Size = 321,
+        Sha256 = new string('C', 64), ModifiedAt = Baseline.LastSyncedAt.AddHours(8)
+    };
+
+    [Fact]
+    public void MetadataRebuildCarriesOnlyValidSameBookBaselinesAndNeverCopiesBookContent()
+    {
+        var entry = ScanEntry();
+        var (index, _) = KindleDeviceIndex.BuildUpdated(null, [entry], "documents");
+        Assert.DoesNotContain("ReadingSync", KindleDeviceIndex.Serialize(index));
+        var book = Book(Guid.Parse(index.DeviceId));
+        book.Title = "excerpt-private";
+        Assert.True(KindleDeviceIndex.TryApplyUpdates(index, "documents", [new(book, null, Baseline)]));
+        var json = KindleDeviceIndex.Serialize(index);
+        Assert.DoesNotContain("excerpt-private", json);
+        Assert.DoesNotContain("private-hardware-id", json);
+        using var tree = JsonDocument.Parse(json);
+        var fields = tree.RootElement.GetProperty("Entries")[0].GetProperty("ReadingSync");
+        Assert.Equal(["Edition", "KindlePosition", "LastSyncedAt", "LibzoraPositionFingerprint", "ProgressPercent", "SyncRevision"],
+            fields.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        var parsed = KindleDeviceIndex.TryParse(json)!;
+        var (same, changed) = KindleDeviceIndex.BuildUpdated(parsed, [entry], "documents");
+        Assert.False(changed);
+        Assert.Equal(Baseline, Assert.Single(same.Entries).ReadingSync);
+        entry.Title = "Retitled";
+        var (rebuilt, _) = KindleDeviceIndex.BuildUpdated(parsed, [entry], "documents");
+        Assert.Equal(Baseline, Assert.Single(rebuilt.Entries).ReadingSync);
+        var (partial, _) = KindleDeviceIndex.BuildUpdated(parsed, [], "documents", [book]);
+        Assert.Equal(Baseline, Assert.Single(partial.Entries).ReadingSync);
+        entry.Sha256 = new string('d', 64);
+        var (replaced, _) = KindleDeviceIndex.BuildUpdated(parsed, [entry], "documents");
+        Assert.Null(Assert.Single(replaced.Entries).ReadingSync);
+        book.Sha256 = entry.Sha256;
+        KindleDeviceIndex.ApplyReadingIndex(parsed, [book], "documents");
+        Assert.Null(book.ReadingSync);
+        Assert.Empty(KindleDeviceIndex.BuildUpdated(parsed, [], "documents", [book]).Document.Entries);
+        parsed.Version++;
+        var (unknown, _) = KindleDeviceIndex.BuildUpdated(parsed, [ScanEntry()], "documents");
+        Assert.Null(Assert.Single(unknown.Entries).ReadingSync);
+        Assert.NotEqual(parsed.DeviceId, unknown.DeviceId);
+    }
+
+    [Fact]
+    public void InvalidValuesAndStaleBatchesLeaveEveryEntryAlone()
+    {
+        var (index, _) = KindleDeviceIndex.BuildUpdated(null, [ScanEntry(), ScanEntry("second.azw3")], "documents");
+        var id = Guid.Parse(index.DeviceId);
+        var first = Book(id);
+        var second = Book(id, "second.azw3");
+        index.Entries[1].ReadingSync = Baseline;
+        var before = KindleDeviceIndex.Serialize(index);
+        foreach (var invalid in new[]
+        {
+            Baseline with { KindlePosition = -1 }, Baseline with { ProgressPercent = double.NaN },
+            Baseline with { ProgressPercent = 101 }, Baseline with { SyncRevision = 0 },
+            Baseline with { LastSyncedAt = default }, Baseline with { Edition = new string('b', 64) },
+            Baseline with { LibzoraPositionFingerprint = "private-quote" }
+        })
+            Assert.False(KindleDeviceIndex.TryApplyUpdates(index, "documents", [new(first, null, invalid)]));
+        foreach (var invalid in new KindleReadingIndexUpdate[]
+        {
+            new(second, null, Baseline), new(second, Baseline, Baseline), new(Book(Guid.NewGuid()), null, Baseline),
+            new(Book(id, "missing.azw3"), null, Baseline), new(Book(id, "BOOK.AZW3"), null, Baseline)
+        })
+            Assert.False(KindleDeviceIndex.TryApplyUpdates(index, "documents", [new(first, null, Baseline), invalid]));
+        Assert.Equal(before, KindleDeviceIndex.Serialize(index));
+    }
+
+    [Theory]
+    [InlineData(KindleTransport.Mtp, "documents/book.azw3")]
+    [InlineData(KindleTransport.Wpd, "book.azw3")]
+    public void PortableBatchCommitsOnceAndRejectsStaleOrMalformedRecords(KindleTransport transport, string path)
+    {
+        var device = new KindleDevice { Transport = transport };
+        var (index, _) = KindleDeviceIndex.BuildUpdated(null, [ScanEntry(), ScanEntry("second.azw3")], "documents");
+        var store = new PortableIndex(index);
+        var book = Book(Guid.Parse(index.DeviceId), path);
+        var second = Book(book.ReadingDeviceId, "second.azw3");
+        var other = Baseline with { KindlePosition = 20 };
+        Assert.True(store.SaveReading(device, [new(book, null, Baseline), new(second, null, other)], default));
+        Assert.Single(store.Files);
+        Assert.Equal(1, store.Commits);
+        Assert.False(store.SaveReading(device, [new(book, null, Baseline)], default));
+        var parsed = store.Read(default)!;
+        KindleDeviceIndex.ApplyReadingIndex(parsed, [book, second], "documents");
+        Assert.Equal(Baseline, book.ReadingSync);
+        Assert.Equal(other, second.ReadingSync);
+        store.SetText(KindleDeviceIndex.Serialize(parsed).Replace("\"KindlePosition\":42", "\"Unknown\":42"));
+        KindleDeviceIndex.ApplyReadingIndex(store.Read(default), [book, second], "documents");
+        Assert.Null(book.ReadingSync);
+        Assert.Equal(other, second.ReadingSync);
+        Assert.False(store.SaveReading(device, [new(book, null, Baseline)], default));
+        Assert.Equal(1, store.Commits);
+    }
+
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("duplicate")]
+    [InlineData("oversized")]
+    public void PortableCannotReplaceAnAmbiguousRootObject(string failure)
+    {
+        var (index, _) = KindleDeviceIndex.BuildUpdated(null, [ScanEntry()], "documents");
+        var book = Book(Guid.Parse(index.DeviceId));
+        var store = new PortableIndex(index) { Failure = failure };
+        if (failure == "duplicate") store.Files.Add(KindleDeviceIndex.FileName.ToUpperInvariant(), [1]);
+        var original = store.Files[KindleDeviceIndex.FileName];
+        Assert.False(store.SaveReading(new KindleDevice { Transport = KindleTransport.Wpd },
+            [new(book, null, Baseline)], default));
+        Assert.Same(original, store.Files[KindleDeviceIndex.FileName]);
+        Assert.Equal(0, store.Commits);
+    }
+
+    [Fact]
+    public void DelayedMetadataScanCannotEraseAnotherClientsBaseline()
+    {
+        var device = new KindleDevice { Transport = KindleTransport.Mtp };
+        var (index, _) = KindleDeviceIndex.BuildUpdated(null, [ScanEntry()], "documents");
+        var book = Book(Guid.Parse(index.DeviceId));
+        var store = new PortableIndex(index);
+        var observed = store.Read(default);
+        index.Entries[0].ReadingSync = Baseline;
+        store.SetText(KindleDeviceIndex.Serialize(index));
+        var enriched = ScanEntry();
+        enriched.Title = "Updated metadata";
+        store.FinishScan(device, observed, [enriched], [book], [book], default);
+        Assert.Equal(0, store.Commits);
+        Assert.Equal(Baseline, book.ReadingSync);
+        Assert.Equal(Baseline, Assert.Single(store.Read(default)!.Entries).ReadingSync);
+        Assert.Single(store.Files);
+    }
+
+    [Theory]
+    [InlineData("stale")]
+    [InlineData("corrupt")]
+    [InlineData("interrupted")]
+    public void PortableVerifiesStagingAndFinalBytesAndRecoversOriginal(string failure)
+    {
+        var device = new KindleDevice { Transport = KindleTransport.Wpd };
+        var (index, _) = KindleDeviceIndex.BuildUpdated(null, [ScanEntry()], "documents");
+        var book = Book(Guid.Parse(index.DeviceId));
+        var store = new PortableIndex(index) { Failure = failure };
+        var expected = store.Files[KindleDeviceIndex.FileName];
+        Assert.False(store.SaveReading(device, [new(book, null, Baseline)], default));
+        Assert.Single(store.Files);
+        if (failure == "stale")
+        {
+            Assert.Equal(0, store.Commits);
+            Assert.Equal("concurrent edit", Assert.Single(store.Read(default)!.Entries).Title);
+        }
+        else Assert.Equal(expected, store.Files[KindleDeviceIndex.FileName]);
+    }
+
+    private sealed class PortableIndex(KindleDeviceIndexDocument initial) : KindleDeviceIndex.Portable<string>
+    {
+        public string? Failure { get; init; }
+        public int Commits { get; private set; }
+        public Dictionary<string, byte[]> Files { get; } = new()
+        {
+            [KindleDeviceIndex.FileName] = System.Text.Encoding.UTF8.GetBytes(KindleDeviceIndex.Serialize(initial))
+        };
+
+        public void SetText(string text) => Files[KindleDeviceIndex.FileName] = System.Text.Encoding.UTF8.GetBytes(text);
+        protected override IEnumerable<Entry> Root(CancellationToken token) => Files.Select(pair =>
+            new Entry(pair.Key, pair.Key, pair.Key,
+                Failure == "oversized" ? KindleDeviceIndex.MaximumIndexBytes + 1 : pair.Value.Length, Failure == "folder"));
+        protected override void Delete(string file) => Files.Remove(file);
+        protected override void Download(string file, string destination, CancellationToken token) =>
+            File.WriteAllBytes(destination, Files[file]);
+
+        protected override void Upload(string source, string name, CancellationToken token)
+        {
+            var bytes = File.ReadAllBytes(source);
+            if (name != KindleDeviceIndex.FileName && Failure == "stale")
+            {
+                initial.Entries[0].Title = "concurrent edit";
+                SetText(KindleDeviceIndex.Serialize(initial));
+            }
+            if (name == KindleDeviceIndex.FileName && ++Commits == 1)
+            {
+                if (Failure == "interrupted") throw new IOException();
+                if (Failure == "corrupt") bytes[0] = 0;
+            }
+            Files.Add(name, bytes);
+        }
+    }
+
     [Fact]
     public void ProfileHelpersExposeRootIndexAndDirectorySkippingRules()
     {

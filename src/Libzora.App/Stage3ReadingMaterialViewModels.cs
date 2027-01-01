@@ -303,7 +303,7 @@ public sealed class Stage3ReadingMaterialViewModel : ObservableObject, IDisposab
         ? (ReaderBookmarkPolicy.FormatDisplayQuote(Quote) is { Length: > 0 } formatted
             ? formatted
             : UiText.Get("当前阅读位置"))
-        : string.IsNullOrWhiteSpace(Quote) ? UiText.Get("无划线内容") : UiText.Get("“{0}”", Quote);
+        : string.IsNullOrWhiteSpace(Quote) ? UiText.Get("无划线内容") : UiText.Get("“{0}”", ReaderAnnotation.FormatDisplayQuote(Quote));
     public bool IsBookmark => Kind == ReadingMaterialKind.Bookmark;
     public bool IsNotBookmark => !IsBookmark;
     public string BookmarkMetaLabel => IsBookmark
@@ -316,7 +316,7 @@ public sealed class Stage3ReadingMaterialViewModel : ObservableObject, IDisposab
         : UiText.Get("章节：{0}", ChapterLabel);
     public string SelectedContentLabel => IsBookReflection
         ? string.Empty
-        : string.IsNullOrWhiteSpace(Quote) ? UiText.Get("选中内容：无") : UiText.Get("选中内容：{0}", Quote);
+        : string.IsNullOrWhiteSpace(Quote) ? UiText.Get("选中内容：无") : UiText.Get("选中内容：{0}", ReaderAnnotation.FormatDisplayQuote(Quote));
     public bool IsNotBookReflection => !IsBookReflection;
     public string ReflectionMarkdown => IsBookReflection
         ? BookReflectionEditorSurface.NormalizeMarkdown(Note)

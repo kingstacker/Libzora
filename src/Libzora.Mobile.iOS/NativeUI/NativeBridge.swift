@@ -7,6 +7,11 @@ public typealias ManagedRequest = @convention(c) (Int64, UnsafePointer<CChar>?) 
 
 struct NativeFailure: LocalizedError {
     let message: String
+    let code: String?
+    let retryAfterSeconds: Int?
+    init(message: String, code: String? = nil, retryAfterSeconds: Int? = nil) {
+        self.message = message; self.code = code; self.retryAfterSeconds = retryAfterSeconds
+    }
     var errorDescription: String? { message }
 }
 
@@ -14,6 +19,8 @@ private struct Reply<Value: Decodable>: Decodable {
     let ok: Bool
     let result: Value?
     let error: String?
+    let errorCode: String?
+    let retryAfterSeconds: Int?
 }
 
 struct Done: Decodable {}
@@ -31,6 +38,8 @@ struct MobilePreferences: Codable, Equatable {
     var stackBookSeries = true
     var previewTxtImport: Bool? = false
     var precacheOnImport: Bool? = true
+    /// 0 = Smart, 1 = Compact, 2 = Performance. Older snapshots omit this field.
+    var readerCacheMode: Int? = 0
     var manualBookReadingStatuses: [String: Int]?
     var collectionsView = false
     var pdfZoom = 1.0
@@ -41,22 +50,41 @@ struct MobilePreferences: Codable, Equatable {
     var mangaDirection = 0
     var mangaAutoCrop = false
     var mangaBlackBackground = false
+    var mangaCoverAlone = false
+    var mangaSmartSpread = true
+    var mangaSpreadOffset = false
+    var mangaTwoPageInLandscape = false
+    var mangaFitMode = 0
+    var mangaImageGap = 0
+    var mangaContrast = 100
+    var mangaSharpness = 0
+    var mangaAutoScrollSpeed = 40
+    var mangaZoom = 1.0
     var sort = 0
     var readerTheme = 0
     var readerThemeFollowsAppearance = true
     var readerFontScale = 1.35
     var readerFontFamily = "京华老宋体"
     var readerLatinFontFamily = "auto"
+    var readerTypographyMode = 0
+    var readerSpacingPreset = 1
+    var readerLineHeightManual = false
+    var readerParagraphSpacingManual = false
+    var readerBodyPaddingManual = false
     var readerLineHeight = 1.75
-    var readerParagraphSpacing = 0.0
+    var readerParagraphSpacing = 0.5
     var readerBodyPadding = 24.0
+    var readerPageTabMode = 0
     var readerParagraphIndent = false
+    var readerAutomaticIndent: Bool? = true
+    var readerAutomaticDirection: Bool? = true
     var readerHyphenation = true
     var readerAlignLeft = false
     var readerCjkLatinSpacing = true
     var readerAvoidWidowsAndOrphans = false
     var readerVerticalWriting = false
     var readerFlowMode = 1
+    var readerAutoScrollSpeed: Int? = 40
     var readerTwoPageInLandscape = true
     var readerPageAnimation = 3
     var readerProgressDisplay = 0
@@ -102,6 +130,7 @@ struct LibrarySnapshot: Decodable {
     let collections: [LibraryFolder]
     let preferences: MobilePreferences
     let continueBookId: String?
+    let canRemoveICloudDownload: Bool?
 }
 
 struct NativePromptChoice: Decodable {
@@ -122,6 +151,12 @@ struct ReaderSnapshot: Decodable, Equatable {
     var ready = false
     var chromeVisible = false
     var isPdf = false
+    var pdfPage: Int?
+    var pdfPageCount: Int?
+    var pdfBack: Bool?
+    var pdfForward: Bool?
+    var verticalWriting: Bool?
+    var placingPageNote: Bool?
     var title = ""
     var chapter = ""
     var position = ""
@@ -141,8 +176,15 @@ struct ReaderSnapshot: Decodable, Equatable {
     var navigationRevision: Int64?
     var isManga = false
     var isMangaVerticalScroll = false
+    var isMangaAutoScrolling = false
+    var isAutoScrolling: Bool?
     var presentationFrameReady = false
     var presentationFrameRevision: Int64 = 0
+    var isDownloading: Bool?
+    var loadingMessage: String?
+    var downloadProgress: Double?
+    var downloadCompletedBytes: Int64?
+    var downloadTotalBytes: Int64?
 }
 
 struct ReaderFootnoteAnchor: Decodable, Equatable {
@@ -165,84 +207,10 @@ struct ReaderFootnote: Decodable, Equatable, Identifiable {
     let canJump: Bool
     let anchor: ReaderFootnoteAnchor
     let error: String?
-}
+    let mediaKind: String?
+    let mediaPath: String?
 
-private struct NativeEvent: Decodable {
-    let type: String
-    let message: String?
-    let reader: ReaderSnapshot?
-    let prompt: NativePrompt?
-    let preferences: MobilePreferences?
-    let language: String?
-    let id: Int64?
-    let dialog: ReaderDialog?
-    let media: ReaderMedia?
-    let footnote: ReaderFootnote?
-    let search: ReaderSearchBatch?
-    let txtImport: TxtReview?
-    let busy: Bool?
-    let channel: String?
-    let sessionId: String?
-    let text: String?
-    let reasoning: String?
-    let status: String?
-    let sources: [AiSource]?
-    let enabled: Bool?
-    let bookId: String?
-    let tab: Int?
-}
-
-/// Reader state changes on page turns and speech progress. Only the reader
-/// observes it, so the library tabs below are not re-rendered.
-@MainActor
-final class NativeReaderSession: ObservableObject {
-    @Published var state = ReaderSnapshot()
-    @Published var dialog: ReaderDialog?
-    @Published var media: ReaderMedia?
-    @Published var footnote: ReaderFootnote?
-    @Published var searchBatch: ReaderSearchBatch?
-    /// Delivers every progressive search batch synchronously on the main actor
-    /// so back-to-back incremental deltas are never coalesced away.
-    let searchBatches = PassthroughSubject<ReaderSearchBatch, Never>()
-    private var aiChats: [String: NativeAiChatModel] = [:]
-    var appearanceSessionId = ""
-    /// Monotonic per reading session. SwiftUI may recreate the reader view
-    /// (resetting @State) while the renderer keeps the last revision, so an
-    /// older-looking counter would make the renderer ignore appearance changes.
-    var appearanceRevision = 0
-    var appearanceColorScheme: ColorScheme?
-
-    func aiChat(for bookId: String) -> NativeAiChatModel {
-        if let existing = aiChats[bookId] { return existing }
-        let created = NativeAiChatModel(bookId: bookId)
-        aiChats[bookId] = created
-        return created
-    }
-
-    func receiveAiStream(
-        sessionId: String,
-        text: String,
-        reasoning: String,
-        status: String,
-        sources: [AiSource]
-    ) {
-        for chat in aiChats.values where chat.activeStreamId == sessionId {
-            chat.applyStreamUpdate(text: text, reasoning: reasoning, status: status, sources: sources)
-        }
-    }
-
-    func reset() {
-        state = ReaderSnapshot()
-        dialog = nil
-        media = nil
-        footnote = nil
-        searchBatch = nil
-        for chat in aiChats.values { chat.cancelAndDispose() }
-        aiChats.removeAll()
-        appearanceSessionId = ""
-        appearanceRevision = 0
-        appearanceColorScheme = nil
-    }
+    var isMedia: Bool { mediaKind == "image" || mediaKind == "table" }
 }
 
 @MainActor
@@ -250,7 +218,7 @@ final class NativeStore: ObservableObject {
     let handler: ManagedRequest
     let readerController: UIViewController
     /// Shown during cold launch (into library, restored reader, or widget target)
-    /// so the Libzora icon page stays visible until the destination slides in.
+    /// so the Libzora icon page stays visible until its in-place fade out.
     @Published var launchBrandActive = true
     @Published var openingBookTransition: NativeBookOpenTransition?
     @Published var openingBookReadyId: UUID?
@@ -277,12 +245,12 @@ final class NativeStore: ObservableObject {
     weak var rootViewController: UIViewController?
     var launchBrandOverlay: UIView?
     var widgetEntrySnapshotCover: UIView?
-    var launchBrandStartedNs: UInt64?
     var pendingWidgetReaderSnapshot: UIImage?
     @Published var closingReader = false
     @Published var readerChromeVisible = false
     @Published var readerCloseRevision = 0
     @Published var readingMaterialsRevision = 0
+    @Published var syncDataRevision = 0
     var openingReaderBookId: String?
     var openingReaderGeneration: Int?
     var queuedReaderOpen = NativeReaderOpenQueue<NativeReaderOpenRequest>()
@@ -296,13 +264,21 @@ final class NativeStore: ObservableObject {
     @Published var folders: [LibraryFolder] = []
     @Published private(set) var preparingLibrary = true
     @Published private(set) var onboardingConfirmed = false
-    var canOpenReader: Bool {
-        var debugBypass = false
+    // This only governs automatic refreshes for upgraded offline installations.
+    // It is not reachability or an iOS permission; explicit actions use the system.
+    @Published private(set) var automaticServicesEnabled = false
+    var canRefreshAutomatically: Bool { automaticServicesEnabled && onboardingConfirmed }
+    private var bypassWelcome: Bool {
 #if DEBUG
-        debugBypass = ProcessInfo.processInfo.arguments.contains("--libzora-skip-onboarding")
+        return ProcessInfo.processInfo.arguments.contains("--libzora-skip-onboarding")
+#else
+        return false
 #endif
-        return NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: onboardingConfirmed, debugBypass: debugBypass)
     }
+    var canOpenReader: Bool {
+        NativeOnboardingPolicy.canOpenReader(confirmedAcceptance: onboardingConfirmed, debugBypass: bypassWelcome)
+    }
+    @Published private(set) var canRemoveICloudDownload = false
     @Published private(set) var libraryLoaded = false
     @Published private(set) var libraryLoadError: String?
     /// Isolated from `NativeStore.objectWillChange` so scroll-driven palette
@@ -332,18 +308,67 @@ final class NativeStore: ObservableObject {
     /// Hides the shelf until the launch restore either presents its book or
     /// proves there is nothing to restore, so the library never flashes first.
     @Published var restoringReader = false
-    @Published var developerMode = false
-    @Published var syncEntitlementsEnforced = false
-    @Published var account: AccountStatus?
+    let syncPurchase = NativeSyncPurchase()
+    let cloudPurchase = NativeCloudPurchase()
+    let membershipReads = NativeAccountMembershipReads()
+    @Published private(set) var serverMaintenance = false
+    @Published var syncPurchaseEnabled = false {
+        didSet { syncPurchase.bind(self) }
+    }
+    @Published var internationalAccountAvailable = true
+    @Published var accountAvatar: NativeAccountAvatarSnapshot?
+    @Published var account: AccountStatus? {
+        didSet {
+            accountRevision += 1
+            if oldValue?.scope != account?.scope || account?.requiresDataRestart == true {
+                syncRun = nil
+                bookTransferProgress.removeAll()
+                syncHistory.removeAll()
+                syncSettingsCache = nil
+                syncRefreshTask?.cancel()
+            }
+            if let accountAvatar, accountAvatar.scope != accountAvatarScope { self.accountAvatar = nil }
+            syncPurchase.bind(self)
+            cloudPurchase.bind(self)
+            accountDidChange(from: oldValue)
+        }
+    }
+
+    func isAccountAvailable(for region: Int) -> Bool {
+        NativeAccountRegionPolicy.isAccountAvailable(
+            region: region,
+            internationalAvailable: internationalAccountAvailable
+        )
+    }
+
+    func isRegistrationAvailable(for region: Int) -> Bool {
+        NativeAccountRegionPolicy.isRegistrationAvailable(
+            region: region,
+            internationalAvailable: internationalAccountAvailable
+        )
+    }
+    var accountRevision = 0
+    @Published var accountDevicesRevision = 0
+    func updateMembershipPresentation(_ scope: NativeAccountScope, discardCurrent: Bool = true) {
+        guard account?.scope == scope, account?.requiresDataRestart == false else { return }
+        membershipReads.refresh(scope, discardCurrent: discardCurrent)
+    }
+    @Published var syncAccessRevision = 0
+    @Published var memberPerksUnlocked = false
+    var accountRefreshTask: Task<Void, Never>?
+    var syncRefreshTask: Task<Void, Never>?
+    var pendingAppleWrite: (scope: NativeAccountScope, id: String)?
+    var pendingAppleRevocation = false
+    var appleCredentialCheckTask: Task<Void, Never>?
     let session = NativeReaderSession()
     @Published var prompt: NativePrompt?
-    @Published var toast: String?
+    @Published var toast: NativeToastMessage?
     @Published var failure: String? {
         didSet { if let failure { NativeAlerts.error(failure) { [weak self] in self?.failure = nil } } }
     }
     @Published var restartRequired = false
-    @Published var dataBusy = false
-    @Published var busyMessage = ""
+    @Published private(set) var dataProgress: NativeDataProgress?
+    var dataBusy: Bool { dataProgress != nil }
     @Published var txtReview: TxtReview?
     var txtPresentationActive = false
     private var nextTxtReview: TxtReview?
@@ -359,7 +384,12 @@ final class NativeStore: ObservableObject {
         openQueuedReaderIfNeeded()
         restorePendingReaderIfNeeded()
     }
-    @Published var syncStatus = ""
+    @Published var syncRun: NativeSyncRun?
+    @Published var syncHistory: [NativeSyncHistoryEntry] = []
+    @Published var bookTransferProgress: [String: NativeBookTransferProgress] = [:]
+    let cloudResetProgress = PassthroughSubject<(channel: UUID, stage: NativeCloudResetProgress.Stage), Never>()
+    let fontDownloadProgress = PassthroughSubject<(channel: String, progress: Double), Never>()
+    var syncSettingsCache: NativeSyncSettingsCache?
     @Published var requestedTab: Int?
     static let lastReaderKey = "libzora.reader.lastBookId"
     var pendingReaderRestore: String?
@@ -385,16 +415,27 @@ final class NativeStore: ObservableObject {
     var pendingBookRefreshTask: Task<Void, Never>?
     private var launchStarted = false
     private var libraryChangedDuringLaunch = false
+    private var appleRevokedCancellable: AnyCancellable?
+    private var membershipResumeCancellable: AnyCancellable?
+    var membershipForeground = NativeMembershipForeground(
+        uiKitIsBackground: UIApplication.shared.applicationState == .background)
 
     init(handler: @escaping ManagedRequest, readerController: UIViewController) {
         self.handler = handler
         self.readerController = readerController
+        projectCompanionNames()
         let savedReader = ProcessInfo.processInfo.arguments.contains("--libzora-disable-restore")
             ? nil : UserDefaults.standard.string(forKey: Self.lastReaderKey)
         launchBrandActive = true
-        launchBrandStartedNs = DispatchTime.now().uptimeNanoseconds
         pendingReaderRestore = savedReader
         restoringReader = savedReader != nil
+        appleRevokedCancellable = observeAppleCredentials()
+        membershipResumeCancellable = observeMembershipResumption()
+        refreshAccountForCredentialCheck()
+        Task { [weak self] in
+            guard let self else { return }
+            let _: Bool? = try? await self.request("membership.perks")
+        }
 #if DEBUG
         // XCTest.open(URL) can omit launch arguments. This isolated fixture
         // hook enters the same widget pipeline before the first library load.
@@ -412,7 +453,11 @@ final class NativeStore: ObservableObject {
         // SwiftUI starts locale-dependent tasks as soon as the optimistic
         // selection changes. Wait until managed preferences have caught up.
         // The save command itself and its library refresh must never wait here.
-        if Self.localizedCommands.contains(command) {
+        // A queued comic edit belongs to the current file. Finish it before the
+        // managed reader is detached or replaced, including widget-driven opens.
+        let switchingComic = (command == "reader.close" || command == "reader.open")
+            && preferenceEdits.changes.keys.contains(where: { $0.hasPrefix("manga") })
+        if Self.localizedCommands.contains(command) || switchingComic {
             while let saving = preferenceSaveTask {
                 await saving.value
                 try Task.checkCancellation()
@@ -420,6 +465,12 @@ final class NativeStore: ObservableObject {
         }
 #if DEBUG
         let testArguments = ProcessInfo.processInfo.arguments
+        if let fixture = try NativeSpeechCachePreview.reply(command, args) {
+            guard let value = fixture as? Value else {
+                throw NativeFailure(message: "Unexpected offline cache preview reply type")
+            }
+            return value
+        }
         if command == "reflection.get", args["editor"] as? Bool == true,
            testArguments.contains("--libzora-test-editor-load-failure"), !reflectionLoadFailureInjected {
             reflectionLoadFailureInjected = true
@@ -444,7 +495,7 @@ final class NativeStore: ObservableObject {
                     do {
                         let reply = try JSONDecoder().decode(Reply<Value>.self, from: data)
                         if reply.ok, let value = reply.result { continuation.resume(returning: value) }
-                        else { continuation.resume(throwing: NativeFailure(message: reply.error ?? L("操作失败"))) }
+                        else { continuation.resume(throwing: NativeFailure(message: reply.error ?? L("操作失败"), code: reply.errorCode, retryAfterSeconds: reply.retryAfterSeconds)) }
                     } catch { continuation.resume(throwing: error) }
                 }
                 if Task.isCancelled { cancel(id); return }
@@ -490,9 +541,32 @@ final class NativeStore: ObservableObject {
             // An older save may still be returning while the user makes a
             // newer choice. Its locale must not undo the optimistic selection.
             if preferenceWrites == 0, let language = event.language { applyUiLanguage(language) }
-        case "developer": developerMode = event.enabled ?? false
-        case "syncEntitlements": syncEntitlementsEnforced = event.enabled ?? false
+        case "automaticServices":
+            automaticServicesEnabled = event.enabled == true
+            syncPurchase.bind(self)
+            cloudPurchase.bind(self)
+            if canRefreshAutomatically { validateAppleCredential() }
+        case "maintenance":
+            serverMaintenance = event.enabled == true
+            showToast(event.message ?? "", success: !serverMaintenance)
+            if !serverMaintenance && canRefreshAutomatically {
+                syncPurchase.resumeDelivery()
+                cloudPurchase.resumeDelivery()
+            }
+        case "syncPurchase": syncPurchaseEnabled = event.enabled ?? false
+        case "accountAvailability":
+            if let international = event.international { internationalAccountAvailable = international }
+        case "cloudResetProgress":
+            if let channel = event.channel.flatMap(UUID.init(uuidString:)),
+               let stage = event.status.flatMap(NativeCloudResetProgress.Stage.init(rawValue:)) {
+                cloudResetProgress.send((channel, stage))
+            }
+        case "fontDownloadProgress":
+            if let channel = event.channel, let progress = event.progress {
+                fontDownloadProgress.send((channel, progress))
+            }
         case "readingMaterialsChanged": readingMaterialsRevision += 1
+        case "syncDataChanged": syncDataRevision += 1
         case "libraryChanged":
             // Keep a single owner for the first snapshot. A sync notification
             // must not supersede it and release the splash before data arrives.
@@ -500,6 +574,8 @@ final class NativeStore: ObservableObject {
             else { perform { try await self.refreshLibrary() } }
         case "confirm": if let prompt = event.prompt { self.prompt = prompt; NativeAlerts.confirm(prompt, store: self) }
         case "confirmDismissed": if let id = event.id { NativeAlerts.dismissPrompt(id); if prompt?.id == id { prompt = nil } }
+        case "readerCurrentPageTabs": session.pageTabs.currentIDs = Set(event.currentPageTabIds ?? [])
+        case "readerPageTabs": session.pageTabs.update(event.pageTabs ?? [])
         case "readerDialog": session.dialog = event.dialog
         case "readerMedia": session.media = event.media
         case "readerFootnote":
@@ -516,10 +592,11 @@ final class NativeStore: ObservableObject {
             if txtReview?.id == event.id { txtReview = nil }
             if nextTxtReview?.id == event.id { nextTxtReview = nil }
         case "dataBusy":
-            dataBusy = event.busy ?? false
-            busyMessage = event.message ?? ""
+            dataProgress = NativeDataProgress(event)
             launchBrandOverlay?.isHidden = dataBusy
-        case "status": if event.channel == "sync" { syncStatus = event.message ?? "" }
+        case "syncRun": applySyncRun(event)
+        case "syncProgress": applySyncProgress(event)
+        case "bookSyncProgress": applyBookSyncProgress(event)
         case "aiText":
             if let id = event.sessionId {
                 session.receiveAiStream(
@@ -530,10 +607,36 @@ final class NativeStore: ObservableObject {
                     sources: event.sources ?? [])
             }
         case "restart":
+            syncRun = nil
+            syncHistory.removeAll()
+            bookTransferProgress.removeAll()
+            syncSettingsCache = nil
+            memberPerksUnlocked = false
             restartRequired = true
             dismissLaunchBrandCover()
-        case "toast": showToast(event.message ?? "")
-        case "accountInvalidated": account = nil
+        case "toast": showToast(event.message ?? "", success: event.status == "success")
+        case "accountChanged":
+            if let updated = event.account, (updated.sessionGeneration ?? 0) >= (account?.sessionGeneration ?? 0) {
+                account = updated
+            }
+        case "memberPerks": memberPerksUnlocked = event.enabled ?? false
+        case "syncAccessChanged":
+            syncSettingsCache = nil
+            syncAccessRevision += 1
+        case "accountDevicesChanged":
+            syncSettingsCache = nil
+            accountDevicesRevision += 1
+        case "appleCredential":
+            if let identifier = event.appleUserIdentifier, let updated = event.account {
+                rememberAppleCredentialIdentifier(identifier, for: updated)
+            }
+        case "accountInvalidated":
+            memberPerksUnlocked = false
+            // Legacy/fixture events still preserve the selected region and endpoint.
+            account = event.account ?? account.map {
+                AccountStatus(serverUrl: $0.serverUrl, user: nil, expiresAt: nil, isLoggedIn: false,
+                              region: $0.region, requiresDataRestart: $0.requiresDataRestart)
+            }
         case "openBook", "openWidgetBook":
             if let id = event.bookId {
                 openRequestedBook(id, source: event.type == "openWidgetBook" ? .widget : .external)
@@ -550,14 +653,19 @@ final class NativeStore: ObservableObject {
     }
 
     /// The root owns startup, rather than waiting for a tab's onAppear. Cold
-    /// launch keeps the Libzora icon page visible while the shelf loads, then
-    /// slides left into the main interface or directly into the restored book
-    /// (or widget target) without flashing the library.
+    /// launch keeps the Libzora icon page visible until the first destination
+    /// is ready, then fades it out over that destination without moving it.
     func prepareLaunch(viewport: CGSize) async {
         guard !launchStarted else { return }
         launchStarted = true
         keepLaunchBrandOverlayOnTop()
         do {
+#if DEBUG
+            if Bundle.main.bundleIdentifier == "com.kingstacker.libzora.readerfootnotepreview",
+               ProcessInfo.processInfo.arguments.contains("--libzora-test-launch-library-failure") {
+                throw NativeFailure(message: L("操作失败"))
+            }
+#endif
             try await refreshLibrary(timeoutNanoseconds: 30_000_000_000)
             try Task.checkCancellation()
         } catch {
@@ -566,12 +674,6 @@ final class NativeStore: ObservableObject {
             }
         }
         let snapshotBooks = library
-        let snapshotFolders = folders
-        let snapshotPreferences = preferences
-        let snapshotContinueBookId = continueBookId
-        if libraryLoaded {
-            startInitialAmbientPreparation(viewport: viewport)
-        }
         let canRestoreBook = canOpenReader
             && libraryLoaded
             && pendingOpenBookId == nil
@@ -579,35 +681,47 @@ final class NativeStore: ObservableObject {
             && txtReview == nil
             && !txtPresentationActive
             && pendingReaderRestore.flatMap { id in snapshotBooks.first(where: { $0.id == id }) } != nil
-        if libraryLoaded && !snapshotBooks.isEmpty && pendingOpenBookId == nil && !canRestoreBook {
-            Task {
-                await NativeCoverCache.prepareLibrary(
-                    books: snapshotBooks,
-                    folders: snapshotFolders,
-                    preferences: snapshotPreferences,
-                    continueBookId: snapshotContinueBookId,
-                    viewport: viewport)
+        let destination = NativeWidgetNavigationPolicy.launchDestination(
+            libraryLoaded: libraryLoaded, cancelled: Task.isCancelled, requestedTab: requestedTab,
+            hasReader: canRestoreBook || (canOpenReader && pendingOpenBookId != nil)
+        )
+        if destination == .retry {
+            // Do not strand a widget under its cover. Keep the pending target
+            // through Retry; only a fresh snapshot can resolve it.
+            preparingLibrary = false
+            dismissLaunchBrandCover()
+            releaseLaunchRestore()
+        } else if destination == .shelf {
+            // The palette is decorative. Its worker can finish after the first
+            // usable frame, and must not hold an explicit widget link hostage.
+            startInitialAmbientPreparation(viewport: viewport)
+            if !snapshotBooks.isEmpty {
+                let snapshotFolders = folders
+                let snapshotPreferences = preferences
+                let snapshotContinueBookId = continueBookId
+                Task {
+                    await NativeCoverCache.prepareLibrary(
+                        books: snapshotBooks,
+                        folders: snapshotFolders,
+                        preferences: snapshotPreferences,
+                        continueBookId: snapshotContinueBookId,
+                        viewport: viewport)
+                }
             }
-        }
-        let enteringMainUi = !canRestoreBook
-            && requestedTab == nil
-            && (!canOpenReader || pendingOpenBookId == nil)
-        if enteringMainUi {
-            await waitForMinimumLaunchBrandHold()
-            await waitForInitialAmbientColorsIfNeeded()
-        }
-        let stillEnteringMainUi = !Task.isCancelled
-            && !canRestoreBook
-            && requestedTab == nil
-            && (!canOpenReader || pendingOpenBookId == nil)
-        if stillEnteringMainUi {
             if libraryLoaded && !snapshotBooks.isEmpty,
                let restoreId = pendingReaderRestore,
                !snapshotBooks.contains(where: { $0.id == restoreId }) {
                 pendingReaderRestore = nil
                 UserDefaults.standard.removeObject(forKey: Self.lastReaderKey)
             }
-            let handoff = createLaunchBrandSlideTransition()
+            let handoff = createLaunchBrandFadeTransition()
+            // A widget link arriving mid-fade can finish this cover before
+            // capturing its own (now warm) starting page.
+            activeWidgetTabTransition = handoff
+            defer {
+                handoff?.finish()
+                if activeWidgetTabTransition === handoff { activeWidgetTabTransition = nil }
+            }
             dismissLaunchBrandCover()
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -619,21 +733,12 @@ final class NativeStore: ObservableObject {
             if Task.isCancelled {
                 handoff?.finish()
             } else {
-                await handoff?.show(
-                    navigationWindow?.rootViewController?.view,
-                    animation: .slide,
-                    duration: NativeBookOpenTransitionPolicy.pageTransitionDuration
-                )
+                await handoff?.revealLiveDestination(duration: NativeWidgetNavigationPolicy.launchTransitionDuration)
             }
         } else {
             preparingLibrary = false
-            if libraryLoaded && !Task.isCancelled {
-                openPendingReaderIfNeeded()
-                restorePendingReaderIfNeeded()
-            } else if pendingOpenBookId == nil && requestedTab == nil {
-                dismissLaunchBrandCover()
-                releaseLaunchRestore()
-            }
+            openPendingReaderIfNeeded()
+            restorePendingReaderIfNeeded()
         }
         if libraryChangedDuringLaunch {
             libraryChangedDuringLaunch = false
@@ -657,7 +762,12 @@ final class NativeStore: ObservableObject {
         guard refreshRevision == libraryRefreshRevision else { return }
         // Every assignment re-renders all tabs, even with an equal value.
         if library != value.books { library = value.books }
+        if syncRun?.running == false, syncRun?.uploadedBookIDs.isEmpty == false {
+            syncRun?.uploadedBookIDs.removeAll()
+        }
         if folders != value.collections { folders = value.collections }
+        let removalAllowed = value.canRemoveICloudDownload == true
+        if canRemoveICloudDownload != removalAllowed { canRemoveICloudDownload = removalAllowed }
         if revision == preferenceRevision && preferenceWrites == 0 { receivePreferences(value.preferences) }
         appliedLibraryRevision = refreshRevision
         if continueBookId != value.continueBookId { continueBookId = value.continueBookId }
@@ -694,7 +804,11 @@ final class NativeStore: ObservableObject {
         let accepted = preferenceEdits.confirmed.onboardingAccepted
         guard accepted != onboardingConfirmed else { return }
         onboardingConfirmed = accepted
+        // Local snapshots and the confirmed preferences can arrive in either order.
+        syncPurchase.bind(self)
+        cloudPurchase.bind(self)
         if accepted {
+            validateAppleCredential()
             openPendingReaderIfNeeded()
             openQueuedReaderIfNeeded()
             restorePendingReaderIfNeeded()
@@ -705,7 +819,6 @@ final class NativeStore: ObservableObject {
     /// reader reflow complete asynchronously; older replies cannot undo a tap.
     func setPreferences(_ value: MobilePreferences) {
         guard value != preferences else { return }
-        let previous = preferences
         do { try preferenceEdits.select(value) }
         catch { failure = error.localizedDescription; return }
         let revision = preferenceRevision
@@ -725,16 +838,16 @@ final class NativeStore: ObservableObject {
             do {
                 // Send only user-edited fields; renderer-owned changes such as
                 // PDF pinch zoom must not be overwritten by a stale native copy.
+                let hadBadges = self.preferenceEdits.confirmed.showBookSyncStatus
                 let saved: MobilePreferences = try await self.request("preferences.save", ["preferences": self.preferenceEdits.changes])
                 try self.preferenceEdits.saved(saved, revision: revision)
                 self.preferences = self.preferenceEdits.value
                 self.updateOnboardingConfirmation()
-                if self.preferenceRevision == revision {
-                    // A second setting may have superseded the request that enabled badges.
-                    if saved.showBookSyncStatus || previous.showBookSyncStatus {
-                        do { try await self.refreshLibrary() }
-                        catch { if !Task.isCancelled { self.failure = error.localizedDescription } }
-                    }
+                // A newer tap may already be pending. Compare confirmed snapshots so
+                // a badge toggle still refreshes once, even if that tap edits typography.
+                if saved.showBookSyncStatus != hadBadges {
+                    do { try await self.refreshLibrary() }
+                    catch { if !Task.isCancelled { self.failure = error.localizedDescription } }
                 }
             } catch {
                 self.preferenceEdits.failed(revision: revision)
@@ -768,14 +881,17 @@ final class NativeStore: ObservableObject {
 
     func command(_ command: String, _ args: [String: Any] = [:], message: String? = nil) async throws {
         let _: Done = try await request(command, args)
-        if let message { showToast(message) }
+        if let message { showToast(message, success: true) }
     }
 
-    func showToast(_ text: String) {
+    func showToast(_ text: String, success: Bool = false) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         toastTask?.cancel()
-        toast = text
+        toast = NativeToastMessage(text: text, success: success)
+        let voiceOver = UIAccessibility.isVoiceOverRunning
+        if voiceOver { UIAccessibility.post(notification: .announcement, argument: text) }
         toastTask = Task {
-            do { try await Task.sleep(nanoseconds: 3_000_000_000) }
+            do { try await Task.sleep(nanoseconds: voiceOver ? 6_000_000_000 : 3_000_000_000) }
             catch { return }
             toast = nil
         }

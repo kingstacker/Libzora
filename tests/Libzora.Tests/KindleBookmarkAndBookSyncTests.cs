@@ -150,6 +150,21 @@ public sealed partial class KindleBookmarkAndBookSyncTests
         finally { TestHelpers.TryDelete(root); }
     }
 
+    [Theory]
+    [InlineData("kfx")]
+    [InlineData("azw")]
+    [InlineData("prc")]
+    [InlineData("txt")]
+    public void KindlePreviewRequiresAnActualSendCandidate(string format)
+    {
+        var book = new Book { Id = Guid.NewGuid(), Files = [new BookFile { Format = format }] };
+        var skipped = KindleBookSyncPlanner.Plan([book], [], ReaderDeviceProfiles.Kindle);
+        Assert.Empty(skipped.BooksToDevice);
+        Assert.Equal(1, skipped.SkippedLocalBookCount);
+        book.Files.Add(new BookFile { Format = "epub" });
+        Assert.Same(book, Assert.Single(KindleBookSyncPlanner.Plan([book], []).BooksToDevice));
+    }
+
     [Fact]
     public void BookSyncPlannerComputesUnionWithoutDeleting()
     {

@@ -12,7 +12,8 @@ internal static class DesktopApplicationBootstrap
         IBookLibraryService? library = null,
         IBookFormatConverter? formatConverter = null,
         AppServices? services = null,
-        AppSettings? startupSettings = null)
+        AppSettings? startupSettings = null,
+        bool? requireInternalBetaForCloudSync = null)
     {
         var resolvedPaths = paths ?? services?.Paths
             ?? new AppPaths(AppRootConfiguration.ResolveRoot(AppContext.BaseDirectory));
@@ -31,6 +32,21 @@ internal static class DesktopApplicationBootstrap
             UpdateInstaller = services?.UpdateInstaller,
             SyncService = services?.SyncService,
             SyncProviders = services?.SyncProviders,
+            LocalFileChangeStamps = services?.LocalFileChangeStamps,
+            OfficialCloudQaCacheRoot = services?.OfficialCloudQaCacheRoot,
+            OfficialCloudCacheRoot = AccountServerEndpoints.IsFullBetaBuild
+                ? (OperatingSystem.IsMacOS()
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                        "Library", "Caches", "Libzora", "OfficialCloudBeta")
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Libzora", "Cache", "OfficialCloudBeta"))
+                : AccountServerEndpoints.IsDesktopFixture && services?.UseOfficialCloudSandbox != true
+                    ? null : services?.OfficialCloudCacheRoot,
+            UseOfficialCloudSandbox = AccountServerEndpoints.IsFullBetaBuild || services?.UseOfficialCloudSandbox == true,
+            // Keep the desktop gate enabled in both builds. Only Full Beta can verify
+            // internal or active invited access against the sandbox account service.
+            RequireInternalBetaForCloudSync = requireInternalBetaForCloudSync
+                ?? (AccountServerEndpoints.IsFullBetaBuild || AccountServerEndpoints.IsProductionBuild),
             TtsCacheDirectory = services?.TtsCacheDirectory,
             RetrievalLog = message => Debug.WriteLine($"[RAG] {message}")
         });

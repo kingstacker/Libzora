@@ -23,6 +23,9 @@ public sealed record TtsRetryPolicy(
 public sealed class TtsPlaybackQueue : IDisposable
 {
     private static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(2);
+    // A single task can serve the offline job and playback. Preserve the latter's
+    // failure-result contract without forwarding native paths or SQLite messages.
+    private static readonly TtsResult OfflineStorageFailure = TtsResult.Failure("部分缓存音频不可用。");
     private readonly ITtsEngine _engine;
     private readonly TtsCacheManager _cache;
     private readonly ITtsNetworkMonitor? _networkMonitor;
@@ -35,11 +38,22 @@ public sealed class TtsPlaybackQueue : IDisposable
         Lazy<Task<TtsResult>>> _inflight = new(StringComparer.Ordinal);
     private readonly HashSet<Task<TtsResult>> _activeTasks = [];
     private readonly HashSet<Lazy<Task<TtsResult>>> _speculative = [];
+    private readonly Dictionary<Lazy<Task<TtsResult>>, OfflineRequest> _offline = [];
     private readonly Dictionary<string, long> _prefetchRetryAfter = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private CancellationTokenSource _sessionCancellation = new();
     private CancellationTokenSource _prefetchCancellation = new();
     private bool _disposed;
+
+    // An explicit download can outlive a playback session. Only real playback
+    // (not speculative look-ahead) keeps it alive when the user cancels the job.
+    private sealed class OfflineRequest
+    {
+        public readonly CancellationTokenSource Cancellation = new();
+        public int Consumers;
+    }
+
+    private enum RequestOrigin { New, Shared, Download }
 
     public TtsPlaybackQueue(
         ITtsEngine engine,
@@ -101,15 +115,16 @@ public sealed class TtsPlaybackQueue : IDisposable
         CancellationToken cancellationToken = default)
     {
         PrioritizeMissingPlayback(item);
-        var task = GetOrCreateCore(item, cancellationToken, out var shared);
+        var task = GetOrCreateCore(item, cancellationToken, out var origin);
         try
         {
             var result = await task.WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (!shared || result.IsSuccess) return result;
+            // Downloads already use the full retry budget, unlike prefetch.
+            if (origin != RequestOrigin.Shared || result.IsSuccess) return result;
         }
-        catch (OperationCanceledException) when (shared && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (origin != RequestOrigin.New && !cancellationToken.IsCancellationRequested)
         {
-            // The speculative request was canceled before the player adopted it.
+            // The previous owner canceled before the player adopted it.
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -136,11 +151,76 @@ public sealed class TtsPlaybackQueue : IDisposable
         if (shouldCancel) CancelPrefetch();
     }
 
+    /// <summary>Drain playback and look-ahead first. Admit just one download
+    /// at a time, leaving the second Fish request slot for new playback.</summary>
+    public async Task<TtsResult> GetOrCreateForOfflineAsync(TtsQueueItem item, CancellationToken cancellationToken)
+    {
+        var key = _cache.GetCachePath(item.BookKey, item.ChapterKey, item.Segment.Text,
+            TtsOptions.Normalize(item.Options));
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Task<TtsResult>? work = null;
+            Task? wait = null;
+            bool borrowed = false;
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_inflight.TryGetValue(key, out var same) && !same.Value.IsCompleted)
+                {
+                    // A seek or pause may cancel this request. Never propagate
+                    // the download's cancellation into playback or prefetch.
+                    borrowed = true;
+                    work = same.Value.WaitAsync(cancellationToken);
+                }
+                else
+                {
+                    var busy = _activeTasks.Where(t => !t.IsCompleted).ToArray();
+                    if (busy.Length > 0) wait = Task.WhenAny(busy);
+                    else work = GetOrCreateCore(item, cancellationToken, out _, offline: true);
+                }
+            }
+            if (wait is not null)
+            {
+                await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            try
+            {
+                var result = await work!.ConfigureAwait(false);
+                if (ReferenceEquals(result, OfflineStorageFailure))
+                    throw new IOException(result.ErrorMessage);
+                return result;
+            }
+            catch (OperationCanceledException) when (borrowed && !cancellationToken.IsCancellationRequested) { }
+        }
+    }
+
+    private async Task<TtsResult> ConsumeOfflineAsync(OfflineRequest request, Task<TtsResult> task, CancellationToken token)
+    {
+        // Called under _gate; a canceled consumer detaches without interrupting
+        // the other one. The last consumer drains the underlying file write.
+        request.Consumers++;
+        try { return await task.WaitAsync(token).ConfigureAwait(false); }
+        finally
+        {
+            bool cancel;
+            lock (_gate) cancel = --request.Consumers == 0 && !task.IsCompleted;
+            if (cancel)
+            {
+                try { request.Cancellation.Cancel(); } catch (ObjectDisposedException) { }
+                await ObserveAsync(task).ConfigureAwait(false);
+            }
+        }
+    }
+
     private Task<TtsResult> GetOrCreateCore(
         TtsQueueItem item,
         CancellationToken cancellationToken,
-        out bool shared,
-        bool speculative = false)
+        out RequestOrigin origin,
+        bool speculative = false,
+        bool offline = false)
     {
         ArgumentNullException.ThrowIfNull(item);
         var options = TtsOptions.Normalize(item.Options);
@@ -149,14 +229,14 @@ public sealed class TtsPlaybackQueue : IDisposable
             item.ChapterKey,
             item.Segment.Text,
             options);
-        var token = cancellationToken == default
-            ? SessionToken
-            : cancellationToken;
+        var token = !offline && cancellationToken == default ? SessionToken : cancellationToken;
+        var download = offline ? new OfflineRequest() : null;
         var lazy = new Lazy<Task<TtsResult>>(
-            () => GenerateAsync(item with { Options = options }, token, speculative),
+            () => GenerateAsync(item with { Options = options }, download?.Cancellation.Token ?? token, speculative, offline),
             LazyThreadSafetyMode.ExecutionAndPublication);
         Lazy<Task<TtsResult>> actual;
         Task<TtsResult> task;
+        Task<TtsResult> consumer;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -166,13 +246,20 @@ public sealed class TtsPlaybackQueue : IDisposable
                 RemoveIfCurrent(cachePath, previous);
             }
             actual = _inflight.GetOrAdd(cachePath, lazy);
-            shared = !ReferenceEquals(actual, lazy);
-            if (!shared && speculative) _speculative.Add(actual);
+            origin = ReferenceEquals(actual, lazy) ? RequestOrigin.New : RequestOrigin.Shared;
+            if (origin == RequestOrigin.New && speculative) _speculative.Add(actual);
+            if (origin == RequestOrigin.New && download is not null) _offline.Add(actual, download);
             task = actual.Value;
             _activeTasks.Add(task);
+            consumer = task;
+            if (!speculative && _offline.TryGetValue(actual, out var request))
+            {
+                if (origin == RequestOrigin.Shared) origin = RequestOrigin.Download;
+                consumer = ConsumeOfflineAsync(request, task, token);
+            }
         }
-        _ = RemoveWhenCompleteAsync(cachePath, actual, task);
-        return task;
+        if (origin == RequestOrigin.New) _ = RemoveWhenCompleteAsync(cachePath, actual, task);
+        return consumer;
     }
 
     /// <summary>
@@ -344,9 +431,11 @@ public sealed class TtsPlaybackQueue : IDisposable
     private async Task<TtsResult> GenerateAsync(
         TtsQueueItem item,
         CancellationToken cancellationToken,
-        bool speculative)
+        bool speculative,
+        bool offline)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, SessionToken);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,
+            offline ? CancellationToken.None : SessionToken);
         cancellationToken = linked.Token;
         var generationSlots = Volatile.Read(ref _generationSlots);
         var acquired = false;
@@ -480,6 +569,10 @@ public sealed class TtsPlaybackQueue : IDisposable
             if (markGeneratingTask is not null)
                 await markGeneratingTask.ConfigureAwait(false);
             await TryRecordFailureResultAsync(item, CancellationToken.None).ConfigureAwait(false);
+            if (offline)
+                return exception is IOException or UnauthorizedAccessException or System.Data.Common.DbException
+                    ? OfflineStorageFailure
+                    : TtsResult.Failure("TTS 引擎没有返回音频文件。");
             return TtsResult.Failure($"TTS 音频生成失败：{exception.Message}");
         }
         finally
@@ -503,6 +596,11 @@ public sealed class TtsPlaybackQueue : IDisposable
             TtsPauseMode.Standard,
             cancellationToken);
     }
+
+    /// <summary>Playback of a prepared chapter must never request synthesis for an evicted file.</summary>
+    public async Task<TtsResult> ReadPreparedAudioAsync(TtsQueueItem item, CancellationToken cancellationToken)
+        => await ReadCachedAsync(item, recordMetricHit: true, cancellationToken).ConfigureAwait(false)
+            ?? TtsResult.Failure("部分缓存音频不可用。");
 
     private async Task<TtsResult?> ReadCachedAsync(TtsQueueItem item, bool recordMetricHit, CancellationToken token)
     {
@@ -555,7 +653,7 @@ public sealed class TtsPlaybackQueue : IDisposable
         lock (_gate)
         {
             cancellation = _sessionCancellation;
-            pending = _inflight.ToArray();
+            pending = _inflight.Where(pair => !_offline.ContainsKey(pair.Value)).ToArray();
         }
         try { cancellation.Cancel(); }
         catch (ObjectDisposedException) { }
@@ -625,6 +723,7 @@ public sealed class TtsPlaybackQueue : IDisposable
             {
                 _activeTasks.Remove(task);
                 _speculative.Remove(lazy);
+                if (_offline.Remove(lazy, out var request)) request.Cancellation.Dispose();
             }
         }
     }
@@ -668,13 +767,19 @@ public sealed class TtsPlaybackQueue : IDisposable
     public void Dispose()
     {
         CancellationTokenSource cancellation;
+        OfflineRequest[] downloads;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
             cancellation = _sessionCancellation;
+            downloads = _offline.Values.ToArray();
         }
 
+        foreach (var request in downloads)
+        {
+            try { request.Cancellation.Cancel(); } catch (ObjectDisposedException) { }
+        }
         try { cancellation.Cancel(); }
         catch (ObjectDisposedException) { }
     }

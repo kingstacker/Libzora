@@ -73,51 +73,62 @@ public sealed class ReaderMediaGestureTests(MobileUiSession session)
                 var figure = Assert.Single(layout.Pages[0].Images);
                 var start = host.TranslatePoint(new Point(figure.Rect.MidX, figure.Rect.MidY), window)!.Value;
                 var end = start + new Vector(dx, dy);
-                // Swipes can dismiss visible chrome without navigating away
-                // from the figure, so its release remains a valid image tap.
+                // Headless mouse clicks exercise the desktop host's separate
+                // double-click path, so route touch events through the mobile
+                // surface and child host like a finger.
+                var timestamp = 0UL;
+                var pointer = new Avalonia.Input.Pointer(Avalonia.Input.Pointer.GetNextFreeId(), PointerType.Touch, isPrimary: true);
+                void Press(Point point) => host.RaiseEvent(new PointerPressedEventArgs(host, pointer, window, point, ++timestamp,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None, 1));
+                void Move(Point point) => host.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, host, pointer, window,
+                    point, ++timestamp,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+                void Release(Point point) => host.RaiseEvent(new PointerReleasedEventArgs(host, pointer, window, point, ++timestamp,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+
+                // While chrome is visible the surface gesture only dismisses
+                // it, so page swipes never navigate away from the figure or
+                // poison the host's pointer state for later image taps.
                 reader.SetChromeVisible(true);
-                window.MouseDown(start, MouseButton.Left);
+                Press(start);
                 if (longPress)
                 {
                     typeof(ReaderPage).GetMethod("OnLongPress", BindingFlags.Instance | BindingFlags.NonPublic)!
                         .Invoke(reader, [null, EventArgs.Empty]);
                 }
-                window.MouseMove(end);
+                Move(end);
                 if (returnToStart)
                 {
-                    window.MouseMove(start);
+                    Move(start);
                     end = start;
                 }
-                window.MouseUp(end, MouseButton.Left);
+                Release(end);
                 await Render();
-                // Single tap never opens the image viewer on its own.
+                // A drag or tap that dismisses chrome never opens the image viewer.
                 Assert.Empty(media);
-
-                if (tapEligible)
+                reader.SetChromeVisible(false);
+                if (!tapEligible)
                 {
-                    // A second tap within the double-tap window opens the image.
-                    window.MouseDown(end, MouseButton.Left);
-                    window.MouseUp(end, MouseButton.Left);
-                    await Render();
-                    Assert.Single(media);
-                    Assert.Equal("image", media[0].Kind);
-                    Assert.Equal(imagePath, media[0].Path);
-                }
-                else
-                {
-                    // Cancelling a drag must release the host's capture and
-                    // leave a subsequent double-tap usable (while single tap still stays quiet).
+                    // Cancelling a drag must also release the host's capture.
                     Assert.False((bool)typeof(NativeReaderHost)
                         .GetField("_pointerDown", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!);
-                    window.MouseDown(start, MouseButton.Left);
-                    window.MouseUp(start, MouseButton.Left);
-                    await Render();
-                    Assert.Empty(media);
-                    window.MouseDown(start, MouseButton.Left);
-                    window.MouseUp(start, MouseButton.Left);
-                    await Render();
-                    Assert.Single(media);
                 }
+
+                // Single tap never opens the image viewer on its own, even when
+                // the dismissed gesture was itself tap-eligible. The following
+                // tap stays inside the double-tap window without rendering in between.
+                Press(start);
+                Release(start);
+                Assert.Empty(media);
+                // A second tap within the double-tap window opens the image.
+                Press(start);
+                Release(start);
+                await Render();
+                Assert.Single(media);
+                Assert.Equal("image", media[0].Kind);
+                Assert.Equal(imagePath, media[0].Path);
             }
             finally
             {

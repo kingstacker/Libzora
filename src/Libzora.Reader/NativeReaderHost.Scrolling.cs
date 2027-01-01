@@ -40,10 +40,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
         if (IsScroll)
         {
-            if (toEnd && IsContinuousProseScroll)
+            if (toEnd && UsesContinuousChapterScroll)
             {
                 var pageHeight = Math.Max(1.0, Bounds.Height);
-                SetScrollOffset(Math.Max(0, ComputeContinuousContentHeight() + 48.0 - pageHeight));
+                SetScrollOffset(Math.Max(0, ComputeContinuousContentHeight() + ContinuousEndPadding - pageHeight));
             }
             else
             {
@@ -53,10 +53,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         _pageIndex = toEnd ? Math.Max(0, _layout.Pages.Count - 1) : 0;
-        if (IsSpread)
-        {
-            _pageIndex -= _pageIndex % 2;
-        }
+        _pageIndex = SpreadStart(_pageIndex);
 
         _bitmapDirty = true;
         InvalidateVisual();
@@ -79,10 +76,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return;
         }
 
-        if (IsSpread && page > 0)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         if (page >= 0 && page != _pageIndex)
         {
@@ -119,10 +113,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return;
         }
 
-        if (IsSpread && page > 0)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         if (page >= 0)
         {
@@ -143,7 +134,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private double ScrollOffsetForFragment(int page, string? fragmentId)
     {
         var pageTop = Math.Max(0, page) * ScrollPageHeight;
-        if (page < 0 || fragmentId is null || _layout is null || !_layout.Options.ContinuousScroll)
+        if (page < 0 || fragmentId is null || _layout is null || !UsesContinuousChapterScroll)
             return pageTop;
 
         if (_layout.FragmentTops.TryGetValue(fragmentId, out var top))
@@ -196,13 +187,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         var page = (int)Math.Clamp(Math.Round(ratio * (_layout.Pages.Count - 1)), 0, _layout.Pages.Count - 1);
-        if (IsSpread)
-        {
-            page -= page % 2;
-        }
+        page = SpreadStart(page);
 
         if (page != _pageIndex)
         {
+            ResetMangaPan();
             _pageIndex = page;
             _bitmapDirty = true;
             InvalidateVisual();
@@ -224,38 +213,39 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             return false;
         }
 
-        var target = _pageIndex + direction * PageStep;
+        var target = TurnTarget(direction);
         return target >= 0 && target < _layout.Pages.Count
             && (_layout.IsComplete || !IsSpread || target + 1 < _layout.Pages.Count);
     }
 
     /// <summary>Performs an in-chapter page turn. Returns false at a chapter edge.</summary>
-    public bool TurnPage(int direction)
+    public bool TurnPage(int direction) => TurnPageCore(direction, readingMovement: direction > 0);
+
+    private bool TurnPageCore(int direction, bool readingMovement)
     {
         if (!CanTurn(direction))
         {
             return false;
         }
 
-        ResetMangaZoom();
-        _pageIndex += direction * PageStep;
-        if (IsSpread)
-        {
-            _pageIndex -= _pageIndex % 2;
-        }
+        ResetMangaPan();
+        _pageIndex = TurnTarget(direction);
 
         _bitmapDirty = true;
         _pagePixelPrewarmDirection = Math.Sign(direction);
         _pagePixelPrewarmTimer?.Stop();
         InvalidateVisual();
         PrefetchVisibleImages();
-        EmitScroll();
+        EmitScroll(readingMovement: readingMovement);
         return true;
     }
 
     /// <summary>Scrolls the continuous surface by wheel/keyboard pixels.</summary>
     public void ScrollByPixel(double delta)
-        => ScrollByPixelCore(delta, userInitiated: false);
+    {
+        SetAutoScroll(false);
+        ScrollByPixelCore(delta, userInitiated: false);
+    }
 
     private void ScrollByPixelCore(double delta, bool userInitiated)
     {
@@ -269,10 +259,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var rawNext = IsContinuousScrollHandoffPending
             ? _activeHandoffScrollOrigin + _activeHandoffScrollDelta + delta
             : _scrollOffset + delta + _partialScrollOverflow;
-        var next = IsContinuousProseScroll ? ClampLiveScrollOffset(rawNext) : ClampScrollOffset(rawNext);
+        var next = UsesContinuousChapterScroll ? ClampLiveScrollOffset(rawNext) : ClampScrollOffset(rawNext);
         // A composed prefix is not the end of the chapter. Keep the gesture's
         // overflow until background completion extends the runway.
-        _partialScrollOverflow = !IsContinuousScrollHandoffPending && IsContinuousProseScroll
+        _partialScrollOverflow = !IsContinuousScrollHandoffPending && UsesContinuousChapterScroll
             && (_layout?.IsComplete == false || (rawNext < next && _scrollPreviousChapterPath is not null))
                 ? rawNext - next : 0;
         var edge = rawNext < 0 && delta < 0
@@ -282,10 +272,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     ? 1 : 0;
         var carryOffset = edge > 0
             ? Math.Max(0.0, rawNext - (hasNextPreview ? ContinuousNextChapterStartY : MaxScrollOffset)) : 0.0;
-        var carryUpDelta = edge < 0 && IsContinuousProseScroll ? Math.Max(0.0, -rawNext) : 0.0;
+        var carryUpDelta = edge < 0 && UsesContinuousChapterScroll ? Math.Max(0.0, -rawNext) : 0.0;
         if (_activeHandoffDirection != 0) _activeHandoffScrollDelta += delta;
 
-        SetScrollOffset(next, allowNextChapterRunway: IsContinuousProseScroll, userInitiated: userInitiated);
+        SetScrollOffset(next, allowNextChapterRunway: UsesContinuousChapterScroll,
+            userInitiated: userInitiated, readingMovement: delta > 0);
         if (edge != 0 && _activeHandoffDirection != edge)
         {
             // Chapter edge reached while scrolling: hand the direction to the
@@ -296,11 +287,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     }
 
     private bool _pendingUserInitiatedScrollEmit;
+    private bool _pendingReadingMovement;
 
     private void SetScrollOffset(
         double value,
         bool allowNextChapterRunway = false,
-        bool userInitiated = false)
+        bool userInitiated = false,
+        bool readingMovement = false)
     {
         var next = allowNextChapterRunway ? ClampLiveScrollOffset(value) : ClampScrollOffset(value);
         if (Math.Abs(next - _scrollOffset) < 0.01)
@@ -314,13 +307,15 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         InvalidateVisual();
         if (_settings.MangaMode)
         {
-            var slice = (int)(next / Math.Max(1, Bounds.Height));
+            var sliceStep = IsWebtoonScroll ? Math.Max(1, ScrollPageHeight * 0.4) : Math.Max(1, ScrollPageHeight);
+            var slice = (int)Math.Floor(next / sliceStep);
             if (slice != _lastPrefetchedSlice)
             {
                 _lastPrefetchedSlice = slice;
                 PrefetchVisibleImages();
             }
         }
+        _pendingReadingMovement = readingMovement;
         ScheduleScrollEmit(userInitiated);
     }
 
@@ -336,10 +331,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var now = DateTime.UtcNow;
         if ((now - _lastScrollEmitUtc).TotalMilliseconds >= 33)
         {
+            // A late dispatcher tick for the previous movement must not requeue
+            // presentation after this newer position has already been published.
+            _scrollEmitTimer?.Stop();
             _lastScrollEmitUtc = now;
             var isUser = _pendingUserInitiatedScrollEmit;
             _pendingUserInitiatedScrollEmit = false;
-            EmitScroll(userInitiated: isUser);
+            EmitScroll(userInitiated: isUser, readingMovement: _pendingReadingMovement);
             return;
         }
 
@@ -352,7 +350,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _lastScrollEmitUtc = DateTime.UtcNow;
                 var isUser = _pendingUserInitiatedScrollEmit;
                 _pendingUserInitiatedScrollEmit = false;
-                EmitScroll(userInitiated: isUser);
+                EmitScroll(userInitiated: isUser, readingMovement: _pendingReadingMovement);
             };
         }
         _scrollEmitTimer.Stop();

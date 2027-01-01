@@ -15,9 +15,10 @@ internal static class AndroidMobileHost
         var paths = new AppPaths(root);
         paths.EnsureDirectories();
 
+        var protector = new AndroidSecretProtector(Path.Combine(root, "keys"));
         return new MobileServices(
             paths,
-            new AndroidSecretProtector(Path.Combine(root, "keys")),
+            protector,
             new BookMetadataService(),
             // Calibre is an external process; conversion is unavailable on Android
             // until replaced by an in-process converter.
@@ -26,6 +27,7 @@ internal static class AndroidMobileHost
             new AndroidSystemBars(),
             () => new AndroidTtsEngine(context, Path.Combine(Path.GetTempPath(), "libzora-tts-tmp")),
             () => new AndroidTtsAudioPlayer(),
-            TtsCacheDirectory: Path.Combine(context.CacheDir!.AbsolutePath, "tts"));
+            TtsCacheDirectory: Path.Combine(context.CacheDir!.AbsolutePath, "tts"),
+            FishAudioSettings: new FishAudioSettingsStore(paths, protector));
     }
 }

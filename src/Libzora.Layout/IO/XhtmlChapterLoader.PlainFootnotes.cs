@@ -419,6 +419,7 @@ public sealed partial class XhtmlChapterLoader
                 MarginBottomEm = labelBlock.MarginBottomEm,
                 MarginLeftEm = labelBlock.MarginLeftEm,
                 MarginRightEm = labelBlock.MarginRightEm,
+                Box = labelBlock.Box,
                 PaddingLeftEm = labelBlock.PaddingLeftEm,
                 PaddingRightEm = labelBlock.PaddingRightEm,
                 Items = labelBlock.Items.Concat(bodyBlock.Items).ToList(),

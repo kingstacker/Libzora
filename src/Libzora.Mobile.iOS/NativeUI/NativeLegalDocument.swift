@@ -68,10 +68,7 @@ struct NativeLegalDocumentPage: View {
             }
         }
         .background(NativeTheme.page)
-        .navigationTitle(document?.title ?? kind.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: document?.title ?? kind.title)
         .task(id: store.uiLanguage) {
             failed = false
             do {

@@ -82,6 +82,21 @@ public partial class MainWindow
     {
         if (!IsLoaded || !LibraryRoot.IsVisible || ReaderRoot.IsVisible || _lifetimeCancellation.IsCancellationRequested)
             return;
+        RequestAccountProfileRefresh();
+        if (SettingsPage.IsVisible) _ = RefreshICloudReadinessAsync();
+        if (IsAutomaticS3SyncReady() && !_s3SyncBusy)
+        {
+            if (_pendingRemoteSyncAfterReader)
+            {
+                _pendingRemoteSyncAfterReader = false;
+                _ = RunRemotePushS3SyncAsync();
+            }
+            else if (_lastS3SyncAt is null
+                || DateTimeOffset.UtcNow - _lastS3SyncAt >= TimeSpan.FromSeconds(30))
+            {
+                _ = RunLifecycleS3SyncAsync();
+            }
+        }
         if (ReadingDashboardPage.IsVisible)
         {
             ScheduleReadingDashboardRefresh();
@@ -107,6 +122,13 @@ public partial class MainWindow
         DashboardBooksStartedText.Text = T("{0} 本", dashboard.BooksStarted);
         DashboardBooksFinishedText.Text = T("{0} 本", dashboard.BooksFinished);
         DashboardTotalTimeText.Text = FormatReadingTime(dashboard.TotalSeconds);
+        var words = Math.Max(0, dashboard.TotalWords);
+        DashboardTotalWordsText.Text = T("{0}w 字", words is > 0 and < 100
+            ? "<0.01" : (words / 10_000m).ToString("0.00", UiText.CurrentCulture));
+        var speed = dashboard.AverageWordsPerMinute;
+        DashboardAverageSpeedText.Text = speed > 0 && double.IsFinite(speed)
+            ? T("{0} 字/分钟", speed < 1 ? "<1" : speed.ToString("0", UiText.CurrentCulture))
+            : "—";
         ToolTip.SetTip(DashboardTotalTimeText,
             dashboard.ListeningSeconds > 0
                 ? T("累计听书 {0}", FormatReadingTime(dashboard.ListeningSeconds))
@@ -162,6 +184,7 @@ public partial class MainWindow
                 BookTitle(item),
                 (double)item.CumulativeSeconds,
                 (double)Math.Clamp(item.ListeningSeconds, 0, Math.Max(0, item.CumulativeSeconds)),
+                FormatReadingTime(item.CumulativeSeconds),
                 item.ListeningSeconds > 0
                     ? T("{0}（含听书 {1}）", FormatReadingTime(item.CumulativeSeconds), FormatReadingTime(item.ListeningSeconds))
                     : FormatReadingTime(item.CumulativeSeconds))));
@@ -271,7 +294,7 @@ public partial class MainWindow
 
     private static void PopulateDashboardSplitBars(
         ObservableCollection<Stage3DashboardBarViewModel> target,
-        IEnumerable<(string Label, double TotalValue, double ListeningValue, string ValueLabel)> values)
+        IEnumerable<(string Label, double TotalValue, double ListeningValue, string ValueLabel, string DetailLabel)> values)
     {
         target.Clear();
         var materialized = values.ToArray();
@@ -284,6 +307,7 @@ public partial class MainWindow
                 : 0d;
             target.Add(new Stage3DashboardBarViewModel(item.Label, item.ValueLabel, totalWidth)
             {
+                DetailLabel = item.DetailLabel,
                 ListeningBarWidth = listeningWidth
             });
         }
@@ -315,7 +339,7 @@ public partial class MainWindow
                 .Append(',')
                 .Append(item.ListeningSeconds.ToString(CultureInfo.InvariantCulture))
                 .Append(',')
-                .AppendLine(item.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
+                .AppendLine(item.UpdatedAt == default ? string.Empty : item.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
         }
         await File.WriteAllTextAsync(path, csv.ToString(), new UTF8Encoding(true), _lifetimeCancellation.Token);
         var exportedCount = _readingDashboardItems.Count;
@@ -588,6 +612,7 @@ public partial class MainWindow
         try
         {
             var items = await _library.GetTrashItemsAsync(_lifetimeCancellation.Token);
+            var pendingCloudPurges = await _library.GetPendingCloudPurgeCountAsync(_lifetimeCancellation.Token);
             foreach (var item in LibraryTrashItems)
                 item.Dispose();
             LibraryTrashItems.Clear();
@@ -598,9 +623,18 @@ public partial class MainWindow
             LibraryTrashList.IsVisible = hasItems;
             PurgeAllTrashButton.IsVisible = hasItems;
             PurgeAllTrashButton.IsEnabled = !_trashPurgeAllBusy && hasItems;
-            LibraryTrashStatusText.Text = !hasItems
-                ? string.Empty
-                : T("共 {0} 项，恢复前请确认原文件位置没有同名文件。", LibraryTrashItems.Count);
+            var statusParts = new List<string>();
+            if (hasItems)
+                statusParts.Add(T("共 {0} 项，恢复前请确认原文件位置没有同名文件。", LibraryTrashItems.Count));
+            var settings = _s3SyncStoredSettings.Settings;
+            if (pendingCloudPurges > 0 && settings.Enabled && settings.HasChosenCustomProvider)
+            {
+                if (settings.Provider is SyncProvider.S3 or SyncProvider.WebDav)
+                    statusParts.Add(T("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。"));
+                else if (settings.Provider is SyncProvider.ICloud or SyncProvider.OfficialCloud)
+                    statusParts.Add(T("有 {0} 项已永久删除，将在下次同步时释放云端文件。", pendingCloudPurges));
+            }
+            LibraryTrashStatusText.Text = string.Join(" ", statusParts);
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
         {

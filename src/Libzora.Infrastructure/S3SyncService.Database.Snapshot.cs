@@ -10,13 +10,51 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService
 {
-    private static async Task<S3SyncSnapshot> CaptureDatabaseSnapshotAsync(
+    private const string SelectLayoutRows = """
+        SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
+               FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
+               UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
+               AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt,
+               TypographyMode, ParagraphSpacing, AlignLeft
+        FROM ReaderLayoutSettings
+        """;
+
+    private static S3SyncLayout ReadSnapshotLayout(SqliteDataReader reader) => new()
+    {
+        BookId = ParseGuid(reader.GetString(0), "ReaderLayoutSettings.BookId"),
+        BookFileId = ParseGuid(reader.GetString(1), "ReaderLayoutSettings.BookFileId"),
+        FontScale = reader.GetDouble(2),
+        LineHeight = reader.GetDouble(3),
+        MaxWidth = reader.GetDouble(4),
+        BodyPadding = reader.GetDouble(5),
+        FontFamily = NullableString(reader, 6),
+        FlowMode = reader.GetInt32(7),
+        VerticalWriting = reader.GetInt32(8) != 0,
+        TwoPageMode = reader.GetInt32(9) != 0,
+        ParagraphIndent = reader.GetInt32(10) != 0,
+        UseBookOverride = reader.GetInt32(11) != 0,
+        AppearanceTheme = Enum.IsDefined((ReaderTheme)reader.GetInt32(12))
+            ? (ReaderTheme)reader.GetInt32(12)
+            : ReaderTheme.Classic,
+        AppearancePaperEnabled = reader.GetInt32(13) != 0,
+        AppearancePaperStrength = reader.GetDouble(14),
+        AppearanceFibersEnabled = reader.GetInt32(15) != 0,
+        ProfileUpdatedAt = reader.IsDBNull(16) ? null : ParseTimestamp(reader.GetString(16)),
+        LayoutUpdatedAt = reader.IsDBNull(17) ? null : ParseTimestamp(reader.GetString(17)),
+        UpdatedAt = ParseTimestamp(reader.GetString(18)),
+        TypographyMode = (ReaderTypographyMode)reader.GetInt32(19),
+        ParagraphSpacing = reader.GetDouble(20),
+        AlignLeft = reader.GetInt32(21) != 0
+    };
+
+    private async Task<S3SyncSnapshot> CaptureDatabaseSnapshotAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string deviceId,
         IReadOnlyCollection<S3SyncTombstone> tombstones,
         CancellationToken cancellationToken,
-        DateTimeOffset captureStartedAt)
+        DateTimeOffset captureStartedAt,
+        S3SyncSnapshot? baselineForVersions = null)
     {
         var readingReset = await ReaderReadingDataReset.ReadAsync(connection, transaction, cancellationToken);
         var snapshot = new S3SyncSnapshot
@@ -29,7 +67,7 @@ public sealed partial class S3SyncService
             Tombstones = tombstones.ToList()
         };
 
-        using (var command = CreateCommand(connection, transaction, 
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT Id, Title, Authors, Series, SeriesIndex, Description, Publisher,
                    PublishDate, Isbn, PageCount, Binding, OnlineRating,
@@ -40,7 +78,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 var id = ParseGuid(reader.GetString(0), "Books.Id");
                 var createdAt = ParseTimestamp(reader.GetString(17));
@@ -74,7 +112,7 @@ public sealed partial class S3SyncService
             }
         }
 
-        using (var command = CreateCommand(connection, transaction, 
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT Id, BookId, Format, RelativePath, Size, Sha256, SyncUpdatedAt
             FROM BookFiles;
@@ -82,7 +120,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 var id = ParseGuid(reader.GetString(0), "BookFiles.Id");
                 var bookId = ParseGuid(reader.GetString(1), "BookFiles.BookId");
@@ -101,7 +139,7 @@ public sealed partial class S3SyncService
             }
         }
 
-        using (var command = CreateCommand(connection, transaction, 
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT Id, Name, CreatedAt, UpdatedAt
             FROM BookCollections;
@@ -109,7 +147,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.Collections.Add(new S3SyncCollection
                 {
                     Id = ParseGuid(reader.GetString(0), "BookCollections.Id"),
@@ -119,7 +157,7 @@ public sealed partial class S3SyncService
                 });
         }
 
-        using (var command = CreateCommand(connection, transaction, 
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT CollectionId, BookId, AddedAt
             FROM BookCollectionItems;
@@ -127,7 +165,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.CollectionItems.Add(new S3SyncCollectionItem
                 {
                     CollectionId = ParseGuid(reader.GetString(0), "BookCollectionItems.CollectionId"),
@@ -136,7 +174,7 @@ public sealed partial class S3SyncService
                 });
         }
 
-        using (var command = CreateCommand(connection, transaction, 
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
                    SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
@@ -145,28 +183,11 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
-                snapshot.Annotations.Add(new S3SyncAnnotation
-                {
-                    Id = ParseGuid(reader.GetString(0), "ReaderAnnotations.Id"),
-                    BookId = ParseGuid(reader.GetString(1), "ReaderAnnotations.BookId"),
-                    BookFileId = ParseGuid(reader.GetString(2), "ReaderAnnotations.BookFileId"),
-                    ChapterPath = reader.GetString(3),
-                    Fragment = NullableString(reader, 4),
-                    StartOffset = reader.GetInt32(5),
-                    EndOffset = reader.GetInt32(6),
-                    SelectedText = reader.GetString(7),
-                    Prefix = reader.GetString(8),
-                    Suffix = reader.GetString(9),
-                    Color = reader.GetString(10),
-                    UnderlineStyle = reader.GetString(11),
-                    Note = reader.GetString(12),
-                    CreatedAt = ParseTimestamp(reader.GetString(13)),
-                    UpdatedAt = ParseTimestamp(reader.GetString(14))
-                });
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
+                snapshot.Annotations.Add(ReadAnnotationRow(reader));
         }
 
-        using (var command = CreateCommand(connection, transaction,
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT BookId, Content, CreatedAt, UpdatedAt
             FROM ReaderBookReflections;
@@ -174,7 +195,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.BookReflections.Add(new S3SyncBookReflection
                 {
                     BookId = ParseGuid(reader.GetString(0), "ReaderBookReflections.BookId"),
@@ -184,7 +205,7 @@ public sealed partial class S3SyncService
                 });
         }
 
-        using (var command = CreateCommand(connection, transaction,
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
                    ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
@@ -193,7 +214,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.Progress.Add(new S3SyncProgress
                 {
                     BookId = ParseGuid(reader.GetString(0), "ReaderProgress.BookId"),
@@ -209,7 +230,7 @@ public sealed partial class S3SyncService
                 });
         }
 
-        using (var command = CreateCommand(connection, transaction, 
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT Id, BookId, BookFileId, ChapterPath, Fragment, ChapterIndex,
                    ScrollPosition, FlowMode, Title, Quote, CreatedAt, ContentPositionJson
@@ -218,7 +239,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.Bookmarks.Add(new S3SyncBookmark
                 {
                     Id = ParseGuid(reader.GetString(0), "ReaderBookmarks.Id"),
@@ -236,45 +257,14 @@ public sealed partial class S3SyncService
                 });
         }
 
-        using (var command = CreateCommand(connection, transaction, 
-            """
-            SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                   FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
-                   UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
-                   AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt
-            FROM ReaderLayoutSettings;
-            """
-            ))
+        using (var command = CreateSnapshotCommand(connection, transaction, SelectLayoutRows + ";"))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
-                snapshot.Layouts.Add(new S3SyncLayout
-                {
-                    BookId = ParseGuid(reader.GetString(0), "ReaderLayoutSettings.BookId"),
-                    BookFileId = ParseGuid(reader.GetString(1), "ReaderLayoutSettings.BookFileId"),
-                    FontScale = reader.GetDouble(2),
-                    LineHeight = reader.GetDouble(3),
-                    MaxWidth = reader.GetDouble(4),
-                    BodyPadding = reader.GetDouble(5),
-                    FontFamily = NullableString(reader, 6),
-                    FlowMode = reader.GetInt32(7),
-                    VerticalWriting = reader.GetInt32(8) != 0,
-                    TwoPageMode = reader.GetInt32(9) != 0,
-                    ParagraphIndent = reader.GetInt32(10) != 0,
-                    UseBookOverride = reader.GetInt32(11) != 0,
-                    AppearanceTheme = Enum.IsDefined((ReaderTheme)reader.GetInt32(12))
-                        ? (ReaderTheme)reader.GetInt32(12)
-                        : ReaderTheme.Classic,
-                    AppearancePaperEnabled = reader.GetInt32(13) != 0,
-                    AppearancePaperStrength = reader.GetDouble(14),
-                    AppearanceFibersEnabled = reader.GetInt32(15) != 0,
-                    ProfileUpdatedAt = reader.IsDBNull(16) ? null : ParseTimestamp(reader.GetString(16)),
-                    LayoutUpdatedAt = reader.IsDBNull(17) ? null : ParseTimestamp(reader.GetString(17)),
-                    UpdatedAt = ParseTimestamp(reader.GetString(18))
-                });
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
+                snapshot.Layouts.Add(ReadSnapshotLayout(reader));
         }
 
-        using (var command = CreateCommand(connection, transaction, 
+        using (var command = CreateSnapshotCommand(connection, transaction,
             """
             SELECT s.BookId, s.BookFileId, s.CumulativeSeconds, s.ProgressPercent,
                    s.CompletedChapters, s.TotalChapters, s.UpdatedAt,
@@ -285,7 +275,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.ReadingStats.Add(new S3SyncReadingStats
                 {
                     BookId = ParseGuid(reader.GetString(0), "ReaderReadingStats.BookId"),
@@ -308,21 +298,23 @@ public sealed partial class S3SyncService
         snapshot.Tombstones = MergeTombstones(
             FilterReadingTombstones(tombstones, readingReset), GetRecordedTombstones(recorded, snapshot));
         await CaptureReadingMaterialBooksAsync(connection, transaction, snapshot, cancellationToken);
+        await CaptureTrashAndPurgesAsync(connection, transaction, snapshot, cancellationToken);
         await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
         var clock = await S3SyncClock.LoadAsync(connection, transaction, deviceId, cancellationToken);
-        await AssignSnapshotVersionsAsync(connection, transaction, snapshot, null, clock, cancellationToken);
+        await AssignSnapshotVersionsAsync(connection, transaction, snapshot, baselineForVersions, clock, cancellationToken);
         return snapshot;
     }
 
     /// <summary>
     /// Incremental counterpart of <see cref="CaptureDatabaseSnapshotAsync"/>.
-    /// Rows with an UpdatedAt column are read only when they changed after the
-    /// watermark; unchanged rows are reused from the previous snapshot.
+    /// Tables with reliable local update times can reuse rows from before the
+    /// watermark. Annotations may retain historic device timestamps and are
+    /// checked against the previous snapshot by value.
     /// BookFiles, CollectionItems, Bookmarks and ReadingStats are still read in
     /// full: they are small, and BookFiles/Bookmarks can be updated without an
     /// UpdatedAt column.
     /// </summary>
-    private static async Task<S3SyncSnapshot> CaptureIncrementalDatabaseSnapshotAsync(
+    private async Task<S3SyncSnapshot> CaptureIncrementalDatabaseSnapshotAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string deviceId,
@@ -398,11 +390,11 @@ public sealed partial class S3SyncService
                      CreatedAt, UpdatedAt, CoverPath
               FROM Books WHERE UpdatedAt > $since;
               """;
-        using (var command = CreateCommand(connection, transaction, booksSql))
+        using (var command = CreateSnapshotCommand(connection, transaction, booksSql))
         {
             if (!fullScanNonAnnotationTables) AddParameter(command, "$since", sinceText);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 var book = ReadBookRow(reader);
                 deletedBookIds.Remove(book.Id);
@@ -421,13 +413,13 @@ public sealed partial class S3SyncService
         snapshot.Books = books;
         // Paths are device-local and can be renamed; scan files independently
         // of the book metadata watermark.
-        using (var command = CreateCommand(connection, transaction, """
+        using (var command = CreateSnapshotCommand(connection, transaction, """
             SELECT Id, BookId, Format, RelativePath, Size, Sha256, SyncUpdatedAt
             FROM BookFiles;
             """))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 var id = ParseGuid(reader.GetString(0), "BookFiles.Id");
                 var bookId = ParseGuid(reader.GetString(1), "BookFiles.BookId");
@@ -462,11 +454,11 @@ public sealed partial class S3SyncService
         var collectionsSql = fullScanNonAnnotationTables
             ? "SELECT Id, Name, CreatedAt, UpdatedAt FROM BookCollections;"
             : "SELECT Id, Name, CreatedAt, UpdatedAt FROM BookCollections WHERE UpdatedAt > $since;";
-        using (var command = CreateCommand(connection, transaction, collectionsSql))
+        using (var command = CreateSnapshotCommand(connection, transaction, collectionsSql))
         {
             if (!fullScanNonAnnotationTables) AddParameter(command, "$since", sinceText);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 var collection = new S3SyncCollection
                 {
@@ -488,13 +480,13 @@ public sealed partial class S3SyncService
 
         // Collection items have no UpdatedAt; the table is small and cascades
         // from both books and collections.
-        using (var command = CreateCommand(connection, transaction, """
+        using (var command = CreateSnapshotCommand(connection, transaction, """
             SELECT CollectionId, BookId, AddedAt
             FROM BookCollectionItems;
             """))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.CollectionItems.Add(new S3SyncCollectionItem
                 {
                     CollectionId = ParseGuid(reader.GetString(0), "BookCollectionItems.CollectionId"),
@@ -503,59 +495,27 @@ public sealed partial class S3SyncService
                 });
         }
 
-        var annotations = new List<S3SyncAnnotation>(
-            fullScanAnnotations ? 0 : baseline.Annotations.Count);
-        var annotationIndex = new Dictionary<Guid, int>();
-        if (!fullScanAnnotations)
+        // Kindle imports retain device time, even for edits made during a sync.
+        // Without a valid mutation journal neither UpdatedAt nor the remote IDs
+        // cover those writes. Read once in this transaction, including deletions
+        // and remote changes, and reuse identical rows without reserializing them.
+        var previousAnnotations = fullScanAnnotations ? null : baseline.Annotations.ToDictionary(row => row.Id);
+        snapshot.Annotations.EnsureCapacity(Math.Max(baseline.Annotations.Count, annotationIds?.Count ?? 0));
+        using (var command = CreateSnapshotCommand(connection, transaction, """
+            SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
+                   SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
+            FROM ReaderAnnotations;
+            """))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            foreach (var source in baseline.Annotations)
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
-                if (recorded.ContainsKey(VersionKey("annotation", source.Id))) continue;
-                annotationIndex[source.Id] = annotations.Count;
-                annotations.Add(source);
+                var row = ReadAnnotationRow(reader);
+                snapshot.Annotations.Add(previousAnnotations is not null
+                    && previousAnnotations.TryGetValue(row.Id, out var old) && AnnotationFieldsEqual(row, old)
+                    ? old : row);
             }
         }
-        var annotationsSql = fullScanAnnotations
-            ? """
-              SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
-                     SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
-              FROM ReaderAnnotations;
-              """
-            : """
-              SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
-                     SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
-              FROM ReaderAnnotations WHERE UpdatedAt > $since;
-              """;
-        using (var command = CreateCommand(connection, transaction, annotationsSql))
-        {
-            if (!fullScanAnnotations) AddParameter(command, "$since", sinceText);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-                OverlayAnnotation(ReadAnnotationRow(reader), annotations, annotationIndex);
-        }
-
-        // The converged capture must include remote annotations whose
-        // timestamps are older than the transaction start. Re-read exactly the
-        // IDs that were present in the downloaded snapshots.
-        if (!fullScanAnnotations && annotationIds is { Count: > 0 })
-        {
-            foreach (var chunk in annotationIds.Distinct().Chunk(500))
-            {
-                var names = chunk.Select((_, index) => $"$id{index}").ToArray();
-                var sql = $"""
-                    SELECT Id, BookId, BookFileId, ChapterPath, Fragment, StartOffset, EndOffset,
-                           SelectedText, Prefix, Suffix, Color, UnderlineStyle, Note, CreatedAt, UpdatedAt
-                    FROM ReaderAnnotations WHERE Id IN ({string.Join(", ", names)});
-                    """;
-                using var command = CreateCommand(connection, transaction, sql);
-                for (var index = 0; index < chunk.Length; index++)
-                    AddParameter(command, names[index], chunk[index].ToString());
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-                while (await reader.ReadAsync(cancellationToken))
-                    OverlayAnnotation(ReadAnnotationRow(reader), annotations, annotationIndex);
-            }
-        }
-        snapshot.Annotations = annotations;
 
         var reflections = new List<S3SyncBookReflection>(
             fullScanNonAnnotationTables ? 0 : baseline.BookReflections.Count);
@@ -572,11 +532,11 @@ public sealed partial class S3SyncService
         var reflectionsSql = fullScanNonAnnotationTables
             ? "SELECT BookId, Content, CreatedAt, UpdatedAt FROM ReaderBookReflections;"
             : "SELECT BookId, Content, CreatedAt, UpdatedAt FROM ReaderBookReflections WHERE UpdatedAt > $since;";
-        using (var command = CreateCommand(connection, transaction, reflectionsSql))
+        using (var command = CreateSnapshotCommand(connection, transaction, reflectionsSql))
         {
             if (!fullScanNonAnnotationTables) AddParameter(command, "$since", sinceText);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
                 var reflection = new S3SyncBookReflection
                 {
@@ -596,36 +556,20 @@ public sealed partial class S3SyncService
         }
         snapshot.BookReflections = reflections;
 
-        var progress = new List<S3SyncProgress>(
-            fullScanNonAnnotationTables ? 0 : baseline.Progress.Count);
-        var progressIndex = new Dictionary<Guid, int>();
-        if (!fullScanNonAnnotationTables)
+        // ReaderProgress is tiny (at most one row per book file); scan it in
+        // full so progress held back while reading is always captured on the
+        // next sync after exiting the book, regardless of SnapshotWatermark.
+        var progress = new List<S3SyncProgress>();
+        using (var command = CreateSnapshotCommand(connection, transaction, """
+            SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
+                   ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
+            FROM ReaderProgress;
+            """))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            foreach (var source in baseline.Progress)
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
-                if (recorded.ContainsKey(VersionKey("progress", source.BookFileId.ToString("N")))) continue;
-                progressIndex[source.BookFileId] = progress.Count;
-                progress.Add(source);
-            }
-        }
-        var progressSql = fullScanNonAnnotationTables
-            ? """
-              SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
-                     ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
-              FROM ReaderProgress;
-              """
-            : """
-              SELECT BookId, BookFileId, ChapterPath, Fragment, ChapterIndex, ScrollPosition,
-                     ProgressPercent, FlowMode, UpdatedAt, ContentPositionJson
-              FROM ReaderProgress WHERE UpdatedAt > $since;
-              """;
-        using (var command = CreateCommand(connection, transaction, progressSql))
-        {
-            if (!fullScanNonAnnotationTables) AddParameter(command, "$since", sinceText);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                var row = new S3SyncProgress
+                progress.Add(new S3SyncProgress
                 {
                     BookId = ParseGuid(reader.GetString(0), "ReaderProgress.BookId"),
                     BookFileId = ParseGuid(reader.GetString(1), "ReaderProgress.BookFileId"),
@@ -637,28 +581,21 @@ public sealed partial class S3SyncService
                     FlowMode = reader.GetInt32(7),
                     UpdatedAt = ParseTimestamp(reader.GetString(8)),
                     ContentPositionJson = NullableString(reader, 9)
-                };
-                if (progressIndex.TryGetValue(row.BookFileId, out var index))
-                    progress[index] = row;
-                else
-                {
-                    progressIndex[row.BookFileId] = progress.Count;
-                    progress.Add(row);
-                }
+                });
             }
         }
         snapshot.Progress = progress;
 
         // Bookmarks can be re-pointed to another book without a timestamp;
         // the table is small, so read it in full.
-        using (var command = CreateCommand(connection, transaction, """
+        using (var command = CreateSnapshotCommand(connection, transaction, """
             SELECT Id, BookId, BookFileId, ChapterPath, Fragment, ChapterIndex,
                    ScrollPosition, FlowMode, Title, Quote, CreatedAt, ContentPositionJson
             FROM ReaderBookmarks;
             """))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.Bookmarks.Add(new S3SyncBookmark
                 {
                     Id = ParseGuid(reader.GetString(0), "ReaderBookmarks.Id"),
@@ -676,10 +613,12 @@ public sealed partial class S3SyncService
                 });
         }
 
+        // A pre-upgrade baseline omitted typography, even for unchanged SQLite rows.
+        var scanLayouts = fullScanNonAnnotationTables || baseline.Layouts.Any(row => row.NeedsTypographyCapture);
         var layouts = new List<S3SyncLayout>(
-            fullScanNonAnnotationTables ? 0 : baseline.Layouts.Count);
+            scanLayouts ? 0 : baseline.Layouts.Count);
         var layoutIndex = new Dictionary<Guid, int>();
-        if (!fullScanNonAnnotationTables)
+        if (!scanLayouts)
         {
             foreach (var source in baseline.Layouts)
             {
@@ -688,52 +627,15 @@ public sealed partial class S3SyncService
                 layouts.Add(source);
             }
         }
-        var layoutsSql = fullScanNonAnnotationTables
-            ? """
-              SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                     FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
-                     UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
-                     AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt
-              FROM ReaderLayoutSettings;
-              """
-            : """
-              SELECT BookId, BookFileId, FontScale, LineHeight, MaxWidth, BodyPadding,
-                     FontFamily, FlowMode, VerticalWriting, TwoPageMode, ParagraphIndent,
-                     UseBookOverride, AppearanceTheme, AppearancePaperEnabled,
-                     AppearancePaperStrength, AppearanceFibersEnabled, ProfileUpdatedAt, LayoutUpdatedAt, UpdatedAt
-              FROM ReaderLayoutSettings
-              WHERE UpdatedAt > $since OR (ProfileUpdatedAt IS NOT NULL AND ProfileUpdatedAt > $since);
-              """;
-        using (var command = CreateCommand(connection, transaction, layoutsSql))
+        var layoutsSql = scanLayouts ? SelectLayoutRows + ";" : SelectLayoutRows +
+            " WHERE UpdatedAt > $since OR ProfileUpdatedAt > $since OR LayoutUpdatedAt > $since;";
+        using (var command = CreateSnapshotCommand(connection, transaction, layoutsSql))
         {
-            if (!fullScanNonAnnotationTables) AddParameter(command, "$since", sinceText);
+            if (!scanLayouts) AddParameter(command, "$since", sinceText);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
             {
-                var layout = new S3SyncLayout
-                {
-                    BookId = ParseGuid(reader.GetString(0), "ReaderLayoutSettings.BookId"),
-                    BookFileId = ParseGuid(reader.GetString(1), "ReaderLayoutSettings.BookFileId"),
-                    FontScale = reader.GetDouble(2),
-                    LineHeight = reader.GetDouble(3),
-                    MaxWidth = reader.GetDouble(4),
-                    BodyPadding = reader.GetDouble(5),
-                    FontFamily = NullableString(reader, 6),
-                    FlowMode = reader.GetInt32(7),
-                    VerticalWriting = reader.GetInt32(8) != 0,
-                    TwoPageMode = reader.GetInt32(9) != 0,
-                    ParagraphIndent = reader.GetInt32(10) != 0,
-                    UseBookOverride = reader.GetInt32(11) != 0,
-                    AppearanceTheme = Enum.IsDefined((ReaderTheme)reader.GetInt32(12))
-                        ? (ReaderTheme)reader.GetInt32(12)
-                        : ReaderTheme.Classic,
-                    AppearancePaperEnabled = reader.GetInt32(13) != 0,
-                    AppearancePaperStrength = reader.GetDouble(14),
-                    AppearanceFibersEnabled = reader.GetInt32(15) != 0,
-                    ProfileUpdatedAt = reader.IsDBNull(16) ? null : ParseTimestamp(reader.GetString(16)),
-                    LayoutUpdatedAt = reader.IsDBNull(17) ? null : ParseTimestamp(reader.GetString(17)),
-                    UpdatedAt = ParseTimestamp(reader.GetString(18))
-                };
+                var layout = ReadSnapshotLayout(reader);
                 if (layoutIndex.TryGetValue(layout.BookFileId, out var index))
                     layouts[index] = layout;
                 else
@@ -747,7 +649,7 @@ public sealed partial class S3SyncService
 
         // Reading stats are small (one row per file) and CaptureAllAsync
         // mutates their per-device counters, so read them fresh.
-        using (var command = CreateCommand(connection, transaction, """
+        using (var command = CreateSnapshotCommand(connection, transaction, """
             SELECT s.BookId, s.BookFileId, s.CumulativeSeconds, s.ProgressPercent,
                    s.CompletedChapters, s.TotalChapters, s.UpdatedAt,
                    COALESCE(h.Title, ''), COALESCE(h.Sha256, ''), s.HasFinished
@@ -756,7 +658,7 @@ public sealed partial class S3SyncService
             """))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadSnapshotRowAsync(reader, cancellationToken))
                 snapshot.ReadingStats.Add(new S3SyncReadingStats
                 {
                     BookId = ParseGuid(reader.GetString(0), "ReaderReadingStats.BookId"),
@@ -779,6 +681,7 @@ public sealed partial class S3SyncService
             FilterReadingTombstones(snapshot.Tombstones, readingReset),
             GetRecordedTombstones(recorded, snapshot));
         await CaptureReadingMaterialBooksAsync(connection, transaction, snapshot, cancellationToken);
+        await CaptureTrashAndPurgesAsync(connection, transaction, snapshot, cancellationToken);
         await EnsureVersionSchemaAsync(connection, transaction, cancellationToken);
         var clock = await S3SyncClock.LoadAsync(connection, transaction, deviceId, cancellationToken);
         await AssignSnapshotVersionsAsync(connection, transaction, snapshot, baseline, clock, cancellationToken);

@@ -96,6 +96,7 @@ public sealed partial class NativePdfReaderHost
     public void ClearSelection()
     {
         _longPress.Cancel();
+        _touchPages = null;
         _selectionRanges = null;
         _wordSelectionActive = false;
         _selectionStart = _selectionEnd = 0;

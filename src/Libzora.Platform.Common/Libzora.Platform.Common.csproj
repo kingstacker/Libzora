@@ -4,6 +4,7 @@
     <RootNamespace>Libzora.Platform.Common</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Libzora.Platform.Common.Tests" />
     <ProjectReference Include="..\Libzora.Core\Libzora.Core.csproj" />
     <ProjectReference Include="..\Libzora.Infrastructure\Libzora.Infrastructure.csproj" />
   </ItemGroup>

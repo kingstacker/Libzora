@@ -42,7 +42,7 @@ final class ReaderLayoutTests: XCTestCase {
         checkpoint("排版修复-英文断词")
     }
 
-    func testTypographyPanelAndPairedLatinFont() {
+    func testTypographyPanelFitsFiveControls() {
         openBook("英文断词")
         let page = app.otherElements["reader.page"]
         if !app.buttons["reader.排版"].exists {
@@ -52,36 +52,15 @@ final class ReaderLayoutTests: XCTestCase {
         XCTAssertTrue(typoButton.waitForExistence(timeout: 10), app.debugDescription)
         typoButton.tap()
 
-        let scroll = app.scrollViews["typography.scroll"]
-        if scroll.exists { scroll.swipeUp() }
-        let advancedRow = app.buttons["typography.advanced"]
-        XCTAssertTrue(advancedRow.waitForExistence(timeout: 10), app.debugDescription)
-        checkpoint("排版设置主面板-高级排版入口")
-        advancedRow.tap()
-
-        let latinRow = app.buttons["typography.latinFontFamily"]
-        XCTAssertTrue(latinRow.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.segmentedControls["typography.alignment"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.segmentedControls["typography.hyphenation"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.segmentedControls["typography.cjkLatinSpacing"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.segmentedControls["typography.widowsOrphans"].waitForExistence(timeout: 5))
-        checkpoint("高级排版二级页")
-
-        latinRow.tap()
-        let georgia = app.buttons["latinFontPicker.option.system:Georgia"]
-        XCTAssertTrue(georgia.waitForExistence(timeout: 10), app.debugDescription)
-        checkpoint("英文字体选择器")
-        georgia.tap()
-
-        let advDone = app.buttons["advancedTypography.done"]
-        if advDone.waitForExistence(timeout: 5) { advDone.tap() }
-        let done = app.buttons["typography.done"]
-        if done.waitForExistence(timeout: 5) { done.tap() }
-        // Tap center to hide chrome for clean body capture.
-        if app.buttons["reader.排版"].exists {
-            page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["typography.fontFamily"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["typography.fontScale"].exists)
+        for key in ["paper", "spacing", "flowMode"] {
+            XCTAssertTrue(app.segmentedControls["typography.\(key)"].isHittable)
         }
-        checkpoint("英文正文-Georgia西文字体")
+        XCTAssertTrue(app.buttons["typography.autoScroll"].exists)
+        XCTAssertFalse(app.segmentedControls["typography.indent"].exists)
+        checkpoint("阅读设置-五项同屏")
+        app.buttons["typography.done"].tap()
     }
 
     private func openBook(_ label: String) {

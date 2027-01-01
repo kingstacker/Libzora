@@ -58,7 +58,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private ChapterContent? _layoutCompletionContent;
     private Task? _layoutCompletionTask;
     private Size? _initialViewportSize;
-    private const int InitialComposeAheadCharacters = 8000;
+    // Compose ~5-8 phone screens ahead for immediate display and first page
+    // turns while letting CompleteLayoutInBackground finish long chapters.
+    private const int InitialComposeAheadCharacters = 3200;
 
     /// <summary>
     /// Supplies the host container size before Avalonia completes the first
@@ -92,7 +94,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private readonly List<TableTextRange> _tableTextRanges = new();
     private ChapterLayout? _layout;
     private string? _spreadCompanionChapterPath;
-    private ChapterLayout? _spreadCompanionLayout;
+    private ChapterLayout? _spreadCompanionLayout => _spread?.Companion;
     private string? _scrollNextChapterPath;
     private string? _scrollNextChapterLayoutPath;
     private ChapterLayout? _scrollNextChapterLayout;
@@ -178,6 +180,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     private bool _suppressScrollBarSync;
 
     private readonly List<ReaderAnnotation> _annotations = new();
+    private readonly List<ReaderAnnotation> _previewAnnotations = new();
     private int _annotationsVersion;
     private Guid? _hoveredAnnotationId;
     private List<(ReaderAnnotation Annotation, IReadOnlyList<SKRect> Bands)>? _annotationHoverBands;
@@ -231,6 +234,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public NativeReaderHost()
     {
         Focusable = true;
+        DetachedFromVisualTree += (_, _) => SetAutoScroll(false);
         ClipToBounds = true;
         ScrollBarAutoHide.SetIsEnabled(_scrollBar, true);
         ReadyTask = _readyTcs.Task;
@@ -239,6 +243,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _scrollBar.Scroll += (_, args) =>
         {
             if (_suppressScrollBarSync) return;
+            SetAutoScroll(false);
             _suppressScrollBarSync = true;
             try
             {
@@ -300,8 +305,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     public void Stop()
     {
+        SetAutoScroll(false);
         _longPress.Cancel();
         ClearPaginatedPixels();
+        if (UseCachedProseScrollRendering) RetireScrollTiles();
         CancelPendingPageClick();
         ++_configurationVersion;
         _paginatedNeighbors = null;
@@ -309,11 +316,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _relayoutCts?.Cancel();
         _navigationCts?.Cancel();
         _previousChapterPreviewCts?.Cancel();
+        if (_mangaWindow is not null)
+        {
+            CancelImagePrefetch();
+            ClearMangaImages();
+        }
     }
 
     public void Dispose()
     {
         _disposed = true;
+        SetAutoScroll(false);
         ClearPaginatedPixels();
         _pagePixelPrewarmTimer = null;
         _pagePixels = null;
@@ -322,14 +335,15 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _longPress.Dispose();
         _previousChapterPreviewCts?.Cancel();
         _scrollPreviousChapterPreview = null;
+        _scrollLeadingChapterPreviews = [];
         _scrollNextChapterPreview = null;
+        _scrollTrailingChapterPreviews = [];
         CancelPendingPageClick();
         _relayoutCts?.Cancel();
         _scrollEmitTimer?.Stop();
         _scrollEmitTimer = null;
-        _imagePrefetchCancellation?.Cancel();
-        _imagePrefetchCancellation?.Dispose();
-        _imagePrefetchCancellation = null;
+        CancelImagePrefetch();
+        ClearMangaImages();
         _navigationCts?.Cancel();
         _navigationCts?.Dispose();
         _navigationCts = null;
@@ -357,20 +371,23 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _ = Task.WhenAll(workers).ContinueWith(completed =>
                 {
                     _ = completed.Exception;
-                    fonts.Dispose();
+                    ReturnFontLibrary(fonts);
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
         }
         _layout = null;
+        _spread = null;
+        _spreadDocument = null;
+        _spreadFragments = null;
+        _spreadNeighbors = null;
         _content = null;
         _tableTextRanges.Clear();
         _speechHighlight = null;
         InvalidateSpeechTextSnapshot();
+        ClearScrollPixels();
         _scrollTiles?.Dispose();
         _scrollTiles = null;
-        _scrollTilePrewarmTimer?.Stop();
         _scrollTilePrewarmTimer = null;
-        _scrollRenderScene = null;
         _bitmap?.Dispose();
         _bitmap = null;
     }

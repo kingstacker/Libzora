@@ -395,6 +395,9 @@ public partial class MainWindow
             _readerPdfIndexError = null;
             UpdateReaderBookmarkCornerSurface();
 
+            _readerSuppressProgressSaveAfterRemoteReset = false;
+            _readerBookExistedInLibrary = await _library.GetBookAsync(card.Book.Id, token) is not null;
+            _readerOpenedReadingDataReset = await _readerData.GetReadingDataResetAsync(token);
             var progress = await _readerData.GetProgressAsync(file.Id, token);
             token.ThrowIfCancellationRequested();
             var hasInitialTarget = TryResolveInitialPdfPage(initialLocation, pageCount, out var initialPdfPage);
@@ -410,9 +413,21 @@ public partial class MainWindow
                 _readerChapterIndex = _readerPdfPage - 1;
                 var syncedMarker = await _readerData.GetSyncedPositionMarkerAsync(file.Id, token);
                 token.ThrowIfCancellationRequested();
-                if (syncedMarker is not null && Math.Clamp(syncedMarker.ChapterIndex + 1, 1, pageCount) == _readerPdfPage)
+                if (syncedMarker is not null)
                 {
-                    _readerActiveSyncedMarker = syncedMarker with { ChapterIndex = _readerPdfPage - 1 };
+                    if (syncedMarker.PreviousLocalProgress is { } aheadLocal)
+                    {
+                        progress = aheadLocal;
+                        _readerPdfPage = Math.Clamp(aheadLocal.ChapterIndex + 1, 1, pageCount);
+                        _readerChapterIndex = _readerPdfPage - 1;
+                        _readerPendingSyncedPositionConflict = (aheadLocal, syncedMarker);
+                        _readerHandledSyncedMarkerAt = syncedMarker.SyncedAt;
+                    }
+                    else if (Math.Clamp(syncedMarker.ChapterIndex + 1, 1, pageCount) == _readerPdfPage)
+                    {
+                        _readerActiveSyncedMarker = syncedMarker with { ChapterIndex = _readerPdfPage - 1 };
+                        _readerHandledSyncedMarkerAt = syncedMarker.SyncedAt;
+                    }
                 }
             }
             _readerTocItems = [];
@@ -476,7 +491,12 @@ public partial class MainWindow
             UpdateReaderToolbar();
             await UpdateReaderBookmarkIndicatorAsync();
             await RefreshReaderSeriesContextAsync(card, token);
-            await SaveReaderProgressAsync(token);
+            if (await _readerData.GetReadingDataResetAsync(token) != _readerOpenedReadingDataReset)
+                _pendingOpenReaderRefreshAfterS3Sync = true;
+            else if (_readerPendingSyncedPositionConflict is null)
+                await SaveReaderProgressAsync(token, isUserNavigation: false);
+            else
+                _ = ResolvePendingDesktopSyncedPositionConflictAsync(token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

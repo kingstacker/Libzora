@@ -19,12 +19,12 @@ public sealed partial class SettingsTests
     [InlineData("en-US", true)]
     public Task FeedbackGuideNeedsNoAccountAndHasNoUploadControls(string language, bool signedIn) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         ((Libzora.App)Application.Current!).ApplyLanguage(language);
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
-        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, "test_reader", AccountHttpHandler.TestPassword);
+        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword);
         var requests = handler.RequestCount;
         var window = new FeedbackWindow(service);
         try
@@ -34,6 +34,9 @@ public sealed partial class SettingsTests
             Assert.Null(window.FindControl<TextBlock>("IssuesUrlText"));
             Assert.Null(window.FindControl<TextBlock>("FeedbackServiceNote"));
             Assert.Null(window.FindControl<Button>("OpenAccountCenterButton"));
+            var emailButton = window.FindControl<Button>("CopySupportEmailButton")!;
+            Assert.True(emailButton.IsEnabled);
+            Assert.Contains("support@libzora.org", window.FindControl<TextBlock>("SupportEmailText")!.Text);
             Assert.True(window.FindControl<Button>("OpenIssuesButton")!.IsEnabled);
             var group = window.FindControl<Button>("CopyUserGroupButton")!;
             Assert.True(group.IsEnabled);
@@ -44,11 +47,14 @@ public sealed partial class SettingsTests
                 Assert.Null(window.FindControl<Control>(name));
             Assert.Equal(requests, handler.RequestCount);
             Assert.Equal(signedIn, (await service.GetStatusAsync()).IsLoggedIn);
-            group.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            emailButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => window.FindControl<TextBlock>("StatusText")!.IsVisible);
-            Assert.Equal("1109898894", await window.Clipboard!.TryGetTextAsync());
-            Assert.Equal(language == "en-US" ? "Group number copied to clipboard." : "群号已复制到剪贴板。",
+            Assert.Equal("support@libzora.org", await window.Clipboard!.TryGetTextAsync());
+            Assert.Equal(language == "en-US" ? "Email address copied to clipboard." : "邮箱已复制到剪贴板。",
                 window.FindControl<TextBlock>("StatusText")!.Text);
+            group.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => window.FindControl<TextBlock>("StatusText")!.Text == (language == "en-US" ? "Group number copied to clipboard." : "群号已复制到剪贴板。"));
+            Assert.Equal("1109898894", await window.Clipboard!.TryGetTextAsync());
             Capture(window, $"{language}-{(signedIn ? "signed-in" : "signed-out")}-feedback");
             window.FindControl<Button>("CloseButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.False(window.IsVisible);
@@ -65,11 +71,11 @@ public sealed partial class SettingsTests
     [InlineData(true)]
     public Task RetiredFeedbackServiceCallsNeverUploadOrInvalidateTheSession(bool signedIn) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         using var handler = new AccountHttpHandler();
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
-        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, "test_reader", AccountHttpHandler.TestPassword);
+        if (signedIn) await service.SignInAsync(AccountService.DefaultServerUrl, AccountHttpHandler.TestUsername, AccountHttpHandler.TestPassword);
         var requests = handler.RequestCount;
         var draft = new FeedbackDraft { RequestId = Guid.NewGuid(), Type = FeedbackTypes.Bug, Content = "Fictional retired feedback report.",
             AppVersion = "test", Platform = "macos", PlatformVersion = "test", DeviceModel = "fictional" };

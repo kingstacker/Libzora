@@ -403,7 +403,7 @@ public partial class MainWindow
     }
 
     private static string FormatKindleEmailAttachmentSize(long fileSizeBytes) =>
-        $"{fileSizeBytes / (1024d * 1024d):0.#} MB";
+        ByteSizeFormat.Format(fileSizeBytes, fractionFormat: "0.#");
 
     private async Task<bool> EnsureKindleEmailAttachmentWithinLimitAsync(string title, string filePath)
     {

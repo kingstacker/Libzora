@@ -33,6 +33,18 @@ struct NativeWidgetNavigationIntent {
 }
 
 enum NativeWidgetNavigationPolicy {
+    enum LaunchDestination { case shelf, tab, reader, retry }
+
+    static let launchTransitionDuration = 0.18
+
+    /// The first library result, never a timer or a cosmetic task, gates entry.
+    static func launchDestination(libraryLoaded: Bool, cancelled: Bool,
+                                  requestedTab: Int?, hasReader: Bool) -> LaunchDestination {
+        guard libraryLoaded && !cancelled else { return .retry }
+        if requestedTab != nil { return .tab }
+        return hasReader ? .reader : .shelf
+    }
+
     /// Backend opening/closing flags are intentionally not presentation gates.
     /// Tabs need only a prepared shell and an actually dismissed reader modal.
     static func canPresentTab(libraryPreparing: Bool, readerVisible: Bool) -> Bool {
@@ -51,12 +63,20 @@ enum NativeWidgetNavigationPolicy {
         preparingLibrary || !libraryLoaded || restoringReader
     }
 
-    /// Warm widget book opens arriving while waking from background must wait
-    /// until the live foreground scene commits before snapshotting or mounting
-    /// the reader; otherwise the snapshot captures a blank white surface.
+    /// Warm widget book opens start loading immediately so book parsing and
+    /// layout overlap with iOS's home-screen zoom animation instead of waiting
+    /// up to 500ms for foreground activation.
     static func shouldAwaitForegroundBeforeBookOpen(isWidgetSource: Bool,
                                                     useBrandCover: Bool,
                                                     isApplicationActive: Bool) -> Bool {
-        isWidgetSource && !useBrandCover && !isApplicationActive
+        false
+    }
+
+    /// Only capture a live window snapshot when the app is already active in
+    /// the foreground; background wake-ups can snapshot a blank white surface.
+    static func shouldCaptureWidgetEntrySnapshot(isWidgetSource: Bool,
+                                                 useBrandCover: Bool,
+                                                 isApplicationActive: Bool) -> Bool {
+        isWidgetSource && !useBrandCover && isApplicationActive
     }
 }

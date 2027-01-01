@@ -21,10 +21,31 @@ namespace Libzora;
 /// </summary>
 public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPageSnapshotProvider, IReaderAppearanceHost, IReaderConfiguredHost, IReaderLocationHost, IReaderLayoutNavigationHost, IReaderPaginationHost, IReaderAnnotationHost, IReaderSpeechHost, IReaderSelectionHost, IReaderAnnotationBoundsHost, IReaderFootnoteVisualHost, IReaderPageCountHost, IReaderVisualTransitionHost
 {
-    public Task<byte[]?> CaptureVisiblePageAsync(CancellationToken cancellationToken)
+    public async Task<byte[]?> CaptureVisiblePageAsync(CancellationToken cancellationToken)
     {
-        if (UseCachedScrollRendering && IsContinuousProseScroll && _layout is not null)
-            return Task.FromResult(CaptureCachedScrollPage(cancellationToken));
+        if (_settings.MangaMode && !_disposed)
+        {
+            if (_mangaWindow != CurrentMangaWindow()) PrefetchVisibleImages();
+            var ready = _mangaVisibleReady;
+            await ready.WaitAsync(cancellationToken);
+            if (_disposed || ready != _mangaVisibleReady || _mangaWindow != CurrentMangaWindow()) return null;
+            // The worker may finish before its coalesced redraw runs.
+            _bitmapDirty = true;
+        }
+        return await CaptureVisiblePageCoreAsync(preferFastJpeg: false, cancellationToken);
+    }
+
+    /// <summary>
+    /// Fast JPEG-encoded capture for transient iOS transition overlays (opaque
+    /// paper), avoiding the slow lossless PNG encode on 3x viewports.
+    /// </summary>
+    public Task<byte[]?> CaptureTransitionSnapshotAsync(CancellationToken cancellationToken)
+        => CaptureVisiblePageCoreAsync(preferFastJpeg: true, cancellationToken);
+
+    private Task<byte[]?> CaptureVisiblePageCoreAsync(bool preferFastJpeg, CancellationToken cancellationToken)
+    {
+        if (CanUseCachedScroll && _layout is not null)
+            return Task.FromResult(CaptureCachedScrollPage(cancellationToken, preferFastJpeg));
         var bitmap = _bitmap;
         if (bitmap is null)
         {
@@ -63,7 +84,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             canvas.DrawImage(content, bounds);
             canvas.Restore();
             using var image = surface.Snapshot();
-            using var data = image.Encode(SKEncodedImageFormat.Png, 90);
+            using var data = preferFastJpeg
+                ? image.Encode(SKEncodedImageFormat.Jpeg, 92)
+                : image.Encode(SKEncodedImageFormat.Png, 90);
             return Task.FromResult<byte[]?>(data.ToArray());
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException)

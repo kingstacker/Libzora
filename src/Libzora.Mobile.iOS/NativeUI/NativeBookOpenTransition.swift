@@ -397,7 +397,7 @@ private struct NativeBookTransitionAmbientTint: View {
     let opacity: Double
 
     var body: some View {
-        let colors = store.ambient.colors
+        let colors = store.isColorfulModeActive ? store.ambient.colors : []
         if !colors.isEmpty {
             let first = colors[0]
             let middle = colors[colors.count / 2]

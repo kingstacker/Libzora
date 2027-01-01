@@ -27,6 +27,7 @@ public partial class MainWindow
         if (Application.Current is App app) app.ApplyTheme(theme);
         ScheduleAppSettingsAutoSave();
         _appSettings = _appSettings with { MainTheme = theme };
+        RefreshReadingCompanionSettingsUi();
         BroadcastPluginThemeChanged(theme.ToString());
     }
 

@@ -30,7 +30,6 @@ struct NativeNameSheet: View {
                 .frame(maxWidth: .infinity)
                 .background(NativeAmbientBackground())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-                .modifier(NativeKeyboardDone())
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(L("取消")) { dismiss() }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) { Button(button) {
@@ -55,9 +54,13 @@ struct NativeBookDetailPage: View {
     @State private var reflection: BookReflectionRecord?
     @State private var reflectionLoaded = false
     @State private var exportingBook = false
+    @State private var choosingFormat = false
+    @State private var pendingRead: (bookId: String, fileId: String)?
     @State private var statusPicker = false
     @State private var busy = false
     @State private var expanded = false
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryText: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
     private var book: LibraryBook? { store.library.first { $0.id == bookId } }
 
     var body: some View {
@@ -76,8 +79,21 @@ struct NativeBookDetailPage: View {
                             Image(systemName: book.favorite ? "star.fill" : "star").frame(width: 44, height: 44)
                         }.buttonStyle(.plain).disabled(busy).accessibilityLabel(book.favorite ? L("取消收藏") : L("收藏"))
                         Menu {
+                            Section {
+                                Button(reflection?.hasContent == true ? L("编辑读后思考") : L("写读后思考")) {
+                                    reflectionEditor = true
+                                }
+                                .accessibilityIdentifier("book.reflection.edit")
+                                Button(L("编辑书籍信息")) { editor = true }
+                                    .accessibilityIdentifier("book.info.edit")
+                            }
                             Button(L("加入收藏夹")) { folders = true }
                             Button(L("重命名")) { rename = true }; Button(L("发送到 Kindle")) { action("kindle") }
+                            if book.hasMultipleFiles {
+                                Button(L("选择阅读格式")) { choosingFormat = true }
+                                    .disabled(store.openingReader || store.closingReader)
+                                    .accessibilityIdentifier("book.chooseFormat")
+                            }
                             Button(L("导出原书")) { exportingBook = true }
                             Button(L("移到回收站"), role: .destructive) { action("delete") }
                         } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
@@ -97,7 +113,6 @@ struct NativeBookDetailPage: View {
                                     bookHeader(book, coverWidth: coverWidth)
                                     bookInformation(book, wide: false)
                                 }
-                                .frame(maxWidth: 640)
                                 .frame(maxWidth: .infinity)
                             }
                         }
@@ -108,11 +123,7 @@ struct NativeBookDetailPage: View {
                     }
                 }
                 if let book {
-                    Button {
-                        let key = "detail:\(book.id)"
-                        let frame = NativeBookCoverFrames.get(key)
-                        store.perform { try await store.openReader(book, sourceFrame: frame, sourceKey: key, source: .library) }
-                    } label: {
+                    Button { read(book) } label: {
                         Text(book.progress > 0 ? L("继续阅读 · {0}%", String(format: "%.0f", locale: NativeLocalization.locale, book.progress)) : L("开始阅读"))
                     }.buttonStyle(NativeLiquidGlassButtonStyle()).disabled(store.openingReader).accessibilityIdentifier("book.read")
                         .frame(maxWidth: 420)
@@ -120,7 +131,8 @@ struct NativeBookDetailPage: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-        }.background(NativeAmbientBackground()).navigationBarHidden(true).modifier(NativeHideTabBar())
+            .background(NativeBookDetailBackground(cover: book.flatMap { NativeVisibleCover($0) }, wide: wide))
+        }.navigationBarHidden(true).modifier(NativeHideTabBar())
             .sheet(isPresented: $editor) { if let book { NativeBookEditor(store: store, book: book) } }
             .sheet(isPresented: $folders) { NativeBookCollections(store: store, bookId: bookId) }
             .sheet(isPresented: $rename) {
@@ -137,10 +149,36 @@ struct NativeBookDetailPage: View {
                 }
             }
             .sheet(isPresented: $exportingBook) {
-                NativeBookFilePicker(store: store, bookId: bookId)
+                NativeBookFilePicker(action: .export, store: store, bookId: bookId)
+            }
+            .sheet(isPresented: $choosingFormat, onDismiss: openSelectedFile) {
+                NativeBookFilePicker(action: .read { owner, file in
+                    pendingRead = (owner, file)
+                }, store: store, bookId: bookId)
             }
             .sheet(isPresented: $statusPicker) { NativeBookReadingStatusPicker(store: store, bookId: bookId) }
             .task(id: bookId) { await loadReflection() }
+            .onChange(of: store.readingMaterialsRevision) { _ in Task { await loadReflection() } }
+            .onChange(of: store.syncDataRevision) { _ in Task { await loadReflection() } }
+    }
+
+    /// Present the reader only after the format sheet has actually closed.
+    /// A cancelled sheet, removed book or intervening reader open wins.
+    private func openSelectedFile() {
+        guard let selection = pendingRead else { return }
+        pendingRead = nil
+        guard let book, selection.bookId == book.id,
+              !store.openingReader, !store.closingReader, !store.readerPresentationActive,
+              store.readerBook == nil else { return }
+        read(book, fileId: selection.fileId)
+    }
+
+    private func read(_ book: LibraryBook, fileId: String? = nil) {
+        let key = "detail:\(book.id)"
+        let frame = NativeBookCoverFrames.get(key)
+        store.perform {
+            try await store.openReader(book, sourceFrame: frame, sourceKey: key, source: .library, bookFileId: fileId)
+        }
     }
 
     private func bookHeader(_ book: LibraryBook, coverWidth: CGFloat) -> some View {
@@ -152,10 +190,10 @@ struct NativeBookDetailPage: View {
                 .frame(maxWidth: .infinity)
             Text(book.title).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(3).lineSpacing(5)
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 28)
-            Text(book.authors).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
+            Text(book.authors).font(NativeTheme.font(14)).foregroundStyle(secondaryText)
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 6)
             Text(L("{0} · {1} · 已读 {2}%", book.formats, book.size, String(format: "%.0f", locale: NativeLocalization.locale, book.progress)))
-                .font(NativeTheme.font(12.5, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
+                .font(NativeTheme.font(12.5, relativeTo: .caption)).foregroundStyle(mutedText)
                 .frame(maxWidth: .infinity).padding(.top, 8)
         }.accessibilityElement(children: .contain).accessibilityIdentifier("book.detail.header")
     }
@@ -164,21 +202,18 @@ struct NativeBookDetailPage: View {
         VStack(alignment: .leading, spacing: 0) {
             if let description = book.description, !description.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(description).font(NativeTheme.font(14)).foregroundStyle(NativeTheme.secondary)
+                    Text(description).font(NativeTheme.font(14)).foregroundStyle(secondaryText)
                         .lineLimit(expanded ? nil : 5).lineSpacing(7).textSelection(.enabled)
                     Button(expanded ? L("收起") : L("展开全部")) { expanded.toggle() }
-                        .font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
+                        .font(NativeTheme.font(14)).foregroundStyle(mutedText).buttonStyle(.plain)
                 }.padding(.top, wide ? 0 : 32)
             }
             reflectionSection(wide: wide && (book.description?.isEmpty ?? true))
-            HStack {
-                Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
-                Spacer()
-                Button(L("编辑")) { editor = true }.font(NativeTheme.font(14)).foregroundStyle(NativeTheme.muted).buttonStyle(.plain)
-            }.padding(.top, 24).padding(.bottom, 4)
+            Text(L("书籍信息")).font(NativeTheme.font(13)).foregroundStyle(mutedText)
+                .padding(.top, 24).padding(.bottom, 4)
             VStack(spacing: 14) {
                 HStack {
-                    Text(L("阅读状态")).foregroundStyle(NativeTheme.muted)
+                    Text(L("阅读状态")).foregroundStyle(mutedText)
                     Spacer()
                     Button {
                         statusPicker = true
@@ -199,60 +234,44 @@ struct NativeBookDetailPage: View {
     @ViewBuilder private func fact(_ name: String, _ value: String?) -> some View {
         if let value, !value.isEmpty {
             HStack(alignment: .top, spacing: 8) {
-                Text(name).foregroundStyle(NativeTheme.muted)
+                Text(name).foregroundStyle(mutedText)
                     .frame(minWidth: 88, maxWidth: 136, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(value).foregroundStyle(NativeTheme.secondary).frame(maxWidth: .infinity, alignment: .trailing).multilineTextAlignment(.trailing)
+                Text(value).foregroundStyle(secondaryText).frame(maxWidth: .infinity, alignment: .trailing).multilineTextAlignment(.trailing)
             }
         }
     }
     @ViewBuilder private func reflectionSection(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(L("读后思考")).font(NativeTheme.font(13)).foregroundStyle(NativeTheme.muted)
-                Spacer()
-                Button(reflection?.hasContent == true ? L("编辑") : L("写读后思考")) {
-                    reflectionEditor = true
-                }
-                .font(NativeTheme.font(14))
-                .foregroundStyle(NativeTheme.muted)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("book.reflection.edit")
-            }
-            Button { reflectionEditor = true } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    if !reflectionLoaded {
-                        Text(L("正在读取读后思考…"))
-                            .font(NativeTheme.font(13.5))
-                            .foregroundStyle(NativeTheme.muted)
-                    } else if let reflection, reflection.hasContent {
-                        if !reflection.previewMarkdown.isEmpty {
-                            NativeMarkdownView(reflection.previewMarkdown, fontSize: 13.5, muted: true)
-                                .frame(maxHeight: 150, alignment: .topLeading)
-                                .clipped()
-                        } else {
-                            Text(L("（包含图片内容，轻点查看或编辑）"))
-                                .font(NativeTheme.font(13.5))
-                                .foregroundStyle(NativeTheme.secondary)
-                        }
-                        if let updated = NativeBookReflectionPolicy.formatUpdatedTimestamp(reflection.updatedAt) {
-                            Text(L("更新时间：{0}", updated))
-                                .font(NativeTheme.font(11.5, relativeTo: .caption))
-                                .foregroundStyle(NativeTheme.muted)
-                        }
-                    } else {
-                        Text(L("还没有写下读后思考。"))
-                            .font(NativeTheme.font(13.5))
-                            .foregroundStyle(NativeTheme.muted)
+            Text(L("读后思考")).font(NativeTheme.font(13)).foregroundStyle(mutedText)
+            VStack(alignment: .leading, spacing: 6) {
+                if let reflection, reflection.hasContent {
+                    NativeMarkdownView(
+                        reflection.content,
+                        fontSize: 14,
+                        muted: false,
+                        imageMaxHeight: 160,
+                        selectable: false,
+                        blockSpacing: 8
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: 220, alignment: .topLeading)
+                    .clipped()
+                    if let updated = NativeBookReflectionPolicy.formatUpdatedTimestamp(reflection.updatedAt) {
+                        Text(L("更新时间：{0}", updated))
+                            .font(NativeTheme.font(11.5, relativeTo: .caption))
+                            .foregroundStyle(mutedText)
                     }
+                } else {
+                    Text(reflectionLoaded ? L("还没有写下读后思考。") : L("正在读取读后思考…"))
+                        .font(NativeTheme.font(13.5))
+                        .foregroundStyle(mutedText)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 12))
-                .contentShape(RoundedRectangle(cornerRadius: 12))
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("book.reflection.card")
         }
         .padding(.top, wide ? 0 : 24)
@@ -333,7 +352,7 @@ struct NativeBookEditor: View {
             }
             .modifier(NativeScrollDismissesKeyboard())
             .background(NativeAmbientBackground())
-            .navigationTitle(L("编辑书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
+            .navigationTitle(L("编辑书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(L("取消")) { dismiss() }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) { Button(L("保存")) {
@@ -456,8 +475,12 @@ struct NativeCollectionPage: View {
             HStack(spacing: 0) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .accessibilityLabel(L("返回收藏夹")).accessibilityIdentifier("collection.back")
-                Text(folder?.name ?? L("收藏夹")).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    Spacer(minLength: 0)
+                } else {
+                    Text(folder?.name ?? L("收藏夹")).font(NativeTheme.font(21, relativeTo: .title2)).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                }
                 if folder?.automatic == false {
                     Button { addBooks = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
                         .accessibilityLabel(L("添加书籍")).accessibilityIdentifier("collection.add")
@@ -473,6 +496,9 @@ struct NativeCollectionPage: View {
                 let pageWidth = NativeAdaptiveLayout.pageWidth(viewportWidth: geometry.size.width)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        if UIDevice.current.userInterfaceIdiom == .pad {
+                            NativePageTitle(title: folder?.name ?? L("收藏夹"), identifier: "collection.title")
+                        }
                         HStack(spacing: 0) {
                             Text(L("{0} 本", books.count)).font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.muted)
                             Spacer()
@@ -504,7 +530,7 @@ struct NativeCollectionPage: View {
                                 return items
                             }
                         }
-                    }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 28)
+                    }.padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 8).padding(.bottom, 28)
                         .frame(width: pageWidth)
                         .frame(maxWidth: .infinity)
                 }.refreshable {

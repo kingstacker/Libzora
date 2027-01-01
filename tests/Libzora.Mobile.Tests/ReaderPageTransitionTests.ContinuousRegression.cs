@@ -264,6 +264,176 @@ public sealed partial class ReaderPageTransitionTests
         Assert.False(fixture.Host.IsLayoutComplete);
     }, CancellationToken.None);
 
+    [Fact]
+    public Task WebtoonKeepsTheLastPanelVisibleAndCarriesMotionAcrossBothSeams() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([1320, 1510, 1770], webtoon: true);
+        var host = fixture.Host;
+        double Height(int pixels) => pixels * host.GetScrollState().ClientWidth / 390;
+        var seam = Height(1320);
+        var viewport = host.GetScrollState().ClientHeight;
+        Assert.InRange(seam, viewport + 1, 2 * viewport - 1);
+        host.ScrollByPixel(viewport + 8);
+        await Render();
+        Assert.Equal(0, GetField<int>(fixture.Reader, "_chapterIndex"));
+        Assert.Equal(seam, fixture.NextStart, 2);
+        Assert.Equal(viewport + 8, host.GetScrollState().Position, 3);
+        var preview = GetField<ChapterLayout>(host, "_scrollNextChapterLayout");
+        Assert.NotNull(preview);
+        _ = CaptureHost(host);
+        var png = await host.CaptureVisiblePageAsync(CancellationToken.None);
+        Assert.NotNull(png);
+        using var pixels = SKBitmap.Decode(png);
+        var split = (int)Math.Round((seam - viewport - 8) * pixels.Height / viewport);
+        Assert.Equal(SKColors.Red, pixels.GetPixel(pixels.Width / 2, split - 2));
+        Assert.Equal(SKColors.Blue, pixels.GetPixel(pixels.Width / 2, split + 2));
+
+        host.ScrollByPixel(seam - viewport - 8 + 30);
+        host.ScrollByPixel(100);
+        await WaitUntil(() => !GetField<bool>(fixture.Reader, "_turning"));
+        Assert.Equal(1, GetField<int>(fixture.Reader, "_chapterIndex"));
+        Assert.Same(preview, GetField<ChapterLayout>(host, "_layout"));
+        Assert.Equal(130, host.GetScrollState().Position, 2);
+        host.ScrollByPixel(-300);
+        await WaitUntil(() => !GetField<bool>(fixture.Reader, "_turning"));
+        Assert.Equal(0, GetField<int>(fixture.Reader, "_chapterIndex"));
+        Assert.Equal(seam - 170, host.GetScrollState().Position, 2);
+        host.ScrollByPixel(170 + Height(1510) + 120);
+        await WaitUntil(() => GetField<int>(fixture.Reader, "_chapterIndex") == 2
+            && !GetField<bool>(fixture.Reader, "_turning"));
+        Assert.Equal(120, host.GetScrollState().Position, 2);
+        host.ScrollByPixel(5000);
+        Assert.Equal(Height(1770) - viewport, host.GetScrollState().Position, 2);
+        Assert.Equal(1, host.GetScrollState().Ratio, 6);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task WebtoonResumesInsideTheSameImageAndTracksContinuousProgress() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([1320, 1510, 1770], webtoon: true);
+        var host = fixture.Host;
+        host.ScrollByPixel(280);
+        await fixture.Reader.PauseAsync();
+        var saved = await fixture.Modules.Reader.Data.GetProgressAsync(fixture.FileId);
+        Assert.NotNull(saved);
+        Assert.Equal(280, saved.ScrollPosition);
+        Assert.NotNull(saved.ContentPosition?.ImageIndex);
+        host.SeekToPixelScroll(0);
+        await host.Configure(GetField<ReaderLayoutSettings>(fixture.Reader, "_layout"), saved.ScrollPosition,
+            null, true, false, saved.ContentPosition);
+        Assert.Equal(280, host.GetScrollState().Position, 3);
+        await WaitUntil(() => GetField<bool>(fixture.Reader, "_bookPageCountsAreExact"));
+        await fixture.Reader.NativeSeekAsync(20);
+        Assert.Equal(20, fixture.Reader.GetNativeState().Progress, 4);
+        await fixture.Reader.NativeSeekAsync(100);
+        Assert.Equal(100, fixture.Reader.GetNativeState().Progress, 4);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task WebtoonSavesOriginalImageAcrossSlicesAndReopensInPagedMode() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([3500, 1510, 1770], webtoon: true);
+        var host = fixture.Host;
+        var strip = GetField<ReaderLayoutSettings>(fixture.Reader, "_layout");
+        var paged = strip with { FlowMode = 1 };
+        host.ScrollByPixel(1020);
+        Assert.True(host.CurrentPage > 0);
+        await fixture.Reader.PauseAsync();
+        var row = Assert.IsType<ReaderProgressRow>(await fixture.Modules.Reader.Data.GetProgressAsync(fixture.FileId));
+        Assert.Equal(1020, row.ScrollPosition);
+        var saved = Assert.IsType<ReaderContentPosition>(row.ContentPosition);
+        Assert.Equal(0, saved.ImageIndex);
+        Assert.Equal(1020 / fixture.NextStart, saved.ImageFraction!.Value, 6);
+
+        await fixture.Navigate(0);
+        await host.Configure(paged, row.ScrollPosition, null, true, false, saved);
+        Assert.Equal(0, host.CurrentPage);
+        Assert.Equal(saved.ImageFraction, host.CaptureContentPosition()!.ImageFraction);
+        await host.Configure(strip, 0, null, false, false);
+        Assert.Equal(1020, host.GetScrollState().Position, 3);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task WebtoonReversalDoesNotSkipAShortStripOrOverscrollTheBeginning() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([540, 1420, 1100], webtoon: true);
+        var host = fixture.Host;
+        host.ScrollByPixel(-80);
+        Assert.Equal(0, host.GetScrollState().Position);
+        var seam = 540 * host.GetScrollState().ClientWidth / 390;
+        Assert.InRange(seam, 300, host.GetScrollState().ClientHeight - 1);
+        host.ScrollByPixel(seam - 50);
+        Assert.Equal(0, GetField<int>(fixture.Reader, "_chapterIndex"));
+        host.ScrollByPixel(60);
+        host.ScrollByPixel(-100);
+        await WaitUntil(() => !GetField<bool>(fixture.Reader, "_turning"));
+        Assert.Equal(0, GetField<int>(fixture.Reader, "_chapterIndex"));
+        Assert.Equal(seam - 90, host.GetScrollState().Position, 2);
+        host.ScrollByPixel(135);
+        await WaitUntil(() => !GetField<bool>(fixture.Reader, "_turning"));
+        Assert.Equal(1, GetField<int>(fixture.Reader, "_chapterIndex"));
+        Assert.Equal(45, host.GetScrollState().Position, 2);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task WebtoonWarmsTheNextChapterBeforeItsImageEntersTheViewport() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([3500, 1510, 1770], webtoon: true);
+        var nextImage = Path.Combine(fixture.Root, "1.png");
+        bool IsWarm() => fixture.Host.IsMangaImageWarm(nextImage);
+
+        Assert.False(IsWarm());
+        var host = fixture.Host;
+        var viewport = host.GetScrollState().ClientHeight;
+        host.SeekToPixelScroll(fixture.NextStart - 1.5 * viewport);
+        // The chapter edge is outside the actual visible area, so foreground
+        // painting cannot explain this cache entry.
+        Assert.True(host.GetScrollState().Position + viewport < fixture.NextStart);
+        await WaitUntil(IsWarm);
+        Assert.Equal(0, GetField<int>(fixture.Reader, "_chapterIndex"));
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task WebtoonShortChaptersFillTheViewportWithTrailingAndLeadingPages() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var fixture = await ScrollFixture.Create([540, 540, 540, 540, 540], webtoon: true);
+        var host = fixture.Host;
+        var viewport = host.GetScrollState().ClientHeight;
+        host.SeekToPixelScroll(400);
+        await Render();
+        var png = await host.CaptureVisiblePageAsync(CancellationToken.None);
+        Assert.NotNull(png);
+        using (var pixels = SKBitmap.Decode(png))
+        {
+            int Py(double dip) => Math.Clamp((int)Math.Round(dip * pixels.Height / viewport), 0, pixels.Height - 1);
+            Assert.Equal(SKColors.Red, pixels.GetPixel(pixels.Width / 2, Py(60)));
+            Assert.Equal(SKColors.Blue, pixels.GetPixel(pixels.Width / 2, Py(400)));
+            Assert.Equal(SKColors.Green, pixels.GetPixel(pixels.Width / 2, Py(760)));
+        }
+
+        host.ScrollByPixel(750);
+        await WaitUntil(() => GetField<int>(fixture.Reader, "_chapterIndex") == 2 && !GetField<bool>(fixture.Reader, "_turning"));
+        await WaitUntil(() => GetField<object?>(host, "_scrollPreviousChapterPreview") is not null);
+        Assert.Single(GetField<System.Collections.IList>(host, "_scrollLeadingChapterPreviews"));
+        host.ScrollByPixel(250);
+        await Render();
+        var laterPng = await host.CaptureVisiblePageAsync(CancellationToken.None);
+        Assert.NotNull(laterPng);
+        using (var pixels = SKBitmap.Decode(laterPng))
+        {
+            int Py(double dip) => Math.Clamp((int)Math.Round(dip * pixels.Height / viewport), 0, pixels.Height - 1);
+            Assert.Equal(SKColors.Green, pixels.GetPixel(pixels.Width / 2, Py(80)));
+            Assert.Equal(SKColors.Orange, pixels.GetPixel(pixels.Width / 2, Py(450)));
+            Assert.Equal(SKColors.Purple, pixels.GetPixel(pixels.Width / 2, Py(800)));
+        }
+        return true;
+    }, CancellationToken.None);
+
     private sealed class ScrollFixture : IAsyncDisposable
     {
         public required string Root { get; init; }
@@ -279,7 +449,7 @@ public sealed partial class ReaderPageTransitionTests
             .GetProperty("ContinuousNextChapterStartY", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Host)!;
 
         public static async Task<ScrollFixture> Create(int[] paragraphs, int flow = 0,
-            Action<NativeReaderHost>? configureHost = null)
+            Action<NativeReaderHost>? configureHost = null, bool webtoon = false)
         {
             var root = Path.Combine(Path.GetTempPath(), "libzora-scroll-regression-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -290,6 +460,8 @@ public sealed partial class ReaderPageTransitionTests
             await modules.Reader.Data.InitializeAsync();
             var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
             shell.Preferences.Update(p => p with { ReaderFlowMode = flow, ReaderVerticalWriting = false });
+            if (webtoon)
+                shell.Preferences.Update(p => p with { MangaMode = true, MangaDirection = (int)MobileMangaDirection.VerticalScroll });
             var book = new Book { Id = Guid.NewGuid(), Title = "连续滚动回归" };
             var file = new BookFile { Id = Guid.NewGuid(), BookId = book.Id, Format = "epub", Sha256 = new string('9', 64) };
             var reader = new ReaderPage(book, modules, shell);
@@ -301,6 +473,16 @@ public sealed partial class ReaderPageTransitionTests
             for (var index = 0; index < chapters.Length; index++)
             {
                 chapters[index] = Path.Combine(root, $"chapter-{index}.xhtml");
+                if (webtoon)
+                {
+                    using var bitmap = new SKBitmap(390, paragraphs[index]);
+                    SKColor[] palette = [SKColors.Red, SKColors.Blue, SKColors.Green, SKColors.Orange, SKColors.Purple];
+                    bitmap.Erase(palette[index % palette.Length]);
+                    using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+                    await File.WriteAllBytesAsync(Path.Combine(root, $"{index}.png"), data.ToArray());
+                    await File.WriteAllTextAsync(chapters[index], $"<html><body><div><img src='{index}.png'/></div></body></html>");
+                    continue;
+                }
                 var text = string.Concat(Enumerable.Range(1, paragraphs[index]).Select(n =>
                     $"<p>第{index + 1}章第{n}段。正文随手指移动，跨章节与反向手势必须保留全部距离，进度必须连续更新。</p>"));
                 await File.WriteAllTextAsync(chapters[index], $"<html><body><h1>第{index + 1}章</h1>{text}<p id='note'>注释目标</p></body></html>");
@@ -309,11 +491,12 @@ public sealed partial class ReaderPageTransitionTests
             var host = new NativeReaderHost { Focusable = false, UseCachedScrollRendering = true };
             configureHost?.Invoke(host);
             SetField(reader, "_readerHost", host);
+            if (webtoon) reader.UseNativeFrontend(); // Attach the real iOS seam policy to the injected host.
             reader.FindControl<ContentControl>("ReaderHostSlot")!.Content = host;
             var window = new Window { Width = 390, Height = 844, Content = reader };
             var fixture = new ScrollFixture { Root = root, Chapters = chapters, Modules = modules,
                 Reader = reader, Host = host, Window = window, FileId = file.Id };
-            fixture._layout = fixture._layout with { FlowMode = flow };
+            fixture._layout = fixture._layout with { FlowMode = flow, MangaMode = webtoon };
             SetField(reader, "_layout", fixture._layout);
             fixture._handler = typeof(ReaderPage).GetMethod("OnReaderWebMessage", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .CreateDelegate<EventHandler<ReaderWebMessageReceivedEventArgs>>(reader);
@@ -328,15 +511,27 @@ public sealed partial class ReaderPageTransitionTests
             IEnumerable<string>? navigationFragments = null)
         {
             SetField(Reader, "_chapterIndex", chapter);
-            Host.SetScrollNextChapterPath(chapter + 1 < Chapters.Length ? Chapters[chapter + 1] : null);
-            Host.SetScrollPreviousChapterPath(chapter > 0 ? Chapters[chapter - 1] : null);
+            var nextPaths = Enumerable.Range(chapter + 1, 4)
+                .Where(i => i < Chapters.Length)
+                .Select(i => Chapters[i])
+                .ToArray();
+            var previousPaths = Enumerable.Range(1, 2)
+                .Select(offset => chapter - offset)
+                .Where(i => i >= 0)
+                .Select(i => Chapters[i])
+                .ToArray();
+            Host.SetScrollNextChapterPaths(nextPaths);
+            Host.SetScrollPreviousChapterPaths(previousPaths);
             if (Host.PaginatedChapterPreloadEnabled)
             {
                 Host.SetNavigationFragments(navigationFragments ?? []);
                 Host.SetPaginatedChapterNeighbors(Chapters[chapter], chapter > 0 ? Chapters[chapter - 1] : null,
                     [], chapter + 1 < Chapters.Length ? Chapters[chapter + 1] : null, []);
             }
-            var target = new Uri(Chapters[chapter] + (fragment is null ? "" : "#" + fragment));
+            // Append the fragment to a file URI, not to a filesystem path
+            // (where '#' would be escaped as part of the filename).
+            var target = new Uri(Chapters[chapter]);
+            if (fragment is not null) target = new Uri(target.AbsoluteUri + "#" + Uri.EscapeDataString(fragment));
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void Completed(object? sender, ReaderNavigationCompletedEventArgs args)
             {

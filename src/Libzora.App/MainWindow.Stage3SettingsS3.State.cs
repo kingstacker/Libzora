@@ -15,6 +15,9 @@ public partial class MainWindow
     private void LocalReaderDataChanged(object? sender, LocalDataChangedEventArgs e) =>
         HandleLocalDataChanged(e.Kind);
 
+    private void LocalSyncedPreferencesChanged(object? sender, EventArgs args) =>
+        HandleLocalDataChanged(LocalDataChangeKind.Settings);
+
     private void HandleLocalDataChanged(LocalDataChangeKind kind)
     {
         if (!Dispatcher.UIThread.CheckAccess())
@@ -25,8 +28,8 @@ public partial class MainWindow
 
         if (_lifetimeCancellation.IsCancellationRequested) return;
         _widgetSnapshots?.Schedule();
-        _lastInProcessDataChangeUtc = DateTime.UtcNow;
-        _localSyncChanges.MarkChanged();
+        if (kind != LocalDataChangeKind.Settings) _lastInProcessDataChangeUtc = DateTime.UtcNow;
+        _localSyncChanges.MarkChanged(kind, DateTimeOffset.UtcNow, IsReaderOpenForSync && UseDeltaReadingSync);
         _s3DeletionConfirmationPending = false;
         _s3SyncCancelledByUser = false;
         if (kind == LocalDataChangeKind.Library) BroadcastLibraryChanged();
@@ -56,63 +59,139 @@ public partial class MainWindow
             return;
         }
 
-        _localSyncChanges.ResetRetry();
-        ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce, resetRetry: false);
+        ScheduleS3LocalChangeSync(TimeSpan.FromMilliseconds(1));
     }
 
     private bool HasPendingS3LocalChanges =>
         _localSyncChanges.HasPendingChanges;
 
+    private bool IsReaderOpenForSync =>
+        _readerDocument is not null || _readerIsPdf;
+
+    private bool UseDeltaReadingSync =>
+        _s3SyncStoredSettings.Settings.Provider == SyncProvider.OfficialCloud;
+
+    private bool ShouldAutoSyncLocalChangesNow =>
+        HasPendingS3LocalChanges && (!IsReaderOpenForSync || _localSyncChanges.HasImmediateDataChanges || UseDeltaReadingSync);
+
     private bool IsAutomaticS3SyncReady()
     {
-        return _s3SyncStoredSettings.Settings.HasChosenCustomProvider
+        return !_s3SyncStoredSettings.Suspended && IsDesktopCloudSyncAllowed(_s3SyncStoredSettings.Settings.Provider)
+            && _s3SyncStoredSettings.Settings.HasChosenCustomProvider
             && AutomaticSyncCoordinator.IsReady(_s3SyncStoredSettings.Settings,
             _stage3Ready, _appSettings.NetworkEnabled,
             _backupBusy || _readingDataResetBusy || _s3SyncExitInProgress,
             _s3DeletionConfirmationPending, _s3SyncCancelledByUser);
     }
 
-    private void ScheduleS3LocalChangeSync(TimeSpan delay, bool resetRetry = true)
+    private void ScheduleS3LocalChangeSync(TimeSpan minimumDelay)
     {
-        if (!HasPendingS3LocalChanges || !IsAutomaticS3SyncReady())
-        {
-            _s3LocalChangeSyncTimer.Stop();
-            return;
-        }
-
-        if (resetRetry)
-            _localSyncChanges.ResetRetry();
         _s3LocalChangeSyncTimer.Stop();
-        _s3LocalChangeSyncTimer.Interval = delay;
+        if ((!ShouldAutoSyncLocalChangesNow && !_pendingRemoteSyncAfterCurrentSync) || !IsAutomaticS3SyncReady() || _s3SyncBusy) return;
+        var now = DateTimeOffset.UtcNow;
+        var delay = ShouldAutoSyncLocalChangesNow
+            ? _localSyncChanges.Delay(now)
+            : _localSyncChanges.RemotePushDelay(now);
+        if (_pendingRemoteSyncAfterCurrentSync)
+        {
+            var remoteDelay = _localSyncChanges.RemotePushDelay(now);
+            if (remoteDelay < delay) delay = remoteDelay;
+        }
+        // Bound each wake, not the actual deadline (e.g. a long Retry-After).
+        _s3LocalChangeSyncTimer.Interval = delay > TimeSpan.FromMinutes(5)
+            ? TimeSpan.FromMinutes(5) : delay > minimumDelay ? delay : minimumDelay;
         _s3LocalChangeSyncTimer.Start();
     }
-
-    private TimeSpan GetNextS3LocalChangeRetryDelay() => _localSyncChanges.NextRetryDelay();
 
     private async Task RunPendingS3LocalChangeSyncAsync()
     {
         _s3LocalChangeSyncTimer.Stop();
-        if (!HasPendingS3LocalChanges || !IsAutomaticS3SyncReady()) return;
-
-        var succeeded = await RunS3SyncAsync(silent: true);
-        if (succeeded)
+        if (!IsAutomaticS3SyncReady() || _s3SyncBusy) return;
+        var now = DateTimeOffset.UtcNow;
+        if (_pendingRemoteSyncAfterCurrentSync && _localSyncChanges.RemotePushDelay(now) == TimeSpan.Zero)
         {
-            _localSyncChanges.ResetRetry();
-            if (HasPendingS3LocalChanges && IsAutomaticS3SyncReady())
-                ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce, resetRetry: false);
+            _pendingRemoteSyncAfterCurrentSync = false;
+            await RunRemotePushS3SyncAsync();
             return;
         }
-
-        if (HasPendingS3LocalChanges && IsAutomaticS3SyncReady())
+        if (!ShouldAutoSyncLocalChangesNow)
         {
-            // A new local write may have scheduled its own short debounce
-            // while the previous sync was in flight. Keep that earlier retry
-            // instead of replacing it with the backoff for the old failure.
-            if (_s3LocalChangeSyncTimer.IsEnabled)
+            if (_pendingRemoteSyncAfterCurrentSync)
+                ScheduleS3LocalChangeSync(TimeSpan.FromMilliseconds(1));
+            return;
+        }
+        if (_localSyncChanges.Delay(now) > TimeSpan.Zero)
+        {
+            ScheduleS3LocalChangeSync(TimeSpan.FromMilliseconds(1));
+            return;
+        }
+        if (await RunS3SyncAsync(silent: true) || !ShouldAutoSyncLocalChangesNow || !IsAutomaticS3SyncReady()) return;
+        _localSyncChanges.RetryLater(DateTimeOffset.UtcNow);
+        ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
+    }
+
+    private async Task RunRemotePushS3SyncAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_stage3Ready)
+            return;
+
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
+        var token = linkedCancellation.Token;
+        try
+        {
+            if (!_appSettings.NetworkEnabled) return;
+            if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+            {
+                _pendingRemoteSyncAfterReader = true;
                 return;
-            if (!_s3SyncBusy && _s3SyncIndicatorState is not (S3SyncIndicatorState.Failed or S3SyncIndicatorState.Warning))
-                UpdateS3SyncIndicator(S3SyncIndicatorState.Pending);
-            ScheduleS3LocalChangeSync(GetNextS3LocalChangeRetryDelay(), resetRetry: false);
+            }
+            if (_s3SyncBusy)
+            {
+                _pendingRemoteSyncAfterCurrentSync = true;
+                return;
+            }
+            if (!IsAutomaticS3SyncReady()) return;
+
+            var remoteDelay = _localSyncChanges.RemotePushDelay(DateTimeOffset.UtcNow);
+            if (remoteDelay > TimeSpan.Zero)
+            {
+                _pendingRemoteSyncAfterCurrentSync = true;
+                ScheduleS3LocalChangeSync(remoteDelay);
+                return;
+            }
+
+            var current = await _s3SyncService.LoadSettingsAsync(token);
+            if (!SyncScheduleTarget.Same(_s3SyncStoredSettings, current)) return;
+            _s3SyncStoredSettings = current;
+            var settings = current.Settings;
+            if (current.Suspended || !settings.Enabled || !settings.AutomaticSyncEnabled || !settings.IsConfigured
+                || _s3DeletionConfirmationPending || _s3SyncCancelledByUser)
+                return;
+
+            if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+            {
+                _pendingRemoteSyncAfterReader = true;
+                return;
+            }
+            if (_s3SyncBusy)
+            {
+                _pendingRemoteSyncAfterCurrentSync = true;
+                return;
+            }
+
+            await RunS3SyncAsync(silent: true, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            SoftwareLog.ErrorWithoutMessage("sync.auto.remote", exception);
+            var errorMessage = exception.Message;
+            Func<string> errorFactory = () => UiText.Localize(errorMessage);
+            SetLocalizedStatusText(S3SyncStatusText,
+                () => T("自动 云端同步失败：{0}", errorFactory()));
+            UpdateS3SyncIndicator(S3SyncIndicatorState.Failed, errorFactory);
         }
     }
 
@@ -131,22 +210,41 @@ public partial class MainWindow
                 return;
             }
 
-            _s3SyncStoredSettings = await _s3SyncService.LoadSettingsAsync(token);
-            var settings = _s3SyncStoredSettings.Settings;
-            if (!settings.Enabled || !settings.AutomaticSyncEnabled || !settings.IsConfigured
+            var current = await _s3SyncService.LoadSettingsAsync(token);
+            if (!SyncScheduleTarget.Same(_s3SyncStoredSettings, current))
+            {
+                if (waitForExistingSync) await WaitForS3SyncAsync(token);
+                return;
+            }
+            _s3SyncStoredSettings = current;
+            var settings = current.Settings;
+            if (current.Suspended || !settings.Enabled || !settings.AutomaticSyncEnabled || !settings.IsConfigured
                 || _s3DeletionConfirmationPending || _s3SyncCancelledByUser)
             {
                 if (waitForExistingSync) await WaitForS3SyncAsync(token);
                 return;
             }
 
-            // A local write can land while a startup/exit checkpoint is
-            // running. Give that write another checkpoint before continuing;
-            // the cap prevents a busy shutdown from waiting forever if some
-            // background activity keeps producing updates.
-            await AutomaticSyncCoordinator.RunCheckpointsAsync(
-                syncToken => RunS3SyncAsync(silent: true, syncToken),
-                () => HasPendingS3LocalChanges, token);
+            if (waitForExistingSync)
+            {
+                // Exit is a single best-effort flush after durable local saves.
+                // The next startup always reconciles disk against the last
+                // published per-target baseline, including after a failed exit.
+                await WaitForS3SyncAsync(token);
+                if (!_localSyncChanges.CanFlushAtExit(DateTimeOffset.UtcNow)
+                    || _s3DeletionConfirmationPending || _s3SyncCancelledByUser) return;
+                await RunS3SyncAsync(silent: true, token);
+                return;
+            }
+
+            if (_s3SyncBusy || !IsAutomaticS3SyncReady()) return;
+            if (HasPendingS3LocalChanges)
+            {
+                await RunPendingS3LocalChangeSyncAsync();
+                return;
+            }
+            if (_localSyncChanges.Delay(DateTimeOffset.UtcNow) == TimeSpan.Zero)
+                await RunS3SyncAsync(silent: true, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -186,7 +284,7 @@ public partial class MainWindow
             {
                 if (!_skipS3SyncOnExit)
                 {
-                    if (_s3SyncBusy || IsAutomaticS3SyncReady())
+                    if (_s3SyncBusy || (HasPendingS3LocalChanges && _s3SyncStoredSettings.Settings is { Enabled: true, AutomaticSyncEnabled: true }))
                         SetS3SyncStatus(() => T("正在退出前同步…"), silent: false);
                     await RunLifecycleS3SyncAsync(waitForExistingSync: true, cancellation.Token).WaitAsync(cancellation.Token);
                 }
@@ -225,8 +323,20 @@ public partial class MainWindow
         {
             var settings = _s3SyncStoredSettings.Settings;
             if (!settings.Enabled || !settings.AutomaticSyncEnabled) return;
-            if (!AutomaticSyncCoordinator.IsDue(HasPendingS3LocalChanges,
-                    _lastS3SyncAt, DateTimeOffset.UtcNow, settings.IntervalMinutes))
+            if (ShouldAutoSyncLocalChangesNow)
+            {
+                await RunPendingS3LocalChangeSyncAsync();
+                return;
+            }
+            if (IsReaderOpenForSync) return;
+            var now = DateTimeOffset.UtcNow;
+            var sseLive = settings.Provider == SyncProvider.OfficialCloud
+                && _officialCloudChangeListener?.IsConnected == true;
+            var effectiveIntervalMinutes = settings.Provider == SyncProvider.OfficialCloud
+                ? (sseLive ? Math.Max(settings.IntervalMinutes, 30) : Math.Min(settings.IntervalMinutes, 5))
+                : settings.IntervalMinutes;
+            if (_localSyncChanges.Delay(now) > TimeSpan.Zero ||
+                !AutomaticSyncCoordinator.IsDue(false, _lastS3SyncAt, now, effectiveIntervalMinutes))
                 return;
             await RunS3SyncAsync(silent: true);
         }

@@ -57,72 +57,78 @@ struct NativeLibraryFilterSheet: View {
         let _ = uiLocale
 
         NavigationView {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(spacing: 14) {
-                        card {
-                            VStack(alignment: .leading, spacing: 12) {
-                                sectionTitle(L("阅读状态"))
-                                chipRow {
-                                    chip(L("全部"), selected: draft.readingStatus == nil,
-                                         identifier: "library.filters.option.status.all") { draft.readingStatus = nil }
-                                    chip(L("待读"), selected: draft.readingStatus == "0",
-                                         identifier: "library.filters.option.status.0") { draft.readingStatus = "0" }
-                                    chip(L("在读"), selected: draft.readingStatus == "1",
-                                         identifier: "library.filters.option.status.1") { draft.readingStatus = "1" }
-                                    chip(L("读完"), selected: draft.readingStatus == "2",
-                                         identifier: "library.filters.option.status.2") { draft.readingStatus = "2" }
-                                }
+            sheetContent
+        }
+        .navigationViewStyle(.stack)
+        .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
+    }
+
+    private var sheetContent: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 14) {
+                    card {
+                        VStack(alignment: .leading, spacing: 12) {
+                            sectionTitle(L("阅读状态"))
+                            chipRow {
+                                chip(L("全部"), selected: draft.readingStatus == nil,
+                                     identifier: "library.filters.option.status.all") { draft.readingStatus = nil }
+                                chip(L("待读"), selected: draft.readingStatus == "0",
+                                     identifier: "library.filters.option.status.0") { draft.readingStatus = "0" }
+                                chip(L("在读"), selected: draft.readingStatus == "1",
+                                     identifier: "library.filters.option.status.1") { draft.readingStatus = "1" }
+                                chip(L("读完"), selected: draft.readingStatus == "2",
+                                     identifier: "library.filters.option.status.2") { draft.readingStatus = "2" }
                             }
                         }
-                        card {
-                            VStack(alignment: .leading, spacing: 12) {
-                                sectionTitle(L("格式"))
-                                chipRow {
-                                    chip(L("全部"), selected: draft.format == nil,
-                                         identifier: "library.filters.option.format.all") { draft.format = nil }
-                                    ForEach(options.formats, id: \.self) { format in
-                                        chip(format, selected: draft.format == format,
-                                             identifier: "library.filters.option.format.\(format)") { draft.format = format }
-                                    }
-                                }
-                            }
-                        }
-                        card {
-                            VStack(spacing: 0) {
-                                metadataLink(icon: "person", title: L("作者"), key: "author",
-                                             values: options.authors, selection: $draft.author)
-                                divider
-                                metadataLink(icon: "tag", title: L("标签"), key: "tag",
-                                             values: options.tags, selection: $draft.tag)
-                                divider
-                                metadataLink(icon: "square.stack.3d.up", title: L("分类"), key: "category",
-                                             values: options.categories, selection: $draft.category)
-                            }.padding(.vertical, 2)
-                        }
-                    }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 20)
-                }
-            }
-            .background(NativeAmbientBackground(fallback: NativeTheme.sunk))
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
-            .navigationTitle(L("筛选书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-            .modifier(NativeTransparentNavigationBar())
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel(L("返回"))
-                        .accessibilityIdentifier("library.filters.cancel")
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(L("清除")) {
-                        let cleared = NativeLibraryFilterSelection()
-                        draft = cleared
-                        apply(cleared)
                     }
-                    .accessibilityIdentifier("library.filters.clear")
-                }
+                    card {
+                        VStack(alignment: .leading, spacing: 12) {
+                            sectionTitle(L("格式"))
+                            chipRow {
+                                chip(L("全部"), selected: draft.format == nil,
+                                     identifier: "library.filters.option.format.all") { draft.format = nil }
+                                ForEach(options.formats, id: \.self) { format in
+                                    chip(format, selected: draft.format == format,
+                                         identifier: "library.filters.option.format.\(format)") { draft.format = format }
+                                }
+                            }
+                        }
+                    }
+                    card {
+                        VStack(spacing: 0) {
+                            metadataLink(icon: "person", title: L("作者"), key: "author",
+                                         values: options.authors, selection: $draft.author)
+                            divider
+                            metadataLink(icon: "tag", title: L("标签"), key: "tag",
+                                         values: options.tags, selection: $draft.tag)
+                            divider
+                            metadataLink(icon: "square.stack.3d.up", title: L("分类"), key: "category",
+                                         values: options.categories, selection: $draft.category)
+                        }.padding(.vertical, 2)
+                    }
+                }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 20)
             }
-        }.navigationViewStyle(.stack).font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
+        }
+        .background(NativeAmbientBackground(fallback: NativeTheme.sunk))
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .navigationTitle(L("筛选书籍")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
+        .modifier(NativeTransparentNavigationBar())
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel(L("返回"))
+                    .accessibilityIdentifier("library.filters.cancel")
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(L("清除")) {
+                    let cleared = NativeLibraryFilterSelection()
+                    draft = cleared
+                    apply(cleared)
+                }
+                .accessibilityIdentifier("library.filters.clear")
+            }
+        }
     }
 
     private var bottomBar: some View {
@@ -298,18 +304,24 @@ private struct NativeLibraryFilterValuePage: View {
             }
         }
         .background(NativeAmbientBackground())
+        .background(NativeInteractivePopEnabler().frame(width: 0, height: 0))
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .navigationBarBackButtonHidden(true)
+        .modifier(NativeTransparentNavigationBar())
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { dismiss() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel(L("返回"))
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     searching.toggle()
                     if searching { searchFocused = true } else { search = ""; searchFocused = false }
                 } label: {
                     Image(systemName: searching ? "xmark" : "magnifyingglass")
-                        .font(.system(size: 15))
-                }.accessibilityLabel(searching ? L("关闭搜索{0}", title) : L("搜索{0}", title))
-                    .accessibilityIdentifier("library.filters.search.\(key)")
+                }
+                .accessibilityLabel(searching ? L("关闭搜索{0}", title) : L("搜索{0}", title))
+                .accessibilityIdentifier("library.filters.search.\(key)")
             }
         }
     }

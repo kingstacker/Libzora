@@ -13,30 +13,40 @@ namespace Libzora.iOSHead;
 
 internal sealed partial class IOSNativeFrontend
 {
-    private const string AiConsentDestinationKey = "libzora.ai.consent.destination.v1";
+    private bool _askingFeatureConsent;
 
-    private async Task<bool> EnsureAiConsentAsync(AiConnectionSettings settings, CancellationToken token)
+    private async Task<bool> AuthorizeFeatureAsync(string key, string title, string message, CancellationToken token)
     {
-        var destination = settings.Destination.Trim();
-        var normalized = destination.ToLowerInvariant();
-        if (!string.IsNullOrEmpty(normalized))
+        if (_askingFeatureConsent) return false;
+        _askingFeatureConsent = true;
+        try
         {
-            var granted = NSUserDefaults.StandardUserDefaults.StringForKey(AiConsentDestinationKey);
-            if (string.Equals(granted, normalized, StringComparison.Ordinal))
-                return true;
+            var defaults = NSUserDefaults.StandardUserDefaults;
+            return await IOSReaderPrivacy.AuthorizeAsync(key, k => defaults.BoolForKey(k),
+                k => defaults.SetBool(true, k),
+                () => ConfirmAsync(title, message, UiText.Get("同意并继续")), token);
         }
-        var accepted = await ConfirmAsync(
-            UiText.Get("AI 数据发送授权"),
-            UiText.Get("使用 AI 助手或 AI 翻译时，您的问题、对话上下文以及当前书籍的相关文本片段（或所选正文）将发送至您配置的第三方 AI 服务 {0}（模型：{1}）进行处理，可能产生服务费用。请勿发送无权提供的个人信息或保密内容。您可随时在“我的 → AI 接口”中修改或撤销授权。", destination, settings.Model),
-            UiText.Get("同意并继续"));
-        token.ThrowIfCancellationRequested();
-        if (accepted && !string.IsNullOrEmpty(normalized))
-            NSUserDefaults.StandardUserDefaults.SetString(normalized, AiConsentDestinationKey);
-        return accepted;
+        finally { _askingFeatureConsent = false; }
     }
+
+    private Task<bool> AuthorizeAssistantAsync(CancellationToken token) =>
+        AuthorizeFeatureAsync(IOSReaderPrivacy.AssistantKey, UiText.Get("AI 助手隐私授权"),
+            UiText.Get("打开助手不会发送正文。提问时，你的问题、对话上下文和选中或相关的书籍片段会发送给你指定的 AI 供应商，用于生成回答。AI 翻译和查词会发送待处理的文字。服务可能收费。可在“我的 → 隐私授权”撤销授权。"), token);
+
+    private Task<bool> AuthorizeSpeechAsync(CancellationToken token) =>
+        AuthorizeFeatureAsync(IOSReaderPrivacy.SpeechKey, UiText.Get("听书隐私授权"),
+            UiText.Get("系统语音在本机合成并缓存语音，不上传正文。只有你选择在线语音时，才会使用你的 API Key 将选中文字或朗读片段（含预读）和语音设置发送给 Fish Audio 合成语音，可能产生费用。试听只使用示例文本。可在“我的 → 隐私授权”撤销授权。"), token);
 
     private async Task<object> DispatchReaderAsync(string command, JsonElement args, CancellationToken token)
     {
+        if (command is "reader.audioStorage" or "reader.removeAudio")
+            return await AudioStorageAsync(args, true, command == "reader.removeAudio", token);
+        if (command == "reader.speechCacheProgress")
+            return SpeechCacheProgress(Text(args, "expectedConfigurationId", ""));
+        if (command == "reader.speechCacheJob")
+            return SpeechCacheJobForSession(Text(args, "sessionId", ""));
+        if (command is "reader.speechCacheStatus" or "reader.speechCacheStart" or "reader.speechCacheCancel" or "reader.speechCacheDelete")
+            return await DispatchSpeechCacheAsync(command, args, token);
         if (command == "reader.aiInfo")
         {
             var settings = await _shell.Modules.Ai.Settings.LoadAsync(token);
@@ -98,7 +108,7 @@ internal sealed partial class IOSNativeFrontend
                 var chinese = text.Count(character => character is >= '一' and <= '鿿');
                 var ai = await _shell.Modules.Ai.Settings.LoadAsync(session.Token);
                 if (!ai.IsConfigured) throw new InvalidOperationException(UiText.Get("请先配置模型服务地址和模型；远程服务还需要 API Key。"));
-                if (!await EnsureAiConsentAsync(ai, session.Token))
+                if (!await AuthorizeAssistantAsync(session.Token))
                     return Data(("text", UiText.Get("已取消翻译")));
                 session.Token.ThrowIfCancellationRequested();
                 var targetLanguage = UiText.CurrentLanguage is "zh-CN" or "en-US"
@@ -108,6 +118,28 @@ internal sealed partial class IOSNativeFrontend
                     ReaderTranslationProvider.Ai,
                     targetLanguage, ai, session.Token);
                 return Data(("text", translated));
+            }
+        }
+        if (command == "reader.mangaThumbnail")
+        {
+            // Only capture the session under the gate. A decode must never block a seek or close.
+            ReaderPage target;
+            CancellationTokenSource session;
+            await _readerGate.WaitAsync(token);
+            try
+            {
+                if (_reader is null || !string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                    return Data();
+                target = _reader;
+                session = CancellationTokenSource.CreateLinkedTokenSource(token,
+                    _readerCancellation?.Token ?? CancellationToken.None);
+            }
+            finally { _readerGate.Release(); }
+            using (session)
+            {
+                var png = await target.NativeMangaThumbnailAsync(ReadDouble(args, "progress"), session.Token);
+                session.Token.ThrowIfCancellationRequested();
+                return png is null ? Data() : Data(("image", Convert.ToBase64String(png)));
             }
         }
         // Whole-chapter speech preparation is cancellable session work, not
@@ -131,6 +163,8 @@ internal sealed partial class IOSNativeFrontend
             using (session)
             {
                 session.Token.ThrowIfCancellationRequested();
+                if (reader.NativeSpeechCacheBlocksPlayback)
+                    throw new InvalidOperationException(UiText.Get("请先取消章节缓存，或等缓存完成后再听书。"));
                 if (command == "reader.speech") await reader.NativeToggleSpeechAsync(session.Token);
                 else await reader.NativeSpeakSelectionAsync(session.Token);
                 return Data();
@@ -142,12 +176,32 @@ internal sealed partial class IOSNativeFrontend
             var reader = _reader ?? throw new InvalidOperationException(UiText.Get("请先打开一本书。"));
             using var session = CancellationTokenSource.CreateLinkedTokenSource(token,
                 _readerCancellation?.Token ?? CancellationToken.None);
+            if ((command.StartsWith("reader.pdf.", StringComparison.Ordinal)
+                 || command.StartsWith("reader.pageNote.", StringComparison.Ordinal))
+                && !string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                throw new OperationCanceledException();
             switch (command)
             {
+                case "reader.pageNote.list": return reader.NativePageNotes();
+                case "reader.pageNote.jump": await reader.NativeJumpPageNoteAsync(Id(args, "id")); break;
+                case "reader.pageNote.place": reader.NativePlacePageNote(Flag(args, "enabled", false)); break;
+                case "reader.pageNote.save":
+                    await reader.NativeSavePageNoteAsync(Id(args, "id"), Text(args, "note"), OptionalText(args, "color"));
+                    break;
+                case "reader.pdf.history": await reader.NativePdfHistoryAsync(Number(args, "direction")); break;
+                case "reader.pdf.calibrate":
+                    await reader.NativeCalibratePdfAsync(Flag(args, "reset", false) ? null : Number(args, "page"));
+                    break;
+                case "reader.pdf.label": await reader.NativeJumpPdfLabelAsync(Text(args, "label")); break;
+                case "reader.pdf.thumbnail":
+                    var index = Number(args, "page");
+                    var thumb = await reader.NativePdfThumbnailAsync(index, session.Token);
+                    return Data(("image", thumb is null ? null : Convert.ToBase64String(thumb)),
+                        ("label", reader.NativePdfLabel(index)));
                 case "reader.snapshot":
                     if (!string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
                         return Data();
-                    var pageSnapshot = await reader.NativeCapturePageAsync(session.Token);
+                    var pageSnapshot = await reader.NativeCapturePageAsync(session.Token, preferFastJpeg: true);
                     return pageSnapshot is { } page
                         ? Data(("image", Convert.ToBase64String(page.Image)),
                             ("x", page.Frame.X), ("y", page.Frame.Y),
@@ -158,6 +212,14 @@ internal sealed partial class IOSNativeFrontend
                 case "reader.jump": await reader.NativeJumpToTocAsync(Number(args, "id")); break;
                 case "reader.turn": await reader.TurnAsync(Number(args, "direction", 1)); break;
                 case "reader.chapter": await reader.NativeMoveChapterAsync(Number(args, "direction", 1)); break;
+                case "reader.mangaAutoScroll":
+                    if (string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        reader.NativeSetMangaAutoScroll(Flag(args, "enabled"));
+                    break;
+                case "reader.autoScroll":
+                    if (string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        await reader.NativeSetAutoScrollAsync(Flag(args, "enabled"));
+                    break;
                 case "reader.seek": await reader.NativeSeekAsync(args.GetProperty("progress").GetDouble()); break;
                 case "reader.bookmark": await reader.ToggleBookmarkAsync(); break;
                 case "reader.search": return await reader.NativeSearchAsync(Text(args, "query"), session.Token);
@@ -165,7 +227,10 @@ internal sealed partial class IOSNativeFrontend
                     args.TryGetProperty("searchId", out var searchId) ? searchId.GetString() : null, session.Token)));
                 case "reader.searchClearHighlight": reader.NativeClearSearchHighlight(); break;
                 case "reader.showChrome": reader.SetChromeVisible(true); break;
-                case "reader.hideChrome": reader.SetChromeVisible(false); break;
+                case "reader.hideChrome":
+                    if (!args.TryGetProperty("sessionId", out _) || _readerSessionId == Text(args, "sessionId"))
+                        reader.SetChromeVisible(false);
+                    break;
                 case "reader.speechPause": reader.NativePauseSpeech(); break;
                 case "reader.speechStop": await reader.NativeStopSpeechAsync(); break;
                 case "reader.speechSkip": reader.NativeSkipSpeechSegment(Number(args, "direction", 1)); break;
@@ -175,10 +240,28 @@ internal sealed partial class IOSNativeFrontend
                         Number(args, "minutes", 0),
                         Flag(args, "afterChapter", false));
                     break;
+                case "reader.adjustSelection":
+                    if (string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        reader.NativeAdjustSelection(Flag(args, "start", false), Number(args, "step"));
+                    break;
                 case "reader.clearSelection": reader.NativeClearSelection(); break;
                 case "reader.footnoteDismiss": reader.NativeDismissFootnote(); break;
                 case "reader.footnoteJump": await reader.NativeJumpFootnoteAsync(); break;
+                case "reader.footnoteOpenMedia": await reader.NativeOpenFootnoteMediaAsync(); break;
                 case "reader.footnoteReturn": await reader.NativeReturnFromFootnoteAsync(); break;
+                case "reader.pageTabSave":
+                case "reader.pageTabDelete":
+                case "reader.pageTabJump":
+                    if (!string.Equals(_readerSessionId, Text(args, "sessionId"), StringComparison.Ordinal))
+                        throw new InvalidOperationException(UiText.Get("请先打开一本书。"));
+                    if (command == "reader.pageTabJump")
+                        await reader.NativeJumpToPageTabAsync(Id(args, "id"), session.Token);
+                    else if (command == "reader.pageTabDelete")
+                        await reader.NativeDeletePageTabAsync(Id(args, "id"));
+                    else
+                        await reader.NativeSavePageTabAsync(OptionalText(args, "id"), Text(args, "title"),
+                            Text(args, "color"), args.TryGetProperty("annotationId", out var anchor) ? anchor.GetGuid() : null);
+                    break;
                 case "reader.annotate":
                     await reader.NativeAnnotateAsync(
                         Text(args, "note"),
@@ -219,7 +302,7 @@ internal sealed partial class IOSNativeFrontend
         var modules = _shell.Modules;
         var settings = await modules.Ai.Settings.LoadAsync(token);
         if (!settings.IsConfigured) throw new InvalidOperationException(UiText.Get("请先在“我的”中设置 AI 接口。"));
-        if (!await EnsureAiConsentAsync(settings, token))
+        if (!await AuthorizeAssistantAsync(token))
             throw new InvalidOperationException(UiText.Get("已取消 AI 授权，未发送任何内容。"));
         var book = await modules.Library.Books.GetBookAsync(Id(args, "bookId"), token)
             ?? throw new InvalidOperationException(UiText.Get("书籍已不存在。"));
@@ -335,13 +418,9 @@ internal sealed partial class IOSNativeFrontend
         var answer = new StringBuilder();
         var reasoning = new StringBuilder();
         var lastPublish = Stopwatch.StartNew();
-        await foreach (var chunk in modules.Ai.ChatClient.StreamAsync(
-            settings,
-            instructionsBuilder.ToString(),
-            question,
-            history,
-            reasoningDepth,
-            cancellationToken: token))
+        await foreach (var chunk in IOSReaderPrivacy.StreamAssistantAsync(
+            key => NSUserDefaults.StandardUserDefaults.BoolForKey(key), modules.Ai.ChatClient,
+            settings, instructionsBuilder.ToString(), question, history, reasoningDepth, token))
         {
             answer.Append(chunk.Text);
             reasoning.Append(chunk.Reasoning);

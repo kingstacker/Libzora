@@ -60,10 +60,10 @@ public sealed partial class SqliteBookLibraryService
         command.CommandText = """
             INSERT INTO LibraryTrash
                 (Id, Kind, BookId, Title, Format, Size, DeletedAt, BookJson, FileJson, BookFileId,
-                 TrashPath, OriginalPath, TrashCoverPath, OriginalCoverPath)
+                 TrashPath, OriginalPath, TrashCoverPath, OriginalCoverPath, CoverSha256)
             VALUES
                 ($id, $kind, $bookId, $title, $format, $size, $deletedAt, $bookJson, $fileJson, $bookFileId,
-                 $trashPath, $originalPath, $trashCoverPath, $originalCoverPath);
+                 $trashPath, $originalPath, $trashCoverPath, $originalCoverPath, $coverSha256);
             """;
         command.Parameters.AddWithValue("$id", entry.Id.ToString());
         command.Parameters.AddWithValue("$kind", (int)entry.Kind);
@@ -79,6 +79,7 @@ public sealed partial class SqliteBookLibraryService
         command.Parameters.AddWithValue("$originalPath", entry.OriginalPath);
         command.Parameters.AddWithValue("$trashCoverPath", (object?)entry.TrashCoverPath ?? DBNull.Value);
         command.Parameters.AddWithValue("$originalCoverPath", (object?)entry.OriginalCoverPath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$coverSha256", (object?)entry.CoverSha256 ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -103,7 +104,7 @@ public sealed partial class SqliteBookLibraryService
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT Id, Kind, BookId, Title, Format, Size, DeletedAt, BookJson, FileJson, BookFileId,
-                   TrashPath, OriginalPath, TrashCoverPath, OriginalCoverPath
+                   TrashPath, OriginalPath, TrashCoverPath, OriginalCoverPath, CoverSha256
             FROM LibraryTrash WHERE Id = $id LIMIT 1;
             """;
         command.Parameters.AddWithValue("$id", id.ToString());
@@ -130,7 +131,8 @@ public sealed partial class SqliteBookLibraryService
             TrashPath = reader.GetString(10),
             OriginalPath = reader.GetString(11),
             TrashCoverPath = reader.IsDBNull(12) ? null : reader.GetString(12),
-            OriginalCoverPath = reader.IsDBNull(13) ? null : reader.GetString(13)
+            OriginalCoverPath = reader.IsDBNull(13) ? null : reader.GetString(13),
+            CoverSha256 = reader.IsDBNull(14) ? null : reader.GetString(14)
         };
     }
 
@@ -462,5 +464,6 @@ public sealed partial class SqliteBookLibraryService
         public string OriginalPath { get; init; } = string.Empty;
         public string? TrashCoverPath { get; init; }
         public string? OriginalCoverPath { get; init; }
+        public string? CoverSha256 { get; init; }
     }
 }

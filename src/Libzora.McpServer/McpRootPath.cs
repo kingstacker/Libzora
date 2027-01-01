@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Libzora.Core;
 using Libzora.Infrastructure;
 
 namespace Libzora.McpServer;
@@ -7,6 +9,7 @@ internal static class McpRootPath
     public static AppPaths ResolvePaths(IReadOnlyList<string> args)
     {
         ArgumentNullException.ThrowIfNull(args);
+        AccountServerEndpoints.VerifyDesktopChannel();
         var configuredRoot = ReadArgument(args, "--root") ?? Environment.GetEnvironmentVariable("LIBZORA_ROOT");
         var installationRoot = ReadArgument(args, "--installation-root");
         if (!string.IsNullOrWhiteSpace(configuredRoot))
@@ -37,8 +40,49 @@ internal static class McpRootPath
         else
             throw new PlatformNotSupportedException("MCP data paths are not supported on this platform.");
 #endif
-        var installation = new AppPaths(rootDirectory);
-        return AccountRegionPaths.ForRegion(installation, AccountRegionPaths.ReadActiveRegion(installation));
+        return ReadActivePaths(new AppPaths(rootDirectory))
+            ?? throw new InvalidOperationException("Cannot determine the active MCP library region.");
+    }
+
+    private const string LegacySession = "account-session.json";
+
+    public static string SessionPath(AppPaths installation) => Path.Combine(installation.Data,
+        AccountServerEndpoints.IsProductionBuild ? "account-session-production.json" :
+        AccountServerEndpoints.IsFullBetaBuild ? "account-session-full-beta.json" :
+        AccountServerEndpoints.IsDesktopFixture ? LegacySession :
+        throw new InvalidOperationException("Unknown MCP account channel."));
+
+    // Desktop startup tolerates unreadable selections and legacy migration. MCP
+    // permissions require an unambiguous selection on every request.
+    public static AppPaths? ReadActivePaths(AppPaths installation)
+    {
+        var path = SessionPath(installation);
+        if (Attributes(path) is not { } attributes)
+        {
+            // A legacy selection may override the desktop guest default. Never
+            // use it to grant a packaged server access to either library.
+            if (!AccountServerEndpoints.IsDesktopFixture && Attributes(Path.Combine(installation.Data, LegacySession)) is not null)
+                return null;
+            var local = InstallationDataCompatibility.HasPersistedData(installation.Root)
+                ? AccountRegion.China : AccountRegion.International;
+            return AccountRegionPaths.ForRegion(installation, local);
+        }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return null;
+        using var session = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var document = JsonDocument.Parse(session);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("activeRegion", out var property)
+            || root.EnumerateObject().Count(p => p.Name.Equals("activeRegion", StringComparison.OrdinalIgnoreCase)) != 1
+            || property.ValueKind != JsonValueKind.Number || !property.TryGetInt32(out var value)
+            || !Enum.IsDefined((AccountRegion)value)) return null;
+        return AccountRegionPaths.ForRegion(installation, (AccountRegion)value);
+    }
+
+    private static FileAttributes? Attributes(string path)
+    {
+        try { return File.GetAttributes(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 
     private static string InferInstallationRoot(string root)

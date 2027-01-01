@@ -24,7 +24,7 @@ public sealed partial class SettingsTests
     [InlineData("lifetime")]
     public Task AccountAvatarPlaceholderIsStrictlyCenteredAcrossTiers(string tier) => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         scope.Window.Width = 1024;
         scope.Window.Height = 664;
         using var handler = new MembershipHttpHandler
@@ -84,7 +84,7 @@ public sealed partial class SettingsTests
     [Fact]
     public Task AccountAvatarPickerSelectsPersistsAcrossReloginAndRestartAndRestoresDefault() => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         scope.Window.Width = 1024;
         scope.Window.Height = 664;
         using var handler1 = new MembershipHttpHandler { LifetimeFeatures = false };
@@ -113,6 +113,13 @@ public sealed partial class SettingsTests
             Assert.Equal(12, grid.Children.Count);
             var expectedIds = new[] { "pine", "camphor", "maple", "willow", "ginkgo", "cypress", "sakura", "bamboo", "palm", "plum", "birch", "baobab" };
             Assert.Equal(expectedIds, grid.Children.OfType<Button>().Select(b => (string)b.Tag!));
+            foreach (var option in grid.Children.OfType<Button>())
+            {
+                Assert.Equal(0, Assert.IsAssignableFrom<ISolidColorBrush>(option.BorderBrush).Color.A);
+                Assert.Equal(new Thickness(1), option.BorderThickness);
+                var thumbnail = Assert.IsType<Border>(Assert.IsType<StackPanel>(option.Content).Children[0]);
+                Assert.Equal(new Thickness(0), thumbnail.BorderThickness);
+            }
             var resetButton = FindByName<Button>(panel, "AvatarResetButton");
             Assert.False(resetButton.IsEnabled);
 
@@ -129,8 +136,8 @@ public sealed partial class SettingsTests
             scope.Window.MouseUp(new Point(8, 8), MouseButton.Left);
             await Until(() => page.AvatarPickerFlyout?.IsOpen == false);
 
-            // Open and choose ginkgo; verify zero server calls are made.
-            var requestsBeforeSelect = handler1.RequestedActions.ToArray();
+            // Open and choose ginkgo; verify avatar syncs to the account server.
+            var avatarRequestsBefore = handler1.RequestedActions.Count(a => a == "avatar");
             trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => page.AvatarPickerFlyout?.IsOpen == true);
             await Render();
@@ -144,7 +151,19 @@ public sealed partial class SettingsTests
             var artwork = Get<AccountTreeAvatarView>("SelectedAvatarArtwork");
             Assert.True(artwork.IsVisible);
             Assert.Equal("ginkgo", artwork.AvatarId);
-            Assert.Equal(requestsBeforeSelect, handler1.RequestedActions);
+            Assert.Equal(avatarRequestsBefore + 1, handler1.RequestedActions.Count(a => a == "avatar"));
+            Assert.Equal("ginkgo", handler1.GetAvatar(AccountRegion.International));
+            trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => page.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            foreach (var option in grid.Children.OfType<Button>())
+            {
+                var selected = (string)option.Tag! == "ginkgo";
+                Assert.Equal(selected, option.Classes.Contains("selected"));
+                Assert.Equal(selected, Assert.IsAssignableFrom<ISolidColorBrush>(option.BorderBrush).Color.A > 0);
+            }
+            panel.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+            await Until(() => page.AvatarPickerFlyout?.IsOpen == false);
 
             var border = Get<Border>("AvatarBorder");
             var artOrigin = artwork.TranslatePoint(default, border)!.Value;
@@ -209,7 +228,7 @@ public sealed partial class SettingsTests
             await Until(() => Get<StackPanel>("SignInPanel").IsVisible && Get<Button>("SubmitButton").IsEnabled);
 
             // Verify China region does not read International user 1's selection.
-            using var chinaAccounts = new AccountService(scope.Paths, new AccountTestProtector(), http1);
+            using var chinaAccounts = new AccountService(scope.Paths, new AccountTestProtector(), http1, enforceRegionalAvailability: false);
             await chinaAccounts.SelectRegionAsync(AccountRegion.China);
             await chinaAccounts.SignInAsync(AccountRegions.DefaultServerUrl(AccountRegion.China), handler1.User.Username, MembershipHttpHandler.Password);
             UnmountAccountCenter(scope, page);
@@ -236,7 +255,7 @@ public sealed partial class SettingsTests
             Assert.Contains("selected", FindByName<Button>(panel, "AvatarOption_ginkgo").Classes);
             resetButton = FindByName<Button>(panel, "AvatarResetButton");
             Assert.True(resetButton.IsEnabled);
-            var requestsBeforeReset = handler1.RequestedActions.ToArray();
+            var avatarRequestsBeforeReset = handler1.RequestedActions.Count(a => a == "avatar");
             resetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await page.PendingAvatarOperation;
             await Until(() => page.AvatarPickerFlyout?.IsOpen == false);
@@ -244,13 +263,111 @@ public sealed partial class SettingsTests
             Assert.Null(page.SelectedAvatarId);
             Assert.True(Get<ShapePath>("MembershipAvatarIcon").IsVisible);
             Assert.False(Get<AccountTreeAvatarView>("SelectedAvatarArtwork").IsVisible);
-            Assert.Equal(requestsBeforeReset, handler1.RequestedActions);
+            Assert.Equal(avatarRequestsBeforeReset + 1, handler1.RequestedActions.Count(a => a == "avatar"));
+            Assert.Null(handler1.GetAvatar(AccountRegion.International));
 
             var store = new AccountAvatarStore(scope.Paths);
             Assert.Null(await store.LoadAvatarIdAsync(AccountRegion.International, handler1.User.Id));
             Assert.Equal("maple", await store.LoadAvatarIdAsync(AccountRegion.International, handler2.User.Id));
         }
         finally { UnmountAccountCenter(scope, page); }
+    });
+
+    [Fact]
+    public Task AccountAvatarSyncsAcrossDevicesAndRevertsOnOfflineError() => Run(async () =>
+    {
+        await using var scopeA = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        await using var scopeB = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        scopeA.Window.Width = 1024;
+        scopeA.Window.Height = 664;
+        using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
+        using var httpA = new HttpClient(handler);
+        using var httpB = new HttpClient(handler);
+        using var accountsA = new AccountService(scopeA.Paths, new AccountTestProtector(), httpA);
+        using var accountsB = new AccountService(scopeB.Paths, new AccountTestProtector(), httpB);
+        await accountsA.SelectRegionAsync(AccountRegion.International);
+        await accountsA.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
+
+        // Device A chooses sakura.
+        await accountsA.UpdateAvatarAsync("sakura");
+        Assert.Equal("sakura", handler.GetAvatar(AccountRegion.International));
+
+        // Device B signs in with a clean local directory and immediately receives sakura from the server.
+        await accountsB.SelectRegionAsync(AccountRegion.International);
+        await accountsB.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
+        var pageB = new AccountCenterView(accountsB, new DeviceMembershipService(accountsB));
+        T GetB<T>(string name) where T : Control => pageB.FindControl<T>(name)!;
+        try
+        {
+            MountAccountCenter(scopeB, pageB);
+            await Until(() => GetB<StackPanel>("DeviceListPanel").Children.Count == 2 && GetB<StackPanel>("MembershipPanel").IsEnabled);
+            await pageB.PendingAvatarOperation;
+            Assert.Equal("sakura", pageB.SelectedAvatarId);
+
+            // The same session reload used by profile-event notifications updates the visible
+            // avatar without navigating away, explicitly refreshing the view, or enabling cloud sync.
+            handler.SetAvatar(AccountRegion.International, "pine");
+            await accountsB.GetStatusAsync(validateSession: true);
+            await Until(() => pageB.SelectedAvatarId == "pine");
+            await pageB.PendingAvatarOperation;
+
+            // Server restores default (null); a live profile notification clears the cached avatar too.
+            handler.SetAvatar(AccountRegion.International, null);
+            await accountsB.GetStatusAsync(validateSession: true);
+            await Until(() => pageB.SelectedAvatarId is null);
+            await pageB.PendingAvatarOperation;
+            Assert.Null(pageB.SelectedAvatarId);
+            Assert.Null(await new AccountAvatarStore(scopeB.Paths).LoadAvatarIdAsync(AccountRegion.International, handler.User.Id));
+
+            // Offline selection fails cleanly and reverts the UI without pretending it synced.
+            handler.Offline = true;
+            GetB<Button>("AvatarPickerButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => pageB.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            FindByName<Button>((Border)pageB.AvatarPickerFlyout!.Content!, "AvatarOption_maple")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pageB.PendingAvatarOperation;
+            Assert.Null(pageB.SelectedAvatarId);
+            Assert.False(GetB<TextBlock>("StatusText").IsVisible);
+            Assert.False(string.IsNullOrWhiteSpace(GetB<TextBlock>("StatusText").Text));
+
+            // Quota rejection keeps the previous avatar and gives the exact shared daily limit.
+            handler.Offline = false;
+            handler.RejectProfileEdits = true;
+            GetB<Button>("AvatarPickerButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => pageB.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            FindByName<Button>((Border)pageB.AvatarPickerFlyout!.Content!, "AvatarOption_maple")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pageB.PendingAvatarOperation;
+            Assert.Null(pageB.SelectedAvatarId);
+            Assert.Contains(UiText.Get("头像和伙伴名称每天合计最多修改 10 次，UTC 00:00 后可再试。"),
+                GetB<TextBlock>("StatusText").Text ?? "");
+            handler.RejectProfileEdits = false;
+
+            // Legacy server (404 on /avatar, omits avatarId) falls back to local storage and keeps it on refresh.
+            handler.Offline = false;
+            handler.LegacyNoAvatarSupport = true;
+            GetB<Button>("AvatarPickerButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => pageB.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            FindByName<Button>((Border)pageB.AvatarPickerFlyout!.Content!, "AvatarOption_bamboo")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pageB.PendingAvatarOperation;
+            Assert.Equal("bamboo", pageB.SelectedAvatarId);
+            await pageB.RefreshAsync();
+            await pageB.PendingAvatarOperation;
+            Assert.Equal("bamboo", pageB.SelectedAvatarId);
+            var attempts = handler.AvatarUpdateAttempts;
+            GetB<Button>("AvatarPickerButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => pageB.AvatarPickerFlyout?.IsOpen == true);
+            await Render();
+            FindByName<Button>((Border)pageB.AvatarPickerFlyout!.Content!, "AvatarOption_bamboo")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pageB.PendingAvatarOperation;
+            Assert.Equal(attempts, handler.AvatarUpdateAttempts);
+        }
+        finally { UnmountAccountCenter(scopeB, pageB); }
     });
 
     [Theory]
@@ -311,7 +428,7 @@ public sealed partial class SettingsTests
     [Fact]
     public Task AccountAvatarDeliverableScreenshots() => Run(async () =>
     {
-        await using var scope = await TestWindow.Create();
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
         scope.Window.Width = 1024;
         scope.Window.Height = 664;
         using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
@@ -480,6 +597,41 @@ public sealed partial class SettingsTests
         }
         return seen.Count;
     }
+
+    [Fact]
+    public Task AccountCenterUpdatesAvatarLiveWhenBackgroundSessionValidationReflectsRemoteChange() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create(initialAccountRegion: AccountRegion.International);
+        scope.Window.Width = 1024;
+        scope.Window.Height = 664;
+        using var handler = new MembershipHttpHandler { LifetimeFeatures = false };
+        using var http = new HttpClient(handler);
+        using var accounts = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await accounts.SelectRegionAsync(AccountRegion.International);
+        await accounts.SignInAsync(AccountService.DefaultServerUrl, handler.User.Username, MembershipHttpHandler.Password, email: handler.User.Email);
+
+        var page = new AccountCenterView(accounts, new DeviceMembershipService(accounts));
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Get<StackPanel>("DeviceListPanel").Children.Count == 2 && Get<StackPanel>("MembershipPanel").IsEnabled);
+            Assert.Null(page.SelectedAvatarId);
+
+            // Another device updates the avatar on the server; background validation fires StatusChanged.
+            handler.SetAvatar(AccountRegion.International, "sakura");
+            await accounts.GetStatusAsync(validateSession: true);
+            await Until(() => page.SelectedAvatarId == "sakura" && Get<AccountTreeAvatarView>("SelectedAvatarArtwork").IsVisible);
+            Assert.Equal("sakura", Get<AccountTreeAvatarView>("SelectedAvatarArtwork").AvatarId);
+
+            // Another device resets the avatar to default.
+            handler.SetAvatar(AccountRegion.International, null);
+            await accounts.GetStatusAsync(validateSession: true);
+            await Until(() => page.SelectedAvatarId is null && Get<ShapePath>("MembershipAvatarIcon").IsVisible);
+            Assert.False(Get<AccountTreeAvatarView>("SelectedAvatarArtwork").IsVisible);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
 
     private static T FindByName<T>(Control root, string name) where T : Control =>
         root.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);

@@ -1,5 +1,6 @@
 """Black-box MCP protocol tests. Set LIBZORA_MCP_TEST_SERVER to a built server DLL.
 
+Run for each build with LIBZORA_MCP_TEST_CHANNEL=full-beta (default), production or local-fixture.
 Run: python -m unittest discover -s tests/Libzora.McpServer.Tests -p test_mcp_protocol.py -v
 The server and every test library use isolated temporary directories. No device tool is invoked.
 """
@@ -24,6 +25,11 @@ DOTNET = REPO / '.dotnet' / ('dotnet.exe' if os.name == 'nt' else 'dotnet')
 if not DOTNET.is_file():
     DOTNET = Path(shutil.which('dotnet') or 'dotnet')
 SERVER = os.environ.get('LIBZORA_MCP_TEST_SERVER')
+# Select test inputs only. The server determines its channel from the built assembly.
+SESSION_FILES = {'full-beta': 'account-session-full-beta.json',
+                 'production': 'account-session-production.json',
+                 'local-fixture': 'account-session.json'}
+SESSION_FILE = SESSION_FILES[os.environ.get('LIBZORA_MCP_TEST_CHANNEL', 'full-beta')]
 INIT = {'protocolVersion': '2025-06-18', 'capabilities': {},
         'clientInfo': {'name': 'isolated-protocol-test', 'version': '1'}}
 DEFAULT_DISABLED_WRITES = {
@@ -41,9 +47,9 @@ class Server:
                      if region != 0 else self.installation)
         (self.root / 'data').mkdir(parents=True)
         (self.installation / 'data').mkdir(exist_ok=True)
+        self.session_path = self.installation / 'data' / SESSION_FILE
         if region is not None:
-            (self.installation / 'data' / 'account-session.json').write_text(
-                json.dumps({'activeRegion': region}), encoding='utf-8')
+            self.select_region(region)
         self.port = self.free_port() if http else None
         self.token = 'test-token-' + uuid.uuid4().hex
         self.settings = {'Enabled': True}
@@ -73,6 +79,11 @@ class Server:
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             return sock.getsockname()[1]
+
+    def select_region(self, region):
+        temporary = self.session_path.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'activeRegion': region}), encoding='utf-8')
+        os.replace(temporary, self.session_path)
 
     def write(self, value):
         path = self.root / 'data' / 'app-settings.json'
@@ -242,6 +253,11 @@ class ProtocolTests(unittest.TestCase):
         self.assertIs(server.initialization['capabilities']['tools']['listChanged'], True)
         self.assertIn('list_library', server.tools())
         server.save(BookLibraryEnabled=False)
+        self.assert_tools_changed(server)
+        self.assertNotIn('list_library', server.tools())
+        self.assert_unavailable(server.call('list_library'))
+
+    def assert_tools_changed(self, server):
         try:
             line = server.output.get(timeout=10)
         except queue.Empty as exc:
@@ -251,8 +267,6 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual('2.0', notification.get('jsonrpc'), notification)
         self.assertNotIn('id', notification, notification)
         self.assertEqual('notifications/tools/list_changed', notification.get('method'), notification)
-        self.assertNotIn('list_library', server.tools())
-        self.assert_unavailable(server.call('list_library'))
 
     def test_stdio_revoked_when_settings_switch_to_http(self):
         server = self.start()
@@ -322,8 +336,7 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(http=http):
                 server = self.start(http=http, track_region=True)
                 self.assertIn('list_library', server.tools())
-                (server.installation / 'data' / 'account-session.json').write_text(
-                    '{"activeRegion":0}', encoding='utf-8')
+                server.select_region(0)
                 if http:
                     self.assertEqual(401, server.http_request('POST', '/mcp',
                                      {'jsonrpc': '2.0', 'id': 999, 'method': 'tools/list'})[0])
@@ -331,10 +344,10 @@ class ProtocolTests(unittest.TestCase):
                                      {'jsonrpc': '2.0', 'id': 1000, 'method': 'tools/call',
                                       'params': {'name': 'list_library', 'arguments': {}}})[0])
                 else:
+                    self.assert_tools_changed(server)
                     self.assertEqual({}, server.tools())
                     self.assert_unavailable(server.call('list_library'))
-                (server.installation / 'data' / 'account-session.json').write_text(
-                    '{"activeRegion":1}', encoding='utf-8')
+                server.select_region(1)
                 self.assertIn('list_library', server.tools())
 
     def test_default_and_saved_regions_keep_their_own_permissions(self):
@@ -342,16 +355,52 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(region=region):
                 server = self.start(track_region=True, region=region)
                 self.assertIn('list_library', server.tools())
-                session = server.installation / 'data' / 'account-session.json'
+                session = server.session_path
                 if region is None:
                     self.assertFalse(session.exists())
                     self.assertEqual(server.installation / 'regions' / 'international', server.root)
                 else:
                     self.assertEqual(region, json.loads(session.read_text(encoding='utf-8'))['activeRegion'])
-                for invalid in ('{', 'null', '{}', '{"activeRegion":99}'):
+                for invalid in ('{', 'null', '{}', '{"activeRegion":99}', '{"activeRegion":"1"}',
+                                '{"activeRegion":0,"activeRegion":1}', '{"activeRegion":1,"activeRegion":0}',
+                                '{"activeRegion":1,"ActiveRegion":0}'):
                     session.write_text(invalid, encoding='utf-8')
                     self.assertEqual({}, server.tools())
                     self.assert_unavailable(server.call('list_library'))
+
+    def test_only_current_channel_selects_the_library(self):
+        server = self.start(region=1)
+        data = server.installation / 'data'
+        for filename in SESSION_FILES.values():
+            if filename != SESSION_FILE:
+                (data / filename).write_text('{"activeRegion":0}', encoding='utf-8')
+        self.assertIn('list_library', server.tools())
+        server.select_region(0)
+        for filename in SESSION_FILES.values():
+            if filename != SESSION_FILE:
+                (data / filename).write_text('{"activeRegion":1}', encoding='utf-8')
+        self.assertEqual({}, server.tools())
+        self.assert_unavailable(server.call('list_library'))
+        server.session_path.write_text('{', encoding='utf-8')
+        self.assertEqual({}, server.tools())
+        server.session_path.unlink()
+        if SESSION_FILE != SESSION_FILES['local-fixture']:
+            self.assertEqual({}, server.tools())  # A legacy file cannot grant access.
+            (data / SESSION_FILES['local-fixture']).unlink()
+        for filename in SESSION_FILES.values():
+            if filename not in (SESSION_FILE, SESSION_FILES['local-fixture']):
+                (data / filename).write_text('{"activeRegion":0}', encoding='utf-8')
+        self.assertIn('list_library', server.tools())  # A foreign selection cannot override the guest default.
+        server.session_path.mkdir()
+        self.assertEqual({}, server.tools())
+
+    def test_guest_retains_existing_root_library(self):
+        server = self.start(region=0, track_region=True)
+        server.session_path.unlink()
+        self.assertIn('list_library', server.tools())
+        server.select_region(1)
+        self.assertEqual({}, server.tools())
+        self.assert_unavailable(server.call('list_library'))
 
     def test_http_invalid_settings_cannot_start(self):
         for raw in ('{', '{}', '{"McpServer":{"Enabled":true,"Transport":"http","AccessToken":""}}'):

@@ -9,6 +9,10 @@ struct NativeMarkdownView: View {
     private let baseSize: CGFloat
     private let muted: Bool
     private let sources: [AiSource]
+    private let imageMaxHeight: CGFloat
+    private let selectable: Bool
+    private let blockSpacing: CGFloat
+    private let materialCardLayout: Bool
     private let onCitationTap: ((AiSource) -> Void)?
 
     init(
@@ -16,27 +20,52 @@ struct NativeMarkdownView: View {
         fontSize: CGFloat = 16,
         muted: Bool = false,
         sources: [AiSource] = [],
+        imageMaxHeight: CGFloat = 320,
+        selectable: Bool = true,
+        blockSpacing: CGFloat = 10,
+        materialCardLayout: Bool = false,
         onCitationTap: ((AiSource) -> Void)? = nil
     ) {
-        self.blocks = NativeMarkdownParser.parse(source)
+        self.blocks = NativeMarkdownParser.parse(source, preserveParagraphIndentation: materialCardLayout)
         self.baseSize = fontSize
         self.muted = muted
         self.sources = sources
+        self.imageMaxHeight = imageMaxHeight
+        self.selectable = selectable
+        self.blockSpacing = blockSpacing
+        self.materialCardLayout = materialCardLayout
         self.onCitationTap = onCitationTap
     }
 
     var body: some View {
-        NativeMarkdownBlocks(blocks: blocks, baseSize: baseSize, muted: muted, sources: sources)
-            .textSelection(.enabled)
-            .environment(\.openURL, OpenURLAction { url in
-                if url.scheme == "libzora-citation",
-                   let id = url.host?.uppercased(),
-                   let matched = sources.first(where: { $0.id.uppercased() == id }) {
-                    onCitationTap?(matched)
-                    return .handled
-                }
-                return .systemAction
-            })
+        Group {
+            if selectable {
+                markdownContent.textSelection(.enabled)
+            } else {
+                markdownContent
+            }
+        }
+        .environment(\.openURL, OpenURLAction { url in
+            if url.scheme == "libzora-citation",
+               let id = url.host?.uppercased(),
+               let matched = sources.first(where: { $0.id.uppercased() == id }) {
+                onCitationTap?(matched)
+                return .handled
+            }
+            return .systemAction
+        })
+    }
+
+    private var markdownContent: some View {
+        NativeMarkdownBlocks(
+            blocks: blocks,
+            baseSize: baseSize,
+            muted: muted,
+            sources: sources,
+            imageMaxHeight: imageMaxHeight,
+            blockSpacing: blockSpacing,
+            materialCardLayout: materialCardLayout
+        )
     }
 }
 
@@ -47,11 +76,14 @@ private struct NativeMarkdownBlocks: View {
     let baseSize: CGFloat
     var muted = false
     var sources: [AiSource] = []
+    var imageMaxHeight: CGFloat = 320
+    var blockSpacing: CGFloat = 10
+    var materialCardLayout = false
 
     private var textColor: Color { muted ? NativeTheme.secondary : NativeTheme.ink }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: blockSpacing) {
             ForEach(blocks) { block in
                 switch block.kind {
                 case let .heading(level, text):
@@ -60,16 +92,13 @@ private struct NativeMarkdownBlocks: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(textColor)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, materialCardLayout ? 2 : 0)
                 case let .paragraph(text):
-                    Text(NativeMarkdownInlineRenderer.attributed(text, baseSize: baseSize, muted: muted))
-                        .font(NativeTheme.font(baseSize))
-                        .lineSpacing(baseSize >= 15 ? 5 : 3)
-                        .foregroundStyle(textColor)
-                        .fixedSize(horizontal: false, vertical: true)
+                    paragraph(text)
                 case let .list(items):
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            HStack(alignment: materialCardLayout ? .top : .firstTextBaseline, spacing: 8) {
                                 if let checked = item.checked {
                                     Image(systemName: checked ? "checkmark.square.fill" : "square")
                                         .font(.system(size: max(13, baseSize - 1), weight: .regular))
@@ -81,7 +110,15 @@ private struct NativeMarkdownBlocks: View {
                                         .foregroundStyle(NativeTheme.secondary)
                                         .frame(minWidth: 18, alignment: .trailing)
                                 }
-                                NativeMarkdownBlocks(blocks: item.blocks, baseSize: baseSize, muted: muted, sources: sources)
+                                NativeMarkdownBlocks(
+                                    blocks: item.blocks,
+                                    baseSize: baseSize,
+                                    muted: muted,
+                                    sources: sources,
+                                    imageMaxHeight: imageMaxHeight,
+                                    blockSpacing: blockSpacing,
+                                    materialCardLayout: materialCardLayout
+                                )
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.leading, CGFloat(item.level) * 20)
@@ -92,13 +129,7 @@ private struct NativeMarkdownBlocks: View {
                 case let .math(latex):
                     NativeMarkdownMathBlock(latex: latex, baseSize: baseSize)
                 case let .quote(inner):
-                    HStack(alignment: .top, spacing: 10) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(NativeTheme.strong)
-                            .frame(width: 3)
-                        NativeMarkdownBlocks(blocks: inner, baseSize: baseSize, muted: true, sources: sources)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+                    quote(inner)
                 case .rule:
                     Rectangle()
                         .fill(NativeTheme.divider)
@@ -107,10 +138,60 @@ private struct NativeMarkdownBlocks: View {
                 case let .table(table):
                     NativeMarkdownTableBlock(table: table, baseSize: max(13, baseSize - 2), muted: muted)
                 case let .image(alt, url):
-                    NativeMarkdownImageBlock(alt: alt, url: url)
+                    NativeMarkdownImageBlock(alt: alt, url: url, maxHeight: imageMaxHeight)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func paragraph(_ text: String) -> some View {
+        // Reuse the card's UIKit line layout for plain prose. Keep rich SwiftUI
+        // spans (links, inline math, emphasis, code) on their existing renderer.
+        if materialCardLayout, let plain = NativeMarkdownInlineParser.plainProse(text) {
+            NativeMaterialBodyText(text: plain, fontSize: baseSize, secondary: muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text(NativeMarkdownInlineRenderer.attributed(text, baseSize: baseSize, muted: muted))
+                .font(NativeTheme.font(baseSize))
+                .lineSpacing(materialCardLayout ? 4 : (baseSize >= 15 ? 5 : 3))
+                .foregroundStyle(textColor)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func quote(_ inner: [NativeMarkdownBlock]) -> some View {
+        let source = materialCardLayout ? NativeMarkdownParser.materialQuoteSource(inner.last) : nil
+        let body = source == nil ? inner : Array(inner.dropLast())
+        return HStack(alignment: .top, spacing: materialCardLayout ? 8 : 10) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(materialCardLayout ? NativeTheme.muted.opacity(0.34) : NativeTheme.strong)
+                .frame(width: materialCardLayout ? 2 : 3)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                NativeMarkdownBlocks(
+                    blocks: body,
+                    baseSize: baseSize,
+                    muted: true,
+                    sources: sources,
+                    imageMaxHeight: imageMaxHeight,
+                    blockSpacing: blockSpacing,
+                    materialCardLayout: materialCardLayout
+                )
+                if let source {
+                    Text(verbatim: "— " + source)
+                        .font(NativeTheme.font(max(12, baseSize - 2), relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.muted)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+            .frame(maxWidth: materialCardLayout ? .infinity : nil, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func headingSize(_ level: Int) -> CGFloat {
@@ -278,33 +359,55 @@ private struct NativeMarkdownTableBlock: View {
 private struct NativeMarkdownImageBlock: View {
     let alt: String
     let url: String
+    let maxHeight: CGFloat
+    @State private var image: UIImage?
+    @State private var loading = true
 
-    private var decodedImage: UIImage? {
-        guard url.lowercased().hasPrefix("data:image/"),
-              let comma = url.firstIndex(of: ",") else {
-            return nil
-        }
-        let header = String(url[..<comma]).lowercased()
-        let payload = String(url[url.index(after: comma)...])
-        guard header.contains(";base64"),
-              let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters) else {
-            return nil
-        }
-        return UIImage(data: data)
+    private var isEmbeddedDataImage: Bool {
+        url.lowercased().hasPrefix("data:image/")
     }
 
     var body: some View {
-        if let image = decodedImage {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 320, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        } else {
-            let label = alt.isEmpty ? "[\(L("图片"))]" : "[\(L("图片")): \(alt)]"
-            Text(label)
-                .font(NativeTheme.font(13, relativeTo: .footnote))
-                .foregroundStyle(NativeTheme.secondary)
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: maxHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(alt.isEmpty ? L("图片") : alt)
+            } else if loading && isEmbeddedDataImage {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(NativeTheme.sunk)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: min(120, maxHeight))
+                    .overlay {
+                        Image(systemName: "photo")
+                            .foregroundStyle(NativeTheme.muted)
+                    }
+            } else {
+                let label = alt.isEmpty ? "[\(L("图片"))]" : "[\(L("图片")): \(alt)]"
+                Text(label)
+                    .font(NativeTheme.font(13, relativeTo: .footnote))
+                    .foregroundStyle(NativeTheme.secondary)
+            }
+        }
+        .task(id: url) {
+            guard isEmbeddedDataImage else {
+                image = nil
+                loading = false
+                return
+            }
+            loading = true
+            let pixels = Int(max(480, min(1400, maxHeight * 3)))
+            let decoded = await Task.detached(priority: .userInitiated) {
+                NativeReflectionImages.image(from: url, pixels: pixels)
+            }.value
+            if !Task.isCancelled {
+                image = decoded
+                loading = false
+            }
         }
     }
 }

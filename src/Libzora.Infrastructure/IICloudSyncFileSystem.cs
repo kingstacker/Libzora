@@ -43,7 +43,9 @@ public interface IICloudSyncFileSystem
     /// <summary>
     /// Prompts iCloud Drive to refresh remote directory metadata (e.g. via
     /// NSMetadataQuery) so newly installed devices discover remote placeholders
-    /// before listing. Non-fatal when unsupported or timed out.
+    /// before listing. An incomplete or failed gather must throw: an unknown
+    /// directory is not an empty directory. Providers without a gather step
+    /// can use the default implementation.
     /// </summary>
     Task RefreshDirectoryAsync(string directoryPath, CancellationToken cancellationToken) => Task.CompletedTask;
 }
@@ -57,6 +59,8 @@ public enum ICloudSyncFileAccess
 
 public static class ICloudSyncContainer
 {
-    // Both Apple heads must be provisioned for this exact shared container.
-    public const string Identifier = "iCloud.com.kingstacker.libzora";
+    // TestFlight uses CloudKit Production. Its container, not the server
+    // environment, isolates Beta records from the released app.
+    public static string Identifier => Libzora.Core.AccountServerEndpoints.IsFullBetaBuild
+        ? "iCloud.com.kingstacker.libzora.beta" : "iCloud.com.kingstacker.libzora";
 }

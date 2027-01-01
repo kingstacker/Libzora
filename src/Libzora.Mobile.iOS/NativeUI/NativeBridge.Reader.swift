@@ -92,12 +92,14 @@ extension NativeStore {
         guard closingBookTransition?.id == id else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { closingBookTransition = nil }
         let handoff = closingWindowTransition
+        withTransaction(transaction) {
+            handoff?.handOffLandedCover()
+            closingBookTransition = nil
+        }
         Task { @MainActor in
-            // Fade out the landed cover only once the shelf cover is visible.
+            // Hold one opaque frame over the shelf until its own cover commits.
             await NativeDisplayFrame.waitForCommit()
-            await handoff?.fadeLandedCover()
             if closingWindowTransition === handoff { closingWindowTransition = nil }
             handoff?.finish()
             closingTransitionWaiters.removeValue(forKey: id)?.resume()
@@ -208,6 +210,7 @@ extension NativeStore {
         session.appearanceRevision = 0
         session.appearanceColorScheme = nil
         var args: [String: Any] = ["bookId": book.id, "sessionId": session.appearanceSessionId]
+        if source.requestsBookDownload { args["userRequestedDownload"] = true }
         if let location { args["location"] = location }
         if let bookFileId { args["bookFileId"] = bookFileId }
         if let initialInsets = estimatedInitialSurfaceInsets(for: book) {
@@ -219,17 +222,18 @@ extension NativeStore {
             animated: animated,
             reduceMotion: UIAccessibility.isReduceMotionEnabled,
             powerSaving: powerSaving,
-            pageAnimation: preferences.readerPageAnimation
+            pageAnimation: preferences.readerPageAnimation,
+            launchBrandActive: launchBrandActive
         )
         readerOpenSource = source
         readerOpenAnimation = animation
         let useLiveWindowCover = animation != .cover && !launchBrandActive && !preparingLibrary && !restoringReader
+            && (source != .widget || UIApplication.shared.applicationState == .active)
         if useLiveWindowCover && widgetEntrySnapshotCover == nil {
             beginWidgetEntrySnapshotCover()
         }
-        readerEntrySnapshot = (source == .widget || source == .restore || source == .external) && launchBrandActive
-            ? (pendingWidgetReaderSnapshot ?? captureLaunchBrandSnapshot())
-            : nil
+        // The cold reader keeps the original brand cover, not a raster copy.
+        readerEntrySnapshot = nil
         pendingWidgetReaderSnapshot = nil
         lastBookOpenOrigin = animated && source != .widget ? sourceKey.map { (book.id, $0) } : nil
         clearClosingBookTransition()
@@ -343,26 +347,33 @@ extension NativeStore {
             && !formats.localizedCaseInsensitiveContains("MOBI")
             && !formats.localizedCaseInsensitiveContains("TXT")
         let isPdfOrManga = isPdfOnly || preferences.mangaMode
-        let footerVisible = preferences.readerProgressDisplay != 4
+        let footerVisible = !preferences.mangaMode && preferences.readerProgressDisplay != 4
         let bodyInset = min(64, max(16, preferences.readerBodyPadding))
         let isContinuousScroll = !isPdfOrManga && preferences.readerFlowMode == 0 && !preferences.readerVerticalWriting
-        let extraFooter: CGFloat = (isPdfOnly || isContinuousScroll) ? (footerVisible ? 24 : 0)
-            : (preferences.mangaMode || !footerVisible ? 0 : max(0, 24 - CGFloat(bodyInset)))
+        let isWebtoon = !isPdfOnly && preferences.mangaMode && preferences.mangaDirection == 2
+        let bottomInset = NativeAdaptiveLayout.readerSurfaceBottomInset(
+            isContinuousScroll: isContinuousScroll,
+            isPdf: isPdfOnly,
+            isManga: preferences.mangaMode,
+            footerVisible: footerVisible,
+            safeBottomInset: safe.bottom,
+            bodyInset: CGFloat(bodyInset)
+        )
         let isRegularWidth = window.traitCollection.horizontalSizeClass == .regular
         let topInset = NativeAdaptiveLayout.readerSurfaceTopInset(
-            isContinuousScroll: isContinuousScroll,
+            isContinuousScroll: isContinuousScroll || isWebtoon,
             isPdfOrManga: isPdfOrManga,
             isRegularWidth: isRegularWidth,
             safeTopInset: safe.top,
             bodyInset: CGFloat(bodyInset)
         )
-        let contentHeight = max(1, window.bounds.height - topInset - safe.bottom - extraFooter)
+        let contentHeight = max(1, window.bounds.height - topInset - bottomInset)
         let isTwoPage = NativeAdaptiveLayout.isLandscapeSpread(
             viewportSize: CGSize(width: contentWidth, height: contentHeight),
             isPdf: isPdfOnly,
             isManga: preferences.mangaMode,
             verticalWriting: preferences.readerVerticalWriting,
-            twoPageInLandscape: preferences.readerTwoPageInLandscape
+            twoPageInLandscape: preferences.readerTwoPageInLandscape && !isContinuousScroll
         )
         let readingWidth = NativeAdaptiveLayout.readerWidth(
             viewportWidth: contentWidth,
@@ -374,7 +385,7 @@ extension NativeStore {
             "left": Double(safe.left + sideColumnInset),
             "top": Double(topInset),
             "right": Double(safe.right + sideColumnInset),
-            "bottom": Double(safe.bottom + extraFooter),
+            "bottom": Double(bottomInset),
             "viewportLeft": Double(safe.left),
             "viewportWidth": Double(contentWidth),
             "viewportHeight": Double(contentHeight)

@@ -3,18 +3,26 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
 using Avalonia.Platform;
+using Libzora.Core;
 
 namespace Libzora;
 
-/// <summary>Creates UI font variants from the bundled font resource.</summary>
-public sealed class BundledAppFontCollection : EmbeddedFontCollection
+/// <summary>Creates UI font variants from the bundled font file on disk.</summary>
+public sealed class BundledAppFontCollection : FontCollectionBase
 {
     private static readonly Uri CollectionUri = new("fonts:Libzora");
-    private static readonly Uri SourceUri = new("avares://Libzora.App/Assets/Fonts/KingHwaOldSong-v3.0.ttf");
     private readonly IFontManagerImpl _fontManager = AvaloniaLocator.Current.GetRequiredService<IFontManagerImpl>();
+    private readonly string? _fontPath = ResolveBundledFontPath();
 
-    public BundledAppFontCollection() : base(CollectionUri, SourceUri)
+    public override Uri Key => CollectionUri;
+
+    public BundledAppFontCollection()
     {
+        if (_fontPath is null)
+            return;
+
+        using var stream = File.OpenRead(_fontPath);
+        TryAddGlyphTypeface(stream, out _);
     }
 
     public override bool TryCreateSyntheticGlyphTypeface(
@@ -25,7 +33,8 @@ public sealed class BundledAppFontCollection : EmbeddedFontCollection
         [NotNullWhen(true)] out GlyphTypeface? syntheticGlyphTypeface)
     {
         syntheticGlyphTypeface = null;
-        if (!string.Equals(glyphTypeface.FamilyName, "KingHwaOldSong", StringComparison.OrdinalIgnoreCase)
+        if (_fontPath is null
+            || !string.Equals(glyphTypeface.FamilyName, ReaderFontDefaults.BundledFamily, StringComparison.OrdinalIgnoreCase)
             || (glyphTypeface.Style == style && glyphTypeface.Weight == weight && glyphTypeface.Stretch == stretch))
             return false;
 
@@ -39,8 +48,8 @@ public sealed class BundledAppFontCollection : EmbeddedFontCollection
 
         // Avalonia 12.1.1 reopens the Skia typeface stream for synthesis. That
         // native read can crash during GC (see FontLifetimeTests). Reopening
-        // our original managed asset avoids that path and owns its lifetime.
-        using var stream = AssetLoader.Open(SourceUri);
+        // our original managed file stream avoids that path and owns its lifetime.
+        using var stream = File.OpenRead(_fontPath);
         if (!_fontManager.TryCreateGlyphTypeface(stream, simulations, out var platformTypeface))
             return false;
 
@@ -65,5 +74,32 @@ public sealed class BundledAppFontCollection : EmbeddedFontCollection
         // created. Keep the cached instance and release the duplicate.
         created.Dispose();
         return TryGetGlyphTypeface(glyphTypeface.FamilyName, style, weight, stretch, out syntheticGlyphTypeface);
+    }
+
+    private static string? ResolveBundledFontPath()
+    {
+        var outputFont = Path.Combine(
+            AppContext.BaseDirectory,
+            "Assets",
+            "Fonts",
+            ReaderFontDefaults.BundledFontFileName);
+        if (File.Exists(outputFont))
+            return outputFont;
+
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var depth = 0; directory is not null && depth < 8; depth++, directory = directory.Parent)
+        {
+            var repoFont = Path.Combine(
+                directory.FullName,
+                "src",
+                "Libzora.App",
+                "Assets",
+                "Fonts",
+                ReaderFontDefaults.BundledFontFileName);
+            if (File.Exists(repoFont))
+                return repoFont;
+        }
+
+        return null;
     }
 }

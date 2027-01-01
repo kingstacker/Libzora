@@ -12,7 +12,7 @@ namespace Libzora.Infrastructure;
 /// The device id is intentionally stable and is used as the owner's snapshot
 /// prefix in the shared bucket.
 /// </summary>
-public sealed class S3SyncSettingsStore
+public sealed partial class S3SyncSettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly AppPaths _paths;
@@ -24,15 +24,30 @@ public sealed class S3SyncSettingsStore
         _protector = protector;
     }
 
-    public string SettingsPath => Path.Combine(_paths.Data, "s3-sync-settings.json");
+    private string _fileName { get; init; } = "s3-sync-settings.json";
+    public string SettingsPath => Path.Combine(_paths.Data, _fileName);
 
     public async Task<S3SyncStoredSettings> LoadAsync(
         CancellationToken cancellationToken = default,
         bool initializeIfMissing = true)
     {
+        if (_accounts is not null) return await LoadAccountProfileAsync(cancellationToken, initializeIfMissing);
         _paths.EnsureDirectories();
         if (!File.Exists(SettingsPath))
         {
+            if (_backupRegion is { } region)
+            {
+                var legacyStore = LegacyStore();
+                var legacy = await legacyStore.LoadAsync(cancellationToken, initializeIfMissing: false);
+                var key = legacy.Settings.AccountRegion == region
+                    ? legacy.Settings.EncryptionKey : string.Empty;
+                if (initializeIfMissing && !File.Exists(legacyStore.SettingsPath))
+                {
+                    await SaveFileAsync(legacy.DeviceId, new S3SyncSettings { AccountRegion = region }, cancellationToken, createOnly: true);
+                    return await LoadAsync(cancellationToken, initializeIfMissing: false);
+                }
+                return new(legacy.DeviceId, new S3SyncSettings { AccountRegion = region, EncryptionKey = key });
+            }
             var initial = new S3SyncStoredSettings(Guid.NewGuid().ToString("N"), new S3SyncSettings());
             if (initializeIfMissing)
                 await SaveAsync(initial.DeviceId, initial.Settings, cancellationToken);
@@ -52,9 +67,10 @@ public sealed class S3SyncSettingsStore
                 stream,
                 JsonOptions,
                 cancellationToken);
-            if (persisted is null)
-                return new S3SyncStoredSettings(Guid.NewGuid().ToString("N"), new S3SyncSettings());
+            if (persisted is null) throw new JsonException();
 
+            if (_backupRegion is { } expectedRegion && persisted.AccountRegion != expectedRegion)
+                throw new InvalidDataException(UiText.Get("无法读取同步详情"));
             var deviceId = NormalizeDeviceId(persisted.DeviceId);
             var settings = S3SyncSettings.Normalize(new S3SyncSettings
             {
@@ -78,9 +94,11 @@ public sealed class S3SyncSettingsStore
                 TimeoutSeconds = persisted.TimeoutSeconds,
                 ConcurrentRequests = persisted.ConcurrentRequests,
                 Prefix = persisted.Prefix ?? "libzora",
+                PersonalStoragePrefix = persisted.PersonalStoragePrefix ?? "",
                 AccountRegion = persisted.AccountRegion,
                 AccountServerUrl = persisted.AccountServerUrl ?? string.Empty,
                 AccountUserId = persisted.AccountUserId,
+                OfficialCloudGeneration = persisted.OfficialCloudGeneration,
                 EncryptionKey = Unprotect(persisted.ProtectedEncryptionKey),
                 CustomProviderId = persisted.CustomProviderId ?? string.Empty,
                 ProviderOptions = persisted.ProviderOptions,
@@ -89,7 +107,7 @@ public sealed class S3SyncSettingsStore
 
             // Older settings files predate the explicit-choice flag. Preserve
             // their custom connection; a removed official-cloud choice needs user review.
-            if (persisted.ProviderChosenByUser is null && persisted.Provider != SyncProvider.AccountServer
+            if (persisted.ProviderChosenByUser is null && persisted.Provider is not (SyncProvider.AccountServer or SyncProvider.OfficialCloud)
                 && (settings.Provider is SyncProvider.WebDav or SyncProvider.ICloud
                     || !string.IsNullOrWhiteSpace(settings.Endpoint)
                     || !string.IsNullOrWhiteSpace(settings.AccessKey)
@@ -105,9 +123,14 @@ public sealed class S3SyncSettingsStore
                     || (!string.IsNullOrEmpty(persisted.ProtectedWebDavPassword) && settings.WebDavPassword.Length == 0)))
                 settings = settings with { Enabled = false };
 
-            if (!string.Equals(deviceId, persisted.DeviceId, StringComparison.Ordinal))
-                await SaveAsync(deviceId, settings, cancellationToken);
-            return new S3SyncStoredSettings(deviceId, settings);
+            // Non-initializing reads can run under SettingsWriteLock during a guarded import.
+            if (initializeIfMissing && !_readOnlyLegacy && !string.Equals(deviceId, persisted.DeviceId, StringComparison.Ordinal))
+                await SaveFileAsync(deviceId, settings, cancellationToken, persisted.ActivationBinding, persisted.LibrarySyncConfirmed);
+            return new S3SyncStoredSettings(deviceId, settings)
+            {
+                ActivationBinding = persisted.ActivationBinding,
+                LibrarySyncConfirmed = persisted.LibrarySyncConfirmed
+            };
         }
         catch (Exception exception) when (exception is IOException
             or JsonException
@@ -115,6 +138,7 @@ public sealed class S3SyncSettingsStore
             or CryptographicException
             or Win32Exception)
         {
+            if (_backupRegion.HasValue) SecretStoreGuard.MarkUnreadable(SettingsPath);
             // A malformed or machine-bound secret must not prevent the app
             // from opening. The user can re-enter the sync credentials.
             return new S3SyncStoredSettings(Guid.NewGuid().ToString("N"), new S3SyncSettings());
@@ -129,19 +153,24 @@ public sealed class S3SyncSettingsStore
         }
     }
 
-    public async Task SaveAsync(
-        string deviceId,
-        S3SyncSettings settings,
-        CancellationToken cancellationToken = default)
+    public Task SaveAsync(string deviceId, S3SyncSettings settings, CancellationToken cancellationToken = default) =>
+        _accounts is not null ? SaveAccountProfileAsync(deviceId, settings, cancellationToken)
+            : SaveFileAsync(deviceId, settings, cancellationToken);
+
+    private async Task SaveFileAsync(string deviceId, S3SyncSettings settings, CancellationToken cancellationToken,
+        string? activationBinding = null, bool librarySyncConfirmed = false, bool createOnly = false)
     {
         DataRootMigrationState.ThrowIfActive(_paths);
         SecretStoreGuard.ThrowIfUnreadable(SettingsPath);
         using var lease = await SettingsWriteLock.AcquireAsync(_paths, cancellationToken);
+        if (createOnly && File.Exists(SettingsPath)) return;
         _paths.EnsureDirectories();
         var normalized = S3SyncSettings.Normalize(settings);
         var persisted = new PersistedS3SyncSettings
         {
             DeviceId = NormalizeDeviceId(deviceId),
+            ActivationBinding = activationBinding,
+            LibrarySyncConfirmed = librarySyncConfirmed,
             Provider = normalized.Provider,
             ProviderChosenByUser = normalized.ProviderChosenByUser,
             Enabled = normalized.Enabled,
@@ -162,9 +191,11 @@ public sealed class S3SyncSettingsStore
             TimeoutSeconds = normalized.TimeoutSeconds,
             ConcurrentRequests = normalized.ConcurrentRequests,
             Prefix = normalized.Prefix,
+            PersonalStoragePrefix = normalized.PersonalStoragePrefix.Length == 0 ? null : normalized.PersonalStoragePrefix,
             AccountRegion = normalized.AccountRegion,
             AccountServerUrl = normalized.AccountServerUrl,
             AccountUserId = normalized.AccountUserId,
+            OfficialCloudGeneration = normalized.OfficialCloudGeneration,
             ProtectedEncryptionKey = Protect(normalized.EncryptionKey),
             CustomProviderId = string.IsNullOrEmpty(normalized.CustomProviderId) ? null : normalized.CustomProviderId,
             ProviderOptions = normalized.ProviderOptions is { Count: > 0 }
@@ -185,6 +216,7 @@ public sealed class S3SyncSettingsStore
             await JsonSerializer.SerializeAsync(stream, persisted, JsonOptions, cancellationToken);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         SettingsFile.Publish(temporaryPath, SettingsPath);
     }
 
@@ -203,6 +235,7 @@ public sealed class S3SyncSettingsStore
         }
         catch (Exception exception) when (exception is FormatException or CryptographicException or Win32Exception)
         {
+            if (_backupRegion.HasValue || _isProfile) throw;
             return string.Empty;
         }
     }
@@ -235,9 +268,13 @@ public sealed class S3SyncSettingsStore
         public int TimeoutSeconds { get; set; } = 60;
         public int ConcurrentRequests { get; set; } = 4;
         public string? Prefix { get; set; }
+        public string? PersonalStoragePrefix { get; set; }
         public AccountRegion AccountRegion { get; set; }
         public string? AccountServerUrl { get; set; }
         public Guid AccountUserId { get; set; }
+        public long OfficialCloudGeneration { get; set; }
+        public string? ActivationBinding { get; set; }
+        public bool LibrarySyncConfirmed { get; set; }
         public string? ProtectedEncryptionKey { get; set; }
         public string? CustomProviderId { get; set; }
         public Dictionary<string, string>? ProviderOptions { get; set; }
@@ -270,4 +307,16 @@ public sealed class S3SyncSettingsStore
     }
 }
 
-public sealed record S3SyncStoredSettings(string DeviceId, S3SyncSettings Settings);
+public sealed record S3SyncStoredSettings(string DeviceId, S3SyncSettings Settings)
+{
+    // In-memory only: let the user explicitly disable a paused connection.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Suspended { get; init; }
+
+    // Local session digest only, never serialized through a UI or portable backup.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ActivationBinding { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LibrarySyncConfirmed { get; init; }
+}

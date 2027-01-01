@@ -801,50 +801,58 @@ public sealed partial class S3SyncIntegrationTests
     }
 
     [Fact]
-    public async Task IndependentSettingsChanges_AreMergedPerSettingsFile()
+    public async Task ConnectionsAndRecipientsStayLocalEvenWithLegacySnapshots()
     {
         var bucket = new MemoryBucket();
         await using var a = await Device.CreateAsync(bucket);
         await using var b = await Device.CreateAsync(bucket);
         var protector = new TestHelpers.PlaintextSecretProtector();
-        await new AiSettingsStore(b.Paths, protector).SaveAsync(new AiConnectionSettings { Model = "remote-model" });
-        File.SetLastWriteTimeUtc(Path.Combine(b.Paths.Data, "ai-settings.json"), DateTime.UtcNow.AddMinutes(-5));
-        await b.SyncAsync();
+        var ai = new AiSettingsStore(a.Paths, protector);
+        var email = new KindleEmailSettingsStore(a.Paths, protector);
+        await ai.SaveAsync(new AiConnectionSettings { Model = "device-only" });
+        await email.SaveAsync(new KindleEmailSettings { KindleEmailAddress = "local@example.invalid" });
         await a.SaveAppSettingsAsync(30);
-
         await a.SyncAsync();
-        await b.SyncAsync();
 
-        Assert.Equal("remote-model", (await new AiSettingsStore(a.Paths, protector).LoadAsync()).Model);
+        var sent = bucket.Snapshot(a.SnapshotKey);
+        var settings = sent.Settings!;
+        Assert.Null(settings.Ai);
+        Assert.Null(settings.KindleEmail);
+        Assert.Equal(DateTimeOffset.MinValue, settings.AiUpdatedAt ?? settings.UpdatedAt);
+        Assert.Equal(DateTimeOffset.MinValue, settings.KindleEmailUpdatedAt ?? settings.UpdatedAt);
+        Assert.Equal(1, (await b.SyncAsync()).SettingsApplied);
         Assert.Equal(30, (await new AppSettingsStore(b.Paths).LoadAsync()).AutoBackupRetention);
+        Assert.False(File.Exists(Path.Combine(b.Paths.Data, "ai-settings.json")));
+        Assert.False(File.Exists(Path.Combine(b.Paths.Data, "kindle-email-settings.json")));
+
+        var legacy = bucket.Snapshot(b.SnapshotKey);
+        legacy.Settings!.AiUpdatedAt = legacy.Settings.KindleEmailUpdatedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+        legacy.Settings.Ai = new S3SyncAiSettings { Model = "other-model" };
+        legacy.Settings.KindleEmail = new S3SyncKindleEmailSettings { KindleEmailAddress = "other@example.invalid" };
+        bucket.Objects[b.SnapshotKey] = MemoryBucket.Encode(legacy);
         Assert.Equal(0, (await a.SyncAsync()).SettingsApplied);
+        Assert.Equal("device-only", (await ai.LoadAsync()).Model);
+        Assert.Equal("local@example.invalid", (await email.LoadAsync()).KindleEmailAddress);
+        Assert.Null(bucket.Snapshot(a.SnapshotKey).Settings!.KindleEmail);
     }
 
     [Fact]
-    public async Task SettingsApplyInterruptedAfterOneFile_ResumesTheRemainingFiles()
+    public async Task SyncDoesNotAccessLocalOnlyConnectionStores()
     {
         var bucket = new MemoryBucket();
         await using var a = await Device.CreateAsync(bucket);
-        await a.SaveAppSettingsAsync(30);
-        var protector = new TestHelpers.PlaintextSecretProtector();
-        await new AiSettingsStore(a.Paths, protector).SaveAsync(new AiConnectionSettings { Model = "remote-model" });
-        await a.SyncAsync();
         await using var b = await Device.CreateAsync(bucket);
-        var blockedPath = Path.Combine(b.Paths.Data, "ai-settings.json");
-        Directory.CreateDirectory(blockedPath);
-
-        var failure = await Record.ExceptionAsync(() => b.SyncAsync());
-        Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
-        Assert.Equal(30, (await new AppSettingsStore(b.Paths).LoadAsync()).AutoBackupRetention);
-        Directory.Delete(blockedPath);
+        await a.SaveAppSettingsAsync(30);
+        await a.SyncAsync();
+        Directory.CreateDirectory(Path.Combine(b.Paths.Data, "ai-settings.json"));
+        Directory.CreateDirectory(Path.Combine(b.Paths.Data, "kindle-email-settings.json"));
         await b.SyncAsync();
-
-        Assert.Equal("remote-model", (await new AiSettingsStore(b.Paths, protector).LoadAsync()).Model);
+        Assert.Equal(30, (await new AppSettingsStore(b.Paths).LoadAsync()).AutoBackupRetention);
         Assert.Equal(0, (await b.SyncAsync()).SettingsApplied);
     }
 
     [Fact]
-    public async Task CleanupFailureMarksSyncPartialUntilTheNextSuccessfulCleanup()
+    public async Task UnversionedCleanupNeverDeletesRetiredSnapshots()
     {
         var bucket = new MemoryBucket();
         await using var device = await Device.CreateAsync(bucket);
@@ -857,27 +865,9 @@ public sealed partial class S3SyncIntegrationTests
             CreatedAt = new DateTimeOffset(retiredAt, TimeSpan.Zero)
         });
         bucket.ModifiedTimes[retiredKey] = retiredAt;
-        var failedOnce = false;
-        bucket.BeforeDelete = (key, _) =>
-        {
-            if (key == retiredKey && !failedOnce)
-            {
-                failedOnce = true;
-                throw new IOException("simulated cleanup failure");
-            }
-            return Task.CompletedTask;
-        };
-
-        var partial = await device.SyncAsync();
-
-        Assert.True(partial.IsPartial);
+        bucket.BeforeDelete = (_, _) => throw new InvalidOperationException("Unconditional deletion is unsafe");
+        Assert.False((await device.SyncAsync()).IsPartial);
         Assert.Contains(retiredKey, bucket.Objects.Keys);
-
-        bucket.BeforeDelete = null;
-        var resumed = await device.SyncAsync();
-
-        Assert.False(resumed.IsPartial);
-        Assert.DoesNotContain(retiredKey, bucket.Objects.Keys);
     }
 
     private sealed class InlineProgress(Action<string> report) : IProgress<string>
@@ -1010,11 +1000,35 @@ public sealed partial class S3SyncIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task EncryptedMultipartRetrySkipsUploadedPartAndRemovesStagedBytes()
+    {
+        var bucket = new MemoryBucket();
+        await using var device = await Device.CreateAsync(bucket);
+        var book = await device.AddBookAsync();
+        var path = Path.Combine(device.Paths.Library, book.BookId.ToString("N"), "book.epub");
+        await using (var file = File.OpenWrite(path)) file.SetLength(32L * 1024 * 1024);
+        await device.SqlAsync("UPDATE BookFiles SET Size=$size, Sha256=$hash WHERE Id=$id;",
+            ("$size", new FileInfo(path).Length), ("$hash", await Hashing.Sha256Async(path)), ("$id", book.FileId.ToString()));
+        await Assert.ThrowsAsync<IOException>(() => device.SyncAsync());
+        var cache = Path.Combine(device.Paths.Root, "s3-upload-cache");
+        Assert.Single(Directory.GetFiles(cache));
+        var restarted = new S3SyncService(device.Paths, new TestHelpers.PlaintextSecretProtector(),
+            _ => new MemoryClient(bucket), TestHelpers.ActivatedFeatures);
+        Assert.False((await restarted.SyncAsync(device.Id, device.Settings)).IsPartial);
+        Assert.Equal(new[] { 1, 2, 2, 3 }, bucket.UploadedParts);
+        Assert.Equal(1, bucket.UploadStarts);
+        Assert.Empty(Directory.GetFiles(cache));
+    }
+
     private sealed class MemoryBucket
     {
         public ConcurrentDictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
         public ConcurrentQueue<string> ListPrefixes { get; } = new();
         public int WriteCount;
+        public int UploadStarts;
+        public List<int> UploadedParts { get; } = [];
+        public MemoryStream MultipartBytes { get; } = new();
         // When set, every PUT records a fresh modification time, as real object stores do.
         public bool TrackModified;
         public ConcurrentDictionary<string, int> GetCounts { get; } = new(StringComparer.Ordinal);
@@ -1056,7 +1070,7 @@ public sealed partial class S3SyncIntegrationTests
             {
                 IsTruncated = false,
                 S3Objects = bucket.Objects.Keys.Where(key => key.StartsWith(request.Prefix, StringComparison.Ordinal))
-                    .Select(key => new S3Object { Key = key, LastModified = bucket.ModifiedTimes.TryGetValue(key, out var modified) ? modified : null }).ToList()
+                    .Select(key => new S3Object { Key = key, ETag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bucket.Objects[key])), LastModified = bucket.ModifiedTimes.TryGetValue(key, out var modified) ? modified : null }).ToList()
             });
         }
 
@@ -1076,6 +1090,28 @@ public sealed partial class S3SyncIntegrationTests
             cancellationToken.ThrowIfCancellationRequested();
             bucket.Objects.TryRemove(request.Key, out _);
             return new DeleteObjectResponse { HttpStatusCode = HttpStatusCode.NoContent };
+        }
+
+        public override Task<InitiateMultipartUploadResponse> InitiateMultipartUploadAsync(
+            InitiateMultipartUploadRequest request, CancellationToken cancellationToken = default)
+        {
+            bucket.UploadStarts++;
+            return Task.FromResult(new InitiateMultipartUploadResponse { UploadId = Guid.NewGuid().ToString("N") });
+        }
+
+        public override async Task<UploadPartResponse> UploadPartAsync(UploadPartRequest request, CancellationToken cancellationToken = default)
+        {
+            bucket.UploadedParts.Add((int)request.PartNumber!);
+            if (bucket.UploadedParts.Count == 2) throw new IOException("interrupted upload");
+            await request.InputStream.CopyToAsync(bucket.MultipartBytes, cancellationToken);
+            return new UploadPartResponse { ETag = $"part-{request.PartNumber}" };
+        }
+
+        public override Task<CompleteMultipartUploadResponse> CompleteMultipartUploadAsync(
+            CompleteMultipartUploadRequest request, CancellationToken cancellationToken = default)
+        {
+            bucket.Objects[request.Key] = bucket.MultipartBytes.ToArray();
+            return Task.FromResult(new CompleteMultipartUploadResponse());
         }
 
         public override async Task<PutObjectResponse> PutObjectAsync(PutObjectRequest request, CancellationToken cancellationToken = default)

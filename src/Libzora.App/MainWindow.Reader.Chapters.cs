@@ -10,11 +10,14 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
-    private async Task MoveReaderChapterAsync(
-        int offset,
-        bool startAtChapterTitle = false,
-        bool positionAtStart = false)
+    private Task MoveReaderChapterAsync(int offset, bool startAtChapterTitle = false, bool positionAtStart = false) =>
+        MoveReaderChapterCoreAsync(offset, startAtChapterTitle, positionAtStart, readingTurn: false);
+
+    private async Task MoveReaderChapterCoreAsync(
+        int offset, bool startAtChapterTitle, bool positionAtStart, bool readingTurn)
     {
+        var words = _readerWords;
+        var delta = readingTurn && offset == 1 && !_readerTtsAutoNavigation ? words?.CaptureTurn() ?? default : default;
         if (!_readerTtsAutoNavigation)
         {
             LogTtsDebug("chapter.stop",
@@ -59,7 +62,9 @@ public partial class MainWindow
         _readerCurrentFragment = null;
         // Note containers are not reading content: skip them so a page turn
         // stops at the last real chapter instead of opening a blank page.
-        var targetIndex = ResolveReadingReaderChapter(_readerChapterIndex + offset, offset);
+        var destination = CurrentReaderHost is NativeReaderHost native && offset is 1 or -1
+            ? native.AdjacentReadingChapter(_readerChapterIndex, offset) : _readerChapterIndex + offset;
+        var targetIndex = ResolveReadingReaderChapter(destination, offset);
         if (targetIndex < 0 || targetIndex >= _readerDocument.Chapters.Count)
         {
             _readerLinuxTextFallbackMoveToChapterEnd = false;
@@ -105,6 +110,7 @@ public partial class MainWindow
                     // first jump (TOC / next-chapter worked only once).
                     _readerShowingPreload = ReferenceEquals(host, _readerPreloadHost);
                     SetReaderHostLayer();
+                    if (!token.IsCancellationRequested && ReferenceEquals(words, _readerWords)) words?.Commit(delta);
                     if (host is not IReaderLocationHost)
                         await UpdateReaderScrollStateAsync(host);
                     await UpdateLinuxReaderTextFallbackAsync(token);
@@ -113,7 +119,12 @@ public partial class MainWindow
                     return true;
                 },
                 token,
-                holdOutgoingPage: true);
+                // Two native prose hosts swap only after the hidden page is
+                // positioned. With animation off, the visible host itself holds
+                // the old page. Animated turns still take the normal snapshot.
+                holdOutgoingPage: ReferenceEquals(host, outgoingHost) || host is not NativeReaderHost
+                    || outgoingHost is not NativeReaderHost { IsPaginated: true }
+                    || IsReaderMangaMode || IsLinuxReaderTextFallbackActive());
             LogReaderChapterTiming("move.transition", chapterTiming);
             FocusCurrentReaderHost();
             PrimeReaderContinuousEdgeTracking();
@@ -148,6 +159,85 @@ public partial class MainWindow
         }
     }
 
+    private async Task AdvanceDesktopWebtoonAsync(NativeReaderHost host, int step, double carry)
+    {
+        if (_readerScrollPollRunning || _readerNavigationCancellation is not null || host.IsNavigationPending
+            || _readerDocument is not { } document || host.Source is not { IsFile: true } original
+            || _readerChapterIndex < 0 || _readerChapterIndex >= document.Chapters.Count) return;
+        var index = ResolveReadingReaderChapter(_readerChapterIndex + step, step);
+        if (index < 0 || index >= document.Chapters.Count)
+        {
+            if (step > 0) TryShowReaderNextVolumePrompt();
+            return;
+        }
+
+        var target = new Uri(document.Chapters[index]);
+        using var navigation = CancellationTokenSource.CreateLinkedTokenSource(ReaderToken);
+        var token = navigation.Token;
+        _readerNavigationCancellation = navigation;
+        _readerScrollPollRunning = true;
+        var resumeTts = CaptureReaderTtsForUserNavigation();
+        var loaded = false;
+        var replay = false;
+        try
+        {
+            // Start accumulating signed wheel/drag deltas before the first await.
+            // Keep the visible host (and its decoded panels) throughout. A host
+            // swap, page animation or SeekToBoundary would discard the carry.
+            if (step > 0) host.PrepareContinuousScrollHandoff(carryDownOffset: carry);
+            else host.PrepareContinuousScrollHandoff(carryUpDelta: carry);
+            if (resumeTts && !_readerTtsAutoNavigation) await _readerTts.StopAsync();
+            await ResetReaderInPageSearchForNavigationAsync();
+            token.ThrowIfCancellationRequested();
+            ClearReaderBookmarkPendingLocation();
+            _readerPendingAnnotation = null;
+            if (step < 0) HideReaderNextVolumePrompt();
+            loaded = await NavigateReaderHostAndWaitAsync(host, target, token);
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(host, CurrentReaderHost)) return;
+            if (!loaded)
+            {
+                // Reversal restores the original source inside NavigateCore. It
+                // is not an error and can carry on across the opposite edge.
+                replay = ReaderNavigationLocationPolicy.TargetsSameDocument(host.Source, original);
+                if (replay) ResetReaderStatusText();
+                return;
+            }
+
+            // Progressive EPUB preparation may have replaced the spine meanwhile.
+            if (!ReferenceEquals(document, _readerDocument))
+                index = _readerDocument is { } completed ? FindDesktopEpubChapterIndex(completed, target.LocalPath) : -1;
+            if (index < 0) return;
+            _readerChapterIndex = index;
+            ClearActiveReaderSyncedMarker();
+            await UpdateReaderScrollStateAsync(host);
+            SetReaderTocSelectionForLocation(index, _readerCurrentFragment);
+            ReaderChapterText.Text = GetReaderChapterPositionLabel();
+            UpdateReaderToolbar();
+            UpdateReaderBookmarkIndicatorFromTrackedLocation();
+            _ = SaveReaderProgressAfterScrollAsync(++_readerProgressSaveSequence);
+            replay = true;
+        }
+        finally
+        {
+            var ownsNavigation = ReferenceEquals(_readerNavigationCancellation, navigation);
+            if (ownsNavigation) _readerNavigationCancellation = null;
+            var restored = !loaded && host.RestoreUncommittedWebtoonSource(original);
+            _readerScrollPollRunning = false;
+            if (ownsNavigation && !token.IsCancellationRequested && ReferenceEquals(host, CurrentReaderHost))
+            {
+                if (restored)
+                {
+                    ConfigureDesktopWebtoon(host, original);
+                    _readerLoadedHostSources[host] = original;
+                    await UpdateReaderScrollStateAsync(host);
+                }
+                if (resumeTts) ScheduleReaderTtsResumeAfterUserNavigation();
+                if (replay && host.SeamlessWebtoonChapters) host.ContinueContinuousScrollAfterNavigation();
+            }
+        }
+    }
+
     private async Task PositionReaderChapterBoundaryAsync(
         IReaderHost host,
         bool moveToEnd,
@@ -171,6 +261,8 @@ public partial class MainWindow
 
     private string GetReaderChapterPositionLabel()
     {
+        if (_appSettings.ReaderProgressDisplay != ReaderProgressDisplayMode.BookTimeRemaining)
+            _readerWords?.StopBookScan();
         if (_readerIsPdf)
         {
             return _appSettings.ReaderProgressDisplay == ReaderProgressDisplayMode.BookTimeRemaining
@@ -197,25 +289,13 @@ public partial class MainWindow
 
     private string GetReaderRemainingTimeLabel()
     {
-        const long paceLearningSeconds = 120;
-        const double paceLearningProgress = 1;
-        var stats = _readerBookReadingStats;
-        var totalSeconds = (stats?.CumulativeSeconds ?? 0) + _readerTimeAccumulator.PendingTotalSeconds;
-        var progress = Math.Clamp(CalculateReaderProgressPercent(), 0, 100);
-        if (totalSeconds < paceLearningSeconds
-            || stats is null
-            || !double.IsFinite(stats.ProgressPercent)
-            || stats.ProgressPercent < paceLearningProgress)
-        {
-            return T("阅读速度估计中");
-        }
-
-        var visualSeconds = Math.Max(0, stats.CumulativeSeconds - stats.ListeningSeconds);
-        var paceSeconds = visualSeconds >= paceLearningSeconds ? visualSeconds : stats.CumulativeSeconds;
-        var measured = Math.Clamp(stats.ProgressPercent, paceLearningProgress, 100);
-        var secondsPerPercent = paceSeconds / measured;
-        var seconds = secondsPerPercent * Math.Max(0, 100 - progress);
-        return T("剩余约 {0}", ReaderReadingTimeEstimate.FormatDuration(seconds));
+        if (!_readerIsPdf && (IsReaderMangaMode || IsAuxiliaryReaderChapter(_readerChapterIndex)))
+            return FormatReaderPagePositionLabel();
+        if (_readerWords is not { HasPace: true } words) return T("阅读速度估计中");
+        var seconds = words.RemainingSeconds(CurrentReaderHost, _readerIsPdf ? null : _readerDocument,
+            _readerChapterIndex, _readerBookPageCounts);
+        return seconds is not null ? T("剩余约 {0}", ReaderReadingTimeEstimate.FormatDuration(seconds))
+            : _readerIsPdf ? GetPdfPagePositionLabel() : FormatReaderPagePositionLabel();
     }
 
     private async Task MoveReaderFooterTocAsync(int direction)
@@ -287,6 +367,8 @@ public partial class MainWindow
 
         var activeSlot = _readerShowingPreload ? ReaderPreloadHostSlot : ReaderActiveHostSlot;
         var hiddenSlot = _readerShowingPreload ? ReaderActiveHostSlot : ReaderPreloadHostSlot;
+        (hiddenSlot.Content as NativeReaderHost)?.SetHiddenPeer(true);
+        (activeSlot.Content as NativeReaderHost)?.SetHiddenPeer(false);
         // Native webviews are HWND-backed. Opacity and ZIndex alone only affect
         // the Avalonia wrapper; the hidden child window can still cover the
         // visible chapter and consume input. Toggle actual visibility as well,
@@ -303,6 +385,7 @@ public partial class MainWindow
         hiddenSlot.IsHitTestVisible = false;
         activeSlot.ZIndex = 1;
         hiddenSlot.ZIndex = 0;
+        ObserveReaderWords();
     }
 
     private void FocusCurrentReaderHost()

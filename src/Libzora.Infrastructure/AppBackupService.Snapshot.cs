@@ -27,7 +27,7 @@ public sealed partial class AppBackupService
         CancellationToken cancellationToken) =>
         CopyDatabaseAsync(snapshotPath, _paths.Database, cancellationToken);
 
-    private static async Task CopyDatabaseAsync(
+    internal static async Task CopyDatabaseAsync(
         string sourcePath,
         string destinationPath,
         CancellationToken cancellationToken)

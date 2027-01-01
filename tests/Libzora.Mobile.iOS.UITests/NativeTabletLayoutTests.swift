@@ -13,7 +13,11 @@ final class NativeTabletLayoutTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.nativepreview")
-        app.launchArguments = ["--libzora-disable-restore"]
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-skip-onboarding",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        if name.contains("testProfileAndBookDetailsRetainNavigationAcrossRotation") || name.contains("testTopLevelPagesUseShelfHeadersAndEdges") {
+            app.launchArguments += ["--native-member-entitlement-fixture=lifetime"]
+        }
         app.launch()
         XCTAssertTrue(app.buttons["library.display"].waitForExistence(timeout: 40))
     }
@@ -48,6 +52,13 @@ final class NativeTabletLayoutTests: XCTestCase {
         XCTAssertTrue(element("collections.grid").exists, "Rotation must retain the chosen library view.")
         XCTAssertLessThanOrEqual(folder.frame.width, 260)
         checkpoint("iPad-收藏夹-竖屏")
+        let leftEdge = folder.frame.minX
+        folder.tap()
+        let title = app.staticTexts["collection.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.frame.minX, leftEdge, accuracy: 2)
+        XCTAssertTrue(app.buttons["collection.back"].isHittable)
+        app.buttons["collection.back"].tap()
     }
 
     func testProfileAndBookDetailsRetainNavigationAcrossRotation() {
@@ -57,21 +68,21 @@ final class NativeTabletLayoutTests: XCTestCase {
         XCTAssertTrue(content.waitForExistence(timeout: 15))
         assertCentered(content, maximumWidth: window.frame.width)
         app.buttons["profile.theme"].tap()
-        let menu = app.buttons["深色"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 10))
-        XCTAssertLessThanOrEqual(menu.frame.width, 251)
-        XCTAssertGreaterThanOrEqual(menu.frame.minX, window.frame.minX)
-        XCTAssertLessThanOrEqual(menu.frame.maxX, window.frame.maxX)
-        checkpoint("iPad-设置-液态玻璃菜单")
-
+        let settings = app.switches["profile.theme.colorful"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["profile.theme.option.2"].exists)
+        checkpoint("iPad-外观-横屏")
         rotate(.portrait)
-        XCTAssertTrue(waitUntil { !menu.exists }, "A resized window must dismiss its obsolete menu anchor.")
+        XCTAssertTrue(settings.exists && settings.isHittable, "Rotation must keep the appearance page open.")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(content.waitForExistence(timeout: 10))
         assertCentered(content, maximumWidth: window.frame.width)
         app.buttons["profile.librarySettings"].tap()
-        let settings = app.switches["library.settings.colorful"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let gallery = app.switches["library.settings.gallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+        XCTAssertFalse(settings.exists)
         rotate(.landscapeLeft)
-        XCTAssertTrue(settings.exists && settings.isHittable, "Rotation must keep the settings navigation path.")
+        XCTAssertTrue(gallery.exists && gallery.isHittable, "Rotation must keep the settings navigation path.")
         checkpoint("iPad-书库设置-横屏")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(content.waitForExistence(timeout: 10))
@@ -99,6 +110,8 @@ final class NativeTabletLayoutTests: XCTestCase {
         XCTAssertTrue(read.exists && read.isHittable, "Rotation must not pop the book detail page.")
         if window.frame.width < 760 || window.frame.width < window.frame.height {
             XCTAssertGreaterThanOrEqual(information.frame.minY, header.frame.maxY - 1)
+            XCTAssertEqual(information.frame.minX, window.frame.minX + 24, accuracy: 3)
+            XCTAssertEqual(information.frame.maxX, window.frame.maxX - 24, accuracy: 3)
         } else {
             XCTAssertLessThanOrEqual(header.frame.maxX, information.frame.minX + 1)
         }
@@ -110,7 +123,7 @@ final class NativeTabletLayoutTests: XCTestCase {
     func testReaderReflowsWithoutResettingProgress() {
         rotate(.landscapeLeft)
         selectLayout("网格视图", identifier: "books.grid")
-        app.buttons["library.search.toggle"].tap()
+        visibleMastheadElement(app.buttons, "library.search.toggle").tap()
         let search = app.textFields["library.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
@@ -160,8 +173,7 @@ final class NativeTabletLayoutTests: XCTestCase {
             let direction = orientation == .portrait ? "竖屏" : "横屏"
             selectTab("书库")
             selectLayout("网格视图", identifier: "books.grid")
-            let title = app.staticTexts["library.view.title"]
-            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            let title = visibleMastheadElement(app.staticTexts, "library.view.title")
             let reference = title.frame
             let grid = element("books.grid").frame
             XCTAssertEqual(grid.minX, window.frame.minX + 24, accuracy: 2)
@@ -185,11 +197,16 @@ final class NativeTabletLayoutTests: XCTestCase {
                 }
                 checkpoint("页边界-\(direction)-\(tab)")
             }
-            app.buttons["profile.librarySettings"].tap()
-            let setting = app.switches["library.settings.colorful"]
+            app.buttons["profile.theme"].tap()
+            let setting = app.switches["profile.theme.colorful"]
             XCTAssertTrue(setting.waitForExistence(timeout: 10))
-            XCTAssertEqual(setting.frame.maxX, grid.maxX, accuracy: 2, "Settings rows also keep the shelf's trailing edge.")
+            // The UISwitch is inset inside its grouped cell. Compare the cell to
+            // the shelf, then check the control independently against its inset.
             checkpoint("页边界-\(direction)-设置表单")
+            let cell = app.cells.containing(.switch, identifier: "profile.theme.colorful").firstMatch
+            assertShelfEdges(cell, reference: grid)
+            XCTAssertEqual(cell.frame.maxX - setting.frame.maxX, 16, accuracy: 3,
+                           "The switch must retain the row's inner padding.")
             app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(app.staticTexts["page.profile"].waitForExistence(timeout: 10))
         }
@@ -220,6 +237,16 @@ final class NativeTabletLayoutTests: XCTestCase {
             XCTAssertEqual(label.frame.minY, started.frame.minY, accuracy: 3,
                            "All four statistic cards should share one wide row.")
         }
+        let period = app.segmentedControls["dashboard.period"]
+        XCTAssertTrue(period.waitForExistence(timeout: 10))
+        period.buttons["月"].tap()
+        let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dashboard.bucket.'"))
+        XCTAssertTrue(waitUntil { dates.count >= 28 })
+        let visible = dates.allElementsBoundByIndex.first { $0.isHittable && $0.frame.width >= 44 }
+        XCTAssertNotNil(visible)
+        visible?.tap()
+        XCTAssertTrue(waitUntil { visible?.isSelected == true })
+        period.buttons["周"].tap()
         selectTab("资料")
         let materials = element("materials.content")
         XCTAssertTrue(materials.waitForExistence(timeout: 20))
@@ -231,7 +258,7 @@ final class NativeTabletLayoutTests: XCTestCase {
     func testPdfRetainsFullLandscapeViewport() {
         rotate(.landscapeLeft)
         selectLayout("网格视图", identifier: "books.grid")
-        app.buttons["library.search.toggle"].tap()
+        visibleMastheadElement(app.buttons, "library.search.toggle").tap()
         let search = app.textFields["library.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
@@ -249,6 +276,34 @@ final class NativeTabletLayoutTests: XCTestCase {
         XCTAssertTrue(app.buttons["library.display"].waitForExistence(timeout: 10))
     }
 
+    func testLiveSearchLeavesRoomForTheDockedKeyboard() {
+        rotate(.landscapeLeft)
+        selectLayout("网格视图", identifier: "books.grid")
+        guard let book = firstBookRow().first else { return XCTFail("Expected seeded shelf") }
+        book.tap()
+        revealReaderControls()
+        let search = app.buttons["reader.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        let input = app.textFields["reader.search.query"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("a")
+        let results = element("reader.search.results")
+        XCTAssertTrue(results.waitForExistence(timeout: 12))
+        XCTAssertTrue(waitUntil { !self.element("reader.toolbar").exists })
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists, keyboard.frame.width >= window.frame.width * 0.8,
+           keyboard.frame.maxY >= window.frame.maxY - 1 {
+            XCTAssertTrue(waitUntil { results.frame.maxY <= keyboard.frame.minY + 1 })
+        }
+        XCTAssertTrue(input.isHittable)
+        checkpoint("iPad-阅读-实时搜索")
+        app.buttons["reader.search.close"].tap()
+        XCTAssertTrue(element("reader.toolbar").waitForExistence(timeout: 10))
+        app.buttons["reader.close"].tap()
+    }
+
     func testAssistantSidebarClosesFromHeaderButton() {
         rotate(.landscapeLeft)
         selectLayout("网格视图", identifier: "books.grid")
@@ -259,10 +314,12 @@ final class NativeTabletLayoutTests: XCTestCase {
         let aiButton = app.buttons["reader.AI"]
         XCTAssertTrue(aiButton.waitForExistence(timeout: 10))
         aiButton.tap()
+        if app.alerts["AI 助手隐私授权"].waitForExistence(timeout: 1) { app.alerts["AI 助手隐私授权"].buttons["同意并继续"].tap() }
         let closeSidebar = app.buttons["reader.assistant.close"]
         XCTAssertTrue(closeSidebar.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil(timeout: 5) { !self.element("reader.toolbar").exists },
-                      "Opening AI assistant must collapse the reader toolbar first.")
+                      "The sidebar replaces the bottom controls.")
+        XCTAssertTrue(element("reader.topToolbar").exists, "Opening AI should keep the reader title visible.")
         XCTAssertTrue(closeSidebar.isHittable)
         closeSidebar.tap()
         XCTAssertTrue(waitUntil(timeout: 10) { !closeSidebar.exists },
@@ -331,6 +388,18 @@ final class NativeTabletLayoutTests: XCTestCase {
 
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    // UIKit can expose both the inline and floating shelf headers to XCTest.
+    // Only the header currently receiving touches is a valid geometry reference.
+    private func visibleMastheadElement(_ query: XCUIElementQuery, _ identifier: String) -> XCUIElement {
+        let matches = query.matching(identifier: identifier)
+        var visible: XCUIElement?
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            visible = matches.allElementsBoundByIndex.first { $0.isHittable }
+            return visible != nil
+        }, "No interactive shelf header for \(identifier)")
+        return visible ?? matches.firstMatch
     }
 
     private func selectTab(_ title: String) {

@@ -123,18 +123,307 @@ struct KkDay: Decodable, Identifiable {
     }
 }
 
+/// A device-local choice, separate from reading data and the widget snapshot.
+enum ReadingCompanion: String, CaseIterable {
+    case tree, plum, orchid, bamboo, chrysanthemum, cat, dog, fox
+
+    static let widgetKind = "LibzoraTree"
+    var isMemberRole: Bool { self != .tree }
+    var isAnimal: Bool {
+        switch self {
+        case .cat, .dog, .fox: return true
+        case .tree, .plum, .orchid, .bamboo, .chrysanthemum: return false
+        }
+    }
+    func effective(member: Bool) -> ReadingCompanion { member || !isMemberRole ? self : .tree }
+    private static let file = "companion.txt"
+    private static let namesFile = "companion-names.json"
+    static let maxCustomNameLength = 16
+
+    static func load(from root: URL?) -> ReadingCompanion {
+        guard let url = root?.appendingPathComponent(file),
+              let value = try? String(contentsOf: url, encoding: .utf8) else { return .tree }
+        return ReadingCompanion(rawValue: value) ?? .tree
+    }
+
+    static let maxCustomNameUtf8Bytes = 256
+
+    static func normalizeCustomName(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var collapsed = ""
+        var inSpace = false
+        var pendingJoiner = false
+        for scalar in raw.unicodeScalars {
+            // Preserve ZWJ (U+200D) between visible characters so compound emojis
+            // (e.g. 🐈‍⬛, 👩‍💻) stay intact, matching C#/server normalization.
+            if scalar.value == 0x200D {
+                if !collapsed.isEmpty && !inSpace { pendingJoiner = true }
+                continue
+            }
+            let category = scalar.properties.generalCategory
+            if CharacterSet.newlines.contains(scalar) || CharacterSet.whitespaces.contains(scalar)
+                || category == .control || category == .format {
+                if !collapsed.isEmpty { inSpace = true }
+                pendingJoiner = false
+                continue
+            }
+            if inSpace {
+                collapsed.append(" ")
+            } else if pendingJoiner {
+                collapsed.unicodeScalars.append(UnicodeScalar(0x200D)!)
+            }
+            inSpace = false
+            pendingJoiner = false
+            collapsed.unicodeScalars.append(scalar)
+        }
+        guard !collapsed.isEmpty else { return nil }
+        var limited = String(collapsed.prefix(maxCustomNameLength))
+        while let last = limited.unicodeScalars.last,
+              last.value == 0x200D || CharacterSet.whitespacesAndNewlines.contains(last) {
+            limited.unicodeScalars.removeLast()
+        }
+        guard !limited.isEmpty, limited.utf8.count <= maxCustomNameUtf8Bytes else { return nil }
+        return limited
+    }
+
+    static func loadCustomNames(from root: URL?) -> [ReadingCompanion: String] {
+        guard let url = root?.appendingPathComponent(namesFile),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return recognizedNames(decoded)
+    }
+
+    static func recognizedNames(_ decoded: [String: String]) -> [ReadingCompanion: String] {
+        var result: [ReadingCompanion: String] = [:]
+        for (key, value) in decoded {
+            guard let role = ReadingCompanion(rawValue: key),
+                  let normalized = normalizeCustomName(value) else { continue }
+            result[role] = normalized
+        }
+        return result
+    }
+
+    func customName(from root: URL?) -> String? {
+        // Existing guest names stay on this device; signed-in projections never overwrite them.
+        if let privateURL = root?.appendingPathComponent("companion-account-names.json"),
+           FileManager.default.fileExists(atPath: privateURL.path) {
+            guard let data = try? Data(contentsOf: privateURL),
+                  let map = try? JSONDecoder().decode([String: String].self, from: data) else { return nil }
+            return Self.recognizedNames(map)[self]
+        }
+        return Self.loadCustomNames(from: root)[self]
+    }
+
+    static func projectAccountNames(_ names: [String: String]?, in root: URL?, reload: () -> Void) throws {
+        guard let root else { return }
+        let url = root.appendingPathComponent("companion-account-names.json")
+        if let names {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let payload = try encoder.encode(names)
+            guard (try? Data(contentsOf: url)) != payload else { return }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            do {
+                try payload.write(to: url, options: .atomic)
+            } catch {
+                // Even with no space for another atomic file, try to mask a stale
+                // account's projection rather than showing its names to a new user.
+                try? Data("{}".utf8).write(to: url)
+                reload()
+                throw error
+            }
+        } else {
+            do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile { return }
+        }
+        reload()
+    }
+
+    func displayName(customName: String?, language: WidgetLanguage) -> String {
+        Self.normalizeCustomName(customName) ?? WidgetLocalization.companionPickerName(self, language)
+    }
+
+    func displayName(customNames: [ReadingCompanion: String], language: WidgetLanguage) -> String {
+        displayName(customName: customNames[self], language: language)
+    }
+
+    /// Persists or clears a device-local custom name for this companion.
+    /// Returns the normalized stored name (nil when reset to default).
+    @discardableResult
+    func saveCustomName(_ raw: String?, in root: URL?, reload: () -> Void) throws -> String? {
+        guard let root else { throw CocoaError(.fileNoSuchFile) }
+        let normalized = Self.normalizeCustomName(raw)
+        var names = Self.loadCustomNames(from: root)
+        if names[self] == normalized { return normalized }
+        names[self] = normalized
+        let url = root.appendingPathComponent(Self.namesFile)
+        if names.isEmpty {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch CocoaError.fileNoSuchFile {
+            }
+        } else {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let payload = Dictionary(uniqueKeysWithValues: names.map { ($0.key.rawValue, $0.value) })
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(payload).write(to: url, options: .atomic)
+        }
+        reload()
+        return normalized
+    }
+
+    /// Shared entitlement contains only a deadline, never account data.
+    static func perksDeadline(from root: URL?) -> Date? {
+        guard let url = root?.appendingPathComponent("companion-perks.txt"),
+              let seconds = try? String(contentsOf: url, encoding: .utf8),
+              let epoch = Int64(seconds), epoch > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(epoch))
+    }
+
+    static func allowed(from root: URL?, at date: Date) -> ReadingCompanion {
+        let member = perksDeadline(from: root).map { $0 > date } ?? false
+        return member ? load(from: root) : .tree
+    }
+
+    /// Don't invalidate timelines for repeated taps. A failed write must never
+    /// change the selection shown by the app.
+    func select(in root: URL?, reload: () -> Void) throws {
+        guard let root else { throw CocoaError(.fileNoSuchFile) }
+        guard self != Self.load(from: root) else { return }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data(rawValue.utf8).write(to: root.appendingPathComponent(Self.file), options: .atomic)
+        reload()
+    }
+
+    enum Milestone: CaseIterable {
+        case nest, peek, sprout, bow, star, spectacles, graduate
+
+        var scale: CGFloat {
+            switch self {
+            case .nest: return 0.50
+            case .peek: return 0.58
+            case .sprout: return 0.67
+            case .bow: return 0.76
+            case .star: return 0.85
+            case .spectacles: return 0.93
+            case .graduate: return 1
+            }
+        }
+    }
+}
+
+struct CompanionSeasonalWear: Equatable, Hashable {
+    enum Shape: Hashable { case knit, flake, leaves, drops, beetle, flower, wheat, sun }
+    let shape: Shape
+    let tint: Int
+    let detail: Int
+    init(_ shape: Shape, _ tint: Int, _ detail: Int) {
+        self.shape = shape
+        self.tint = tint
+        self.detail = detail
+    }
+}
+
+extension KkTreeSolarTerm {
+    /// Head or ear clips follow the portrait pose. Tints and stitch details
+    /// differentiate related terms without introducing floating UI symbols.
+    var companionWear: CompanionSeasonalWear {
+        switch self {
+        case .minorCold: return .init(.knit, 0x8EB3D2, 1)
+        case .majorCold: return .init(.knit, 0x887BB0, 3)
+        case .startOfSpring: return .init(.leaves, 0x88A957, 2)
+        case .rainWater: return .init(.drops, 0x75AFC5, 2)
+        case .awakeningOfInsects: return .init(.beetle, 0xDA7865, 2)
+        case .springEquinox: return .init(.flower, 0xE58CA6, 5)
+        case .clearAndBright: return .init(.leaves, 0x92BA83, 3)
+        case .grainRain: return .init(.drops, 0x67AAA0, 3)
+        case .startOfSummer: return .init(.leaves, 0x65A87F, 4)
+        case .grainFull: return .init(.wheat, 0xA8B970, 2)
+        case .grainInEar: return .init(.wheat, 0xD4A84C, 4)
+        case .summerSolstice: return .init(.sun, 0xF1AA58, 8)
+        case .minorHeat: return .init(.sun, 0xF5C46E, 5)
+        case .majorHeat: return .init(.sun, 0xE78665, 10)
+        case .startOfAutumn: return .init(.leaves, 0xBC9A54, 2)
+        case .endOfHeat: return .init(.leaves, 0xCF9659, 3)
+        case .whiteDew: return .init(.drops, 0x91BCC4, 1)
+        case .autumnEquinox: return .init(.leaves, 0xC67453, 4)
+        case .coldDew: return .init(.drops, 0x799BBF, 1)
+        case .frostDescent: return .init(.flake, 0x93A9CB, 4)
+        case .startOfWinter: return .init(.knit, 0x77A5A4, 2)
+        case .minorSnow: return .init(.flake, 0xA1BCDA, 5)
+        case .majorSnow: return .init(.flake, 0x779CC9, 6)
+        case .winterSolstice: return .init(.knit, 0xC98388, 2)
+        }
+    }
+}
+
+/// The animal portraits share a paw baseline (454/512). Anchor growth there,
+/// not at the centre, so small animals sit on the same ground as grown ones.
+enum CompanionMascotLayout {
+    static let pawLine: CGFloat = 454 / 512
+    static func imageFrame(stage: ReadingCompanion.Milestone) -> CGRect {
+        let size = stage.scale
+        return CGRect(x: (1 - size) / 2, y: pawLine * (1 - size), width: size, height: size)
+    }
+
+    static func seasonalGroundFrame(stage: ReadingCompanion.Milestone, role: ReadingCompanion) -> CGRect {
+        let animal = role.isAnimal
+        let width: CGFloat = animal ? 0.20 : 0.18
+        let center: CGFloat = animal
+            ? 0.5 + 0.21 + 0.17 * stage.scale
+            : 0.5 + 0.21 + 0.09 * stage.scale
+        let baseline = animal ? pawLine : 0.91
+        return CGRect(x: center - width / 2, y: baseline - width * 0.79, width: width, height: width)
+    }
+
+    static func milestoneGroundFrame(stage: ReadingCompanion.Milestone) -> CGRect {
+        let width: CGFloat = 0.22
+        let center = max(0.15, 0.5 - (0.21 + 0.14 * stage.scale))
+        return CGRect(x: center - width / 2, y: pawLine - width * 0.82, width: width, height: width)
+    }
+
+    /// Centres measured in each transparent, front-facing portrait. Ear clips
+    /// and scarves transform with the subject, not the widget's outer frame.
+    static func animalAnchors(_ role: ReadingCompanion) -> (ear: CGPoint, neck: CGPoint, span: CGFloat)? {
+        switch role {
+        case .cat: return (CGPoint(x: 0.35, y: 0.211), CGPoint(x: 0.46, y: 0.41), 0.22)
+        case .dog: return (CGPoint(x: 0.354, y: 0.224), CGPoint(x: 0.54, y: 0.49), 0.30)
+        case .fox: return (CGPoint(x: 0.434, y: 0.199), CGPoint(x: 0.55, y: 0.46), 0.26)
+        default: return nil
+        }
+    }
+
+    static func fit(_ frame: CGRect) -> CGRect {
+        let side = min(frame.width, frame.height)
+        return CGRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side)
+    }
+}
+
 enum KkSnapshotStore {
-    static let appGroup = "group.com.kingstacker.libzora"
-    static let folder = "LibzoraWidgets"
+    static let defaultAppGroup = "group.com.kingstacker.libzora"
+    static var appGroup: String {
+        resolveAppGroup(Bundle.main.object(forInfoDictionaryKey: "LibzoraWidgetAppGroup") as? String)
+    }
+    private static let isFullBeta = Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String == "full-beta"
+    static let folder = isFullBeta ? "LibzoraWidgetsBeta" : "LibzoraWidgets"
     static let snapshotFile = "snapshot.json"
+
+    static func resolveAppGroup(_ configured: String?) -> String {
+        let trimmed = configured?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? defaultAppGroup : trimmed
+    }
 
     /// Widget extension processes cannot read the app's Documents directory.
     /// The App Group is the only shared location on both iOS and macOS.
     static var rootURL: URL? {
-        if let override = ProcessInfo.processInfo.environment["LIBZORA_WIDGET_DATA_ROOT"],
+        if !isFullBeta, let override = ProcessInfo.processInfo.environment["LIBZORA_WIDGET_DATA_ROOT"],
            !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
+        return groupRootURL
+    }
+
+    static var groupRootURL: URL? {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
         return container.appendingPathComponent(folder, isDirectory: true)
@@ -294,6 +583,48 @@ enum WidgetLocalization {
             .esES: "Sigue tu tiempo diario, racha, libros terminados y notas.",
             .itIT: "Segui tempo giornaliero, serie, libri letti e note.",
             .ptBR: "Acompanhe tempo diário, sequência, livros lidos e notas."
+        ])
+    }
+
+    // Keep the gallery title independent of the shorter in-app settings labels.
+    static func companionTitle(_ lang: WidgetLanguage = current) -> String {
+        pick(lang, [.zhCN: "阅读伙伴", .zhHant: "閱讀夥伴", .enUS: "Reading Companion"])
+    }
+
+    static func companionSettingsTitle(_ lang: WidgetLanguage = current) -> String {
+        pick(lang, [.zhCN: "小组件", .zhHant: "小工具", .enUS: "Widgets"])
+    }
+
+    static func companionPickerName(_ role: ReadingCompanion, _ lang: WidgetLanguage) -> String {
+        if role == .tree {
+            switch lang {
+            case .zhCN: return "小树苗"
+            case .zhHant: return "小樹苗"
+            case .enUS: return "Seedling"
+            default: break
+            }
+        }
+        return companionName(role, lang)
+    }
+
+    static func companionName(_ role: ReadingCompanion, _ lang: WidgetLanguage = current) -> String {
+        switch role {
+        case .tree: return treeTitle(lang)
+        case .dog: return pick(lang, [.zhCN: "小狗", .zhHant: "小狗", .enUS: "Puppy"])
+        case .cat: return pick(lang, [.zhCN: "小猫", .zhHant: "小貓", .enUS: "Kitten"])
+        case .plum: return pick(lang, [.zhCN: "梅", .zhHant: "梅", .enUS: "Plum Blossom"])
+        case .orchid: return pick(lang, [.zhCN: "兰", .zhHant: "蘭", .enUS: "Orchid"])
+        case .bamboo: return pick(lang, [.zhCN: "竹", .zhHant: "竹", .enUS: "Bamboo"])
+        case .chrysanthemum: return pick(lang, [.zhCN: "菊", .zhHant: "菊", .enUS: "Chrysanthemum"])
+        case .fox: return pick(lang, [.zhCN: "小狐狸", .zhHant: "小狐狸", .enUS: "Little Fox"])
+        }
+    }
+
+    static func companionDescription(_ lang: WidgetLanguage = current) -> String {
+        pick(lang, [
+            .zhCN: "所有小组件共用一个伙伴。切换角色时，阅读时长和成长进度都会保留。",
+            .zhHant: "所有小工具共用一位夥伴。切換角色時，閱讀時數和成長進度都會保留。",
+            .enUS: "All Reading Companion widgets on this device share a character. Switching keeps your reading time and growth."
         ])
     }
 
@@ -812,6 +1143,8 @@ enum KkFormat {
             return sum + max(0, day.seconds)
         }
     }
+
+    static func shouldHighlightStreak(_ days: Int) -> Bool { days >= 3 }
 
     static func effectiveStreakDays(reading: KkReading, generatedAt: String?, on date: Date = Date()) -> Int {
         guard reading.streakDays > 0 else { return 0 }

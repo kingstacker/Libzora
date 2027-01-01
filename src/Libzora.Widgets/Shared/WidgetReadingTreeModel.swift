@@ -199,6 +199,7 @@ enum KkTreeFestival: Equatable, CaseIterable, Hashable {
     case christmas
     case arborDay
     case laborDay
+    case easter, memorialDay, usLaborDay
 
     static func resolve(
         for date: Date,
@@ -242,6 +243,14 @@ enum KkTreeFestival: Equatable, CaseIterable, Hashable {
         }
         // Festive display windows, not an official workday/leave calendar.
         if gMonth == 5 && (1...5).contains(gDay) { result.append(.laborDay) }
+        // Use actual US celebration dates, not observed federal days off.
+        let weekday = gregorian.component(.weekday, from: date)
+        if gMonth == 5 && gDay >= 25 && weekday == 2 { result.append(.memorialDay) }
+        if gMonth == 9 && gDay <= 7 && weekday == 2 { result.append(.usLaborDay) }
+        if (3...4).contains(gMonth) && weekday == 1,
+           let easter = westernEaster(in: gYear), easter.month == gMonth && easter.day == gDay {
+            result.append(.easter)
+        }
         if gMonth == 7 && gDay == 4 { result.append(.independenceDay) }
         if gMonth == 10 && (1...7).contains(gDay) { result.append(.nationalDay) }
         if gMonth == 10 && gDay == 31 { result.append(.halloween) }
@@ -251,6 +260,26 @@ enum KkTreeFestival: Equatable, CaseIterable, Hashable {
             result.append(.thanksgiving)
         }
         return result
+    }
+
+    var isCompanionOnly: Bool {
+        switch self {
+        case .easter, .memorialDay, .usLaborDay: return true
+        default: return false
+        }
+    }
+
+    /// Gregorian Western Easter (Meeus/Jones/Butcher computus). No fixed-year table.
+    private static func westernEaster(in year: Int) -> (month: Int, day: Int)? {
+        guard year >= 1583 else { return nil }
+        let cycle = year % 19
+        let century = year / 100
+        let yearOfCentury = year % 100
+        let moon = (19 * cycle + century - century / 4 - (century - (century + 8) / 25 + 1) / 3 + 15) % 30
+        let sunday = (32 + 2 * (century % 4) + 2 * (yearOfCentury / 4) - moon - yearOfCentury % 4) % 7
+        let correction = (cycle + 11 * moon + 22 * sunday) / 451
+        let index = moon + sunday - 7 * correction + 114
+        return (index / 31, index % 31 + 1)
     }
 }
 
@@ -332,7 +361,7 @@ struct KkReadingTreeProfile: Equatable {
         guard stage.rawValue >= KkTreeStage.seedling.rawValue, totalListeningSeconds > 0 else { return 0 }
         return totalListeningSeconds >= 36_000 ? 2 : 1
     }
-    var isThriving: Bool { streakDays >= 3 }
+    var isThriving: Bool { KkFormat.shouldHighlightStreak(streakDays) }
     var nextStage: KkTreeStage? { stage.next }
 
     init(
@@ -526,5 +555,78 @@ struct KkReadingTreeProfile: Equatable {
         let targetName = next.title(for: language)
         let formatted = KkFormat.duration(remaining, language: language)
         return WidgetLocalization.nextStageHint(formatted, target: targetName, language)
+    }
+}
+
+extension KkTreeStage {
+    /// A single cumulative clock drives every companion. No per-character
+    /// experience counter or duplicate time thresholds.
+    var petMilestone: ReadingCompanion.Milestone {
+        switch self {
+        case .seed: return .nest
+        case .sprout: return .peek
+        case .seedling: return .sprout
+        case .sapling: return .bow
+        case .leafy: return .star
+        case .lush: return .spectacles
+        case .ancient: return .graduate
+        }
+    }
+
+    func plantTitle(_ role: ReadingCompanion, _ language: WidgetLanguage) -> String {
+        let bamboo = role == .bamboo
+        switch self {
+        case .seed: return WidgetLocalization.pick(language, [.zhCN: "初生", .zhHant: "初生", .enUS: "First Growth"])
+        case .sprout: return WidgetLocalization.pick(language, [.zhCN: "萌芽", .zhHant: "萌芽", .enUS: "Sprouting"])
+        case .seedling: return WidgetLocalization.pick(language, [.zhCN: "抽枝", .zhHant: "抽枝", .enUS: "New Shoots"])
+        case .sapling: return WidgetLocalization.pick(language, [.zhCN: "舒展", .zhHant: "舒展", .enUS: "Unfurling"])
+        case .leafy: return WidgetLocalization.pick(language, bamboo
+            ? [.zhCN: "拔节", .zhHant: "拔節", .enUS: "Growing Tall"]
+            : [.zhCN: "初绽", .zhHant: "初綻", .enUS: "First Bloom"])
+        case .lush: return WidgetLocalization.pick(language, bamboo
+            ? [.zhCN: "成丛", .zhHant: "成叢", .enUS: "New Canes"]
+            : [.zhCN: "盛开", .zhHant: "盛開", .enUS: "In Bloom"])
+        case .ancient: return WidgetLocalization.pick(language, bamboo
+            ? [.zhCN: "竹影成林", .zhHant: "竹影成林", .enUS: "Bamboo Grove"]
+            : [.zhCN: "花开满庭", .zhHant: "花開滿庭", .enUS: "Full Bloom"])
+        }
+    }
+
+    func petTitle(_ language: WidgetLanguage) -> String {
+        switch self {
+        case .seed: return WidgetLocalization.pick(language, [.zhCN: "初次见面", .zhHant: "初次見面", .enUS: "First Hello"])
+        case .sprout: return WidgetLocalization.pick(language, [.zhCN: "好奇探头", .zhHant: "好奇探頭", .enUS: "Curious Paws"])
+        case .seedling: return WidgetLocalization.pick(language, [.zhCN: "识字新芽", .zhHant: "識字新芽", .enUS: "Little Sprout"])
+        case .sapling: return WidgetLocalization.pick(language, [.zhCN: "伴读学徒", .zhHant: "伴讀學徒", .enUS: "Reading Buddy"])
+        case .leafy: return WidgetLocalization.pick(language, [.zhCN: "阅读小星", .zhHant: "閱讀小星", .enUS: "Reading Star"])
+        case .lush: return WidgetLocalization.pick(language, [.zhCN: "博览群书", .zhHant: "博覽群書", .enUS: "Bookworm"])
+        case .ancient: return WidgetLocalization.pick(language, [.zhCN: "藏书博士", .zhHant: "藏書博士", .enUS: "Book Scholar"])
+        }
+    }
+}
+
+extension KkReadingTreeProfile {
+    func companionTitle(_ role: ReadingCompanion, _ language: WidgetLanguage) -> String {
+        if role == .tree { return localizedStageTitle(language) }
+        return role.isAnimal ? stage.petTitle(language) : stage.plantTitle(role, language)
+    }
+
+    func companionHint(_ role: ReadingCompanion, _ language: WidgetLanguage) -> String {
+        if role == .tree { return localizedNextHint(language) }
+        if role.isAnimal { return petHint(language) }
+        guard let next = nextStage, let remaining = remainingSecondsToNext else {
+            return WidgetLocalization.pick(language, [.zhCN: "岁岁相伴", .zhHant: "歲歲相伴", .enUS: "Growing together"])
+        }
+        return WidgetLocalization.nextStageHint(KkFormat.duration(remaining, language: language),
+                                                target: next.plantTitle(role, language), language)
+    }
+
+    func petHint(_ language: WidgetLanguage) -> String {
+        guard let next = nextStage, let remaining = remainingSecondsToNext else {
+            return WidgetLocalization.pick(language, [.zhCN: "下一本，也陪你读", .zhHant: "下一本，也陪你讀",
+                                                        .enUS: "Ready for the next book"])
+        }
+        return WidgetLocalization.nextStageHint(KkFormat.duration(remaining, language: language),
+                                                 target: next.petTitle(language), language)
     }
 }

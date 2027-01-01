@@ -293,7 +293,7 @@ internal sealed class PluginWindow : Window, IPluginUiHost
     {
         if (_sessionImportsApproved) return true;
         var size = sizeBytes > 0
-            ? UiText.Get("{0} MB", (sizeBytes / (1024d * 1024d)).ToString("0.#"))
+            ? ByteSizeFormat.Format(sizeBytes, fractionFormat: "0.#")
             : UiText.Get("大小未知");
         var remember = false;
         var accepted = await ShowPromptAsync(

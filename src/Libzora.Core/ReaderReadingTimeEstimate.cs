@@ -11,8 +11,14 @@ public static class ReaderReadingTimeEstimate
 {
     public static double EstimateSeconds(ReadOnlySpan<char> text)
     {
-        var characters = 0L;
-        var words = 0L;
+        var (characters, words) = CountUnits(text);
+        return characters * (60.0 / 500) + words * (60.0 / 250);
+    }
+
+    internal static (int Characters, int Words) CountUnits(ReadOnlySpan<char> text)
+    {
+        var characters = 0;
+        var words = 0;
         var inWord = false;
         foreach (var rune in text.EnumerateRunes())
         {
@@ -33,7 +39,7 @@ public static class ReaderReadingTimeEstimate
                 inWord = false;
             }
         }
-        return characters * (60.0 / 500) + words * (60.0 / 250);
+        return (characters, words);
     }
 
     public static string FormatDuration(double? seconds)

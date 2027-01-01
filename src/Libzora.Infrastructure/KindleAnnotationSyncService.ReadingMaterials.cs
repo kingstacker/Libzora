@@ -68,8 +68,7 @@ public sealed partial class KindleAnnotationSyncService
     }
 
     private static bool IsOwnedClipping(KindleClipping clip, string kind, Guid id) =>
-        clip.Id.EndsWith(":libzora." + kind + "." + id.ToString("N"), StringComparison.Ordinal)
-        || clip.Id.EndsWith(":kkindle." + kind + "." + id.ToString("N"), StringComparison.Ordinal);
+        clip.Id.EndsWith(":libzora." + kind + "." + id.ToString("N"), StringComparison.Ordinal);
 
     private static bool TryMatchBookmarkPosition(KindleRawBookText raw, ReaderBookmark bookmark, long canonical)
     {

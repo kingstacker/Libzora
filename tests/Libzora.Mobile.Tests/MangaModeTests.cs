@@ -38,6 +38,9 @@ public sealed class MangaModeTests
             var proseDoc = new EpubReaderDocument(proseDir, [proseCh], [], []);
             var proseResult = EpubMangaDetector.Detect(proseDoc);
             Assert.False(proseResult.IsManga);
+            Assert.False(EpubMangaDetector.PrefersVerticalText(comicDoc)); // RTL alone is not a writing mode.
+            File.WriteAllText(proseCh, "<html><head><style>body { writing-mode: vertical-rl; }</style></head></html>");
+            Assert.True(EpubMangaDetector.PrefersVerticalText(proseDoc));
 
             // Large single-chapter prose (> 32 KB) with embedded figures must
             // fast-scan as non-manga, while large image-only chapters remain manga.
@@ -113,6 +116,63 @@ public sealed class MangaModeTests
     }
 
     [Fact]
+    public void MangaDisplayChoicesPersistPerFileAndRoundTripThroughNativePreferences()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = new AppPaths(root.FullName);
+            var comic = Guid.NewGuid();
+            var other = Guid.NewGuid();
+            var choices = new MobileMangaBookSettings
+            {
+                Enabled = true, Direction = 1, AutoCrop = true, BlackBackground = true,
+                CoverAlone = true, SmartSpread = false, SpreadOffset = true, TwoPageInLandscape = true,
+                FitMode = 2, ImageGap = 12, Contrast = 110, Sharpness = 45, AutoScrollSpeed = 95, Zoom = 1.75
+            };
+            var store = new MobilePreferencesStore(paths);
+            store.UpdateAndSave(p => p.WithMangaSettings(comic, choices)
+                .WithMangaSettings(other, new MobileMangaBookSettings { Enabled = true, Direction = 2 }));
+            var reopened = new MobilePreferencesStore(paths);
+            reopened.Load();
+            Assert.Equal(1d, reopened.Current.MangaZoom);
+            Assert.True(reopened.Current.TryGetMangaSettings(comic, out var saved));
+            Assert.Equal(choices, saved);
+            var active = reopened.Current.WithMangaSettings(null, saved);
+            Assert.Equal(choices, active.GetMangaSettings());
+            Assert.Same(reopened.Current.MangaBooks, active.MangaBooks);
+
+            using var json = System.Text.Json.JsonDocument.Parse(Libzora.iOSHead.IOSNativeJson.Serialize(active));
+            Assert.True(json.RootElement.GetProperty("mangaTwoPageInLandscape").GetBoolean());
+            Assert.Equal(1.75, json.RootElement.GetProperty("mangaZoom").GetDouble());
+            using var edit = System.Text.Json.JsonDocument.Parse("""{"mangaContrast":125}""");
+            var changed = Libzora.iOSHead.IOSNativeJson.Read(edit.RootElement, active,
+                Libzora.iOSHead.IOSNativeJsonContext.Default.MobilePreferences);
+            Assert.Equal(choices with { Contrast = 125 }, changed.GetMangaSettings());
+            Assert.True(changed.TryGetMangaSettings(other, out var second));
+            Assert.Equal(2, second.Direction);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void MangaLegacyDefaultsAndInvalidValuesStayInDisplayRanges()
+    {
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<MobileMangaBookSettings>("""{"Enabled":true}""")!;
+        Assert.Equal(new MobileMangaBookSettings { Enabled = true }, legacy);
+        Assert.True(legacy.SmartSpread);
+        Assert.False(legacy.TwoPageInLandscape);
+        Assert.Equal(100, legacy.Contrast);
+        Assert.Equal(40, legacy.AutoScrollSpeed);
+        Assert.Equal(1d, legacy.Zoom);
+        var invalid = legacy with { Direction = 4, FitMode = -1, ImageGap = 99, Contrast = 1,
+            Sharpness = -1, AutoScrollSpeed = 999, Zoom = double.NaN };
+        Assert.Equal(legacy with { ImageGap = 40, Contrast = 50, AutoScrollSpeed = 200 },
+            new MobilePreferences().WithMangaSettings(null, invalid).GetMangaSettings());
+        Assert.Equal(4d, (invalid with { Zoom = 7 }).Normalize().Zoom);
+    }
+
+    [Fact]
     public void PagingPolicyMirrorsRtlTapSwipeAndTransitionDirection()
     {
         Assert.Equal(1, MobileReaderPagingPolicy.TapDirection(0.1, verticalWriting: false, isPdf: false, isRightToLeft: true));
@@ -183,6 +243,66 @@ public sealed class MangaModeTests
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void WebtoonDoesNotDecodeOffscreenPanelsAndKeepsVisiblePixels()
+    {
+        using var fonts = new TypesetFontLibrary(FindBundledFont());
+        using var source = new SKBitmap(900, 2400);
+        source.Erase(SKColors.DarkCyan);
+        using var encoded = source.Encode(SKEncodedImageFormat.Png, 100);
+        var page = new LayoutPage
+        {
+            Index = 0,
+            Width = 390,
+            Height = 800,
+            WritingMode = TypesetWritingMode.HorizontalTb,
+            InsetHorizontal = 0,
+            InsetVertical = 0,
+            Images = Enumerable.Range(0, 8).Select(index => new PlacedImage
+            {
+                Path = $"panel-{index}",
+                Rect = new SKRect(0, index * 100, 390, (index + 1) * 100),
+            }).ToList()
+        };
+
+        (byte[] Pixels, string[] Requests, double Elapsed) Paint(bool cull)
+        {
+            var requested = new List<string>();
+            var images = new List<SKImage>();
+            using var output = new SKBitmap(390, 200);
+            using var canvas = new SKCanvas(output);
+            var painter = new TypesetPainter(fonts, imageResolver: file =>
+            {
+                requested.Add(file);
+                using var decoded = SKBitmap.Decode(encoded);
+                var image = SKImage.FromBitmap(decoded);
+                images.Add(image);
+                return image;
+            });
+            // At this offset two full panels and the neighboring partial
+            // panels all matter. The other images can never reach the canvas.
+            canvas.Translate(0, -250.5f);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                painter.Paint(canvas, page, paintBackground: false, cullOffscreenImages: cull);
+                canvas.Flush();
+                return (output.Bytes, requested.ToArray(), stopwatch.Elapsed.TotalMilliseconds);
+            }
+            finally
+            {
+                foreach (var image in images) image.Dispose();
+            }
+        }
+
+        var original = Paint(false);
+        var filtered = Paint(true);
+        Assert.Equal(8, original.Requests.Length);
+        Assert.Equal(new[] { "panel-2", "panel-3", "panel-4" }, filtered.Requests);
+        Assert.Equal(original.Pixels, filtered.Pixels);
+        Console.WriteLine($"Webtoon cold paint: {original.Requests.Length} decodes / {original.Elapsed:F1} ms vs {filtered.Requests.Length} / {filtered.Elapsed:F1} ms.");
     }
 
     private static string FindBundledFont()

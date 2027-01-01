@@ -102,6 +102,28 @@ public sealed partial class KindleAnnotationSyncServiceTests
         public int ExportCount => _exportCount;
         public Func<CancellationToken, Task>? BeforeExport { get; set; }
         public int WriteCount { get; private set; }
+        public byte[]? ReadingState { get; set; }
+        public int PositionWrites { get; private set; }
+        public int BaselineWrites { get; private set; }
+        public bool FailIndex { get; set; }
+        public bool DiscardWrite { get; set; }
+        public Task<bool> SaveReadingIndexAsync(KindleDevice device, IReadOnlyList<KindleReadingIndexUpdate> updates,
+            CancellationToken cancellationToken = default)
+        {
+            BaselineWrites++;
+            foreach (var update in updates) Assert.Equal(update.Expected, update.Book.ReadingSync);
+            return Task.FromResult(!FailIndex);
+        }
+        public Task<byte[]?> ReadReadingStateAsync(KindleDevice device, KindleBook book,
+            CancellationToken cancellationToken = default) => Task.FromResult(ReadingState?.ToArray());
+        public Task WriteReadingStateAsync(KindleDevice device, KindleBook book, byte[] expected, byte[] replacement,
+            CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(expected, ReadingState);
+            PositionWrites++;
+            if (!DiscardWrite) ReadingState = replacement.ToArray();
+            return Task.CompletedTask;
+        }
         public bool SnapshotUnavailable { get; init; }
         public bool ApplyMutationsToSnapshot { get; init; }
         public Exception? ExportFailure { get; set; }

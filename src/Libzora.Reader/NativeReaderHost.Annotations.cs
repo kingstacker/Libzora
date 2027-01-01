@@ -23,6 +23,9 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 {
     public void SetAnnotations(IReadOnlyList<ReaderAnnotation> annotations)
     {
+        // Revisiting an unmarked desktop chapter should not evict warm pixels.
+        if (UseCachedPaginatedRendering && IsPaginated && !_settings.MangaMode
+            && _annotations.Count == 0 && annotations.Count == 0 && _hoveredAnnotationId is null) return;
         _annotations.Clear();
         _annotations.AddRange(annotations);
         _annotationsVersion++;
@@ -32,6 +35,23 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _hoveredAnnotationId = null;
         MarkReaderPixelsDirty();
         InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Supplies chapter-scoped annotations for neighboring chapter previews
+    /// (cross-chapter swipe drags and continuous-scroll runways) so highlights
+    /// render synchronously with incoming chapter text before handoff commits.
+    /// </summary>
+    public void SetPreviewAnnotations(IReadOnlyList<ReaderAnnotation> annotations)
+    {
+        if (_previewAnnotations.Count == 0 && annotations.Count == 0) return;
+        _previewAnnotations.Clear();
+        _previewAnnotations.AddRange(annotations);
+        if (IsScroll || _chapterDragBitmap is not null)
+        {
+            MarkReaderPixelsDirty();
+            InvalidateVisual();
+        }
     }
 
     /// <summary>
@@ -86,7 +106,8 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var content = _content;
         if (content is null
             || string.IsNullOrEmpty(content.BodyText)
-            || annotation is null)
+            || annotation is null
+            || !AnnotationMatchesChapter(content.ChapterPath, annotation.ChapterPath))
         {
             return false;
         }
@@ -122,6 +143,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return true;
     }
 
+    /// <summary>Resolve a quote before committing a chapter change. Use the same
+    /// parsed text as navigation, but reject the bare-offset fallback.</summary>
+    public static int? ResolveChapterQuoteOffset(string chapterPath, bool paragraphIndent,
+        ReaderAnnotation anchor, CancellationToken token)
+    {
+        var body = NativeReaderChapterContentCache.Shared.Load(chapterPath, paragraphIndent, null, token).BodyText;
+        if (string.IsNullOrWhiteSpace(anchor.SelectedText)
+            || !TryResolveAnnotationRange(body, anchor, out var start, out var end)) return null;
+        var range = body.AsSpan(start, end - start);
+        if (!range.Trim().Equals(anchor.SelectedText.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase)) return null;
+        return start + (range.Length - range.TrimStart().Length);
+    }
+
     private static bool TryResolveAnnotationRange(
         string body,
         ReaderAnnotation annotation,
@@ -130,7 +164,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         start = 0;
         end = 0;
-        if (body.Length == 0) return false;
+        if (body.Length == 0 || MangaPointAnchor.TryParse(annotation.Fragment, out _)) return false;
 
         var originalStart = Math.Clamp(annotation.StartOffset, 0, body.Length);
         var originalEnd = Math.Clamp(annotation.EndOffset, originalStart, body.Length);
@@ -267,6 +301,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
 
         return false;
+    }
+
+    private static bool AnnotationMatchesChapter(string? loadedChapterPath, string? annotationChapterPath)
+    {
+        if (string.IsNullOrWhiteSpace(loadedChapterPath) || string.IsNullOrWhiteSpace(annotationChapterPath))
+        {
+            return true;
+        }
+
+        var loaded = loadedChapterPath.Trim().Replace('\\', '/').TrimStart('/');
+        var target = annotationChapterPath.Trim().Replace('\\', '/').TrimStart('/');
+        return string.Equals(loaded, target, StringComparison.OrdinalIgnoreCase)
+            || loaded.EndsWith("/" + target, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string AnnotationSignature(ReaderAnnotation annotation) =>

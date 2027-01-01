@@ -1,0 +1,59 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Libzora" x:Class="Libzora.ReaderFontCatalogWindow"
+        Title="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}" Width="520" Height="420" MinWidth="420" MinHeight="340"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="{DynamicResource PaperBrush}"
+        FontFamily="{DynamicResource DefaultAppFontFamily}">
+    <Window.Styles>
+        <Style Selector="Button.fontAction">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="Margin" Value="3,0" />
+            <Setter Property="MinWidth" Value="78" />
+            <Setter Property="Height" Value="35" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="12,4" />
+        </Style>
+        <Style Selector="TextBlock.detail">
+            <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </Window.Styles>
+    <Grid RowDefinitions="Auto,Auto,*" Margin="24,18,24,16">
+        <TextBlock Text="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12" />
+        <StackPanel Grid.Row="1" Margin="0,2,0,10" Spacing="3">
+            <TextBlock x:Name="PreviewTitle" Classes="detail" HorizontalAlignment="Center" />
+            <Border x:Name="PreviewSample" Height="42" MaxWidth="420" Background="{DynamicResource InkBrush}"
+                    IsHitTestVisible="False" />
+        </StackPanel>
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="FontRows">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:ReaderFontCatalogRow">
+                        <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource HairlineBrush}" Padding="0,12,4,12"
+                                Background="Transparent" PointerEntered="PreviewRow_Entered" GotFocus="PreviewRow_Focused">
+                            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="8" RowSpacing="5">
+                                <StackPanel Spacing="3">
+                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding Detail}" Classes="detail" />
+                                </StackPanel>
+                                <UniformGrid Grid.Column="1" Rows="1" Margin="-3,0" VerticalAlignment="Center">
+                                    <Button Classes="quiet fontAction" IsVisible="{Binding Installed}" IsEnabled="{Binding Idle}" Click="Delete_Click"
+                                            Content="{DynamicResource Ui.Auto.2F9DAA828907B93F}" AutomationProperties.Name="{Binding DeleteLabel}" />
+                                    <Button Classes="fontAction" IsEnabled="{Binding CanAct}" Content="{Binding Action}" Click="Action_Click"
+                                            AutomationProperties.Name="{Binding ActionLabel}" />
+                                </UniformGrid>
+                                <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="5" IsVisible="{Binding HasStatus}">
+                                    <ProgressBar Height="3" Minimum="0" Maximum="1" Value="{Binding Progress}" IsVisible="{Binding Downloading}"
+                                                 Foreground="{DynamicResource InkBrush}" Background="{DynamicResource HairlineBrush}"
+                                                 AutomationProperties.Name="{Binding Name}" />
+                                    <TextBlock Classes="detail" Text="{Binding Status}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</Window>

@@ -57,14 +57,13 @@ public sealed partial class S3SyncService : ISyncService
 
     private readonly AppPaths _paths;
     private readonly S3SyncSettingsStore _settingsStore;
+    private readonly S3SyncSettingsStore _localBackupStore;
     private readonly SyncProviderRegistry _providers;
     private readonly Func<S3SyncSettings, ISyncObjectStore>? _storeFactoryOverride;
     private readonly IDeviceFeatureAccess _features;
     private readonly AccountService? _accounts;
     private readonly AccountRegion? _dataRegion;
     private readonly AppSettingsStore _appSettingsStore;
-    private readonly AiSettingsStore _aiSettingsStore;
-    private readonly KindleEmailSettingsStore _kindleEmailSettingsStore;
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly ConcurrentDictionary<string, CachedFileHash> _fileHashCache =
         new(StringComparer.OrdinalIgnoreCase);
@@ -103,10 +102,8 @@ public sealed partial class S3SyncService : ISyncService
 
     public S3SyncService(AppPaths paths, ISecretProtector protector, AccountService accounts, AccountRegion dataRegion,
         IDeviceFeatureAccess? features = null)
-        : this(paths, protector, SyncProviderRegistry.CreateDefault(), features ?? new DeviceMembershipService(accounts))
+        : this(paths, protector, accounts, dataRegion, features, SyncProviderRegistry.CreateDefault())
     {
-        _accounts = accounts;
-        _dataRegion = dataRegion;
     }
 
     /// <summary>
@@ -121,6 +118,11 @@ public sealed partial class S3SyncService : ISyncService
     {
         _accounts = accounts;
         _dataRegion = dataRegion;
+        if (_features is DeviceMembershipService { RequireSyncBuyout: true })
+        {
+            _settingsStore = new S3SyncSettingsStore(paths, protector, accounts, dataRegion);
+            _localBackupStore = S3SyncSettingsStore.LocalBackup(paths, protector, dataRegion);
+        }
     }
 
     internal S3SyncService(AppPaths paths, ISecretProtector protector, Func<S3SyncSettings, IAmazonS3> clientFactory,
@@ -143,9 +145,90 @@ public sealed partial class S3SyncService : ISyncService
         _providers = providers;
         _storeFactoryOverride = storeFactoryOverride;
         _features = features ?? DeniedDeviceFeatureAccess.Instance;
-        _settingsStore = new S3SyncSettingsStore(paths, protector);
+        _settingsStore = _localBackupStore = new S3SyncSettingsStore(paths, protector);
         _appSettingsStore = new AppSettingsStore(paths);
-        _aiSettingsStore = new AiSettingsStore(paths, protector);
-        _kindleEmailSettingsStore = new KindleEmailSettingsStore(paths, protector);
+    }
+
+    // Both inputs are normalized. A reload allocates new dictionaries even
+    // when the imported provider's options and protected values are unchanged.
+    private static bool SameSavedProfile(S3SyncSettings saved, S3SyncSettings draft)
+    {
+        if (saved.Provider == SyncProvider.OfficialCloud && draft.Provider == SyncProvider.OfficialCloud)
+            return OfficialCloudProviderFactory.TransferSettings(saved) == OfficialCloudProviderFactory.TransferSettings(draft);
+        static bool SameBag(IReadOnlyDictionary<string, string>? a, IReadOnlyDictionary<string, string>? b) =>
+            a is null ? b is null : b is not null && a.Count == b.Count
+                && a.All(pair => b.TryGetValue(pair.Key, out var value) && pair.Value == value);
+
+        return saved == draft with { ProviderOptions = saved.ProviderOptions, ProviderSecrets = saved.ProviderSecrets }
+            && SameBag(saved.ProviderOptions, draft.ProviderOptions)
+            && SameBag(saved.ProviderSecrets, draft.ProviderSecrets);
+    }
+
+    private bool RequiresVerifiedMembership(S3SyncSettings settings) =>
+        _features is DeviceMembershipService { RequireSyncBuyout: true }
+        || (_providers.TryGet(settings, out var factory) && factory is ISyncProviderVerifiedMembership);
+
+    private DeviceMembershipService VerifiedMembership()
+    {
+        if (_features is DeviceMembershipService { RequireSyncBuyout: true } membership)
+            return membership;
+        if (_accounts is not { } accounts)
+            throw new DeviceFeatureRequiredException(SyncBuyoutSession.SignIn);
+        return new DeviceMembershipService(accounts) { RequireSyncBuyout = true };
+    }
+
+    // Bind the caller before queuing, then verify against the account service
+    // inside the transfer gate. Legacy clients keep their existing preflight.
+    private async Task<SyncBuyoutSession?> EnterTransferAsync(S3SyncSettings settings,
+        CancellationToken token, bool saving = false, bool preview = false, bool requireVerifiedSave = false,
+        bool downloadOnly = false, string? prefetchSnapshotsExcludeDeviceId = null)
+    {
+        if (!RequiresVerifiedMembership(settings))
+        {
+            if (!saving) await _features.EnsureFeatureAsync(MemberEntitlements.SyncFeature(settings.Provider), token);
+            await _syncGate.WaitAsync(token);
+            return null;
+        }
+
+        if (saving && !requireVerifiedSave && !settings.Enabled)
+        {
+            // A local-only disable or backup key edit must stay available offline.
+            // No provider, account, credentials or auto-sync edits are exempt.
+            await _syncGate.WaitAsync(token);
+            try
+            {
+                var current = (await _settingsStore.LoadAsync(token, initializeIfMissing: false)).Settings;
+                var local = current with { Enabled = false, EncryptionKey = settings.EncryptionKey,
+                    AccountRegion = _dataRegion ?? current.AccountRegion };
+                if (SameSavedProfile(local, settings)) return null;
+            }
+            catch { _syncGate.Release(); throw; }
+            _syncGate.Release();
+        }
+
+        var session = await VerifiedMembership().TrackSyncAsync(settings.Provider, token);
+        try
+        {
+            await _syncGate.WaitAsync(session.Token);
+            try
+            {
+                session.Bind(settings, allowUnbound: saving || preview);
+                if (!saving && !preview)
+                {
+                    // An automatic run or deferred download may have queued
+                    // before a disable, provider change or credential edit.
+                    var saved = await _settingsStore.LoadAsync(session.Token, initializeIfMissing: false);
+                    if (!saved.Settings.Enabled || !SameSavedProfile(saved.Settings, settings))
+                        throw new DeviceFeatureRequiredException(SyncBuyoutSession.Unbound);
+                }
+                if (downloadOnly) await session.AuthorizeDownloadAsync();
+                else if (prefetchSnapshotsExcludeDeviceId is not null && settings.Provider == SyncProvider.OfficialCloud)
+                    await session.AuthorizeAsync(settings.OfficialCloudGeneration, prefetchSnapshotsExcludeDeviceId);
+                else await session.AuthorizeAsync();
+            }
+            catch { _syncGate.Release(); throw; }
+            return session;
+        }
+        catch { session.Dispose(); throw; }
     }
 }

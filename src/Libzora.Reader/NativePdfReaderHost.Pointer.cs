@@ -27,7 +27,7 @@ public sealed partial class NativePdfReaderHost
             e.Handled = true;
             return;
         }
-                if (PdfAnnotTrace.Enabled && page > 0)
+        if (PdfAnnotTrace.Enabled && page > 0)
         {
             var dump = string.Join("; ", AnnotationsForPage(page).Select(a =>
                 a.StartOffset < a.EndOffset
@@ -43,8 +43,7 @@ public sealed partial class NativePdfReaderHost
         {
             if (page > 0 && AnnotationAt(point) is { } annotation)
             {
-                // Right-clicking an annotation opens the shared PDF tools menu
-                // with its edit/delete actions; empty space opens the same tools.
+                // Existing annotations take priority over creating a new page note.
                 PdfAnnotTrace.Write($"right-click hit annotation {annotation.Id} ({annotation.SelectedText})");
                 SelectAnnotation(annotation.Id);
                 Emit(new { type = "annotationContextMenu", id = annotation.Id, x = point.X, y = point.Y });
@@ -52,7 +51,12 @@ public sealed partial class NativePdfReaderHost
             else
             {
                 ClearAnnotationSelection();
-                Emit(new { type = "annotationBlankClick" });
+                if (page > 0)
+                {
+                    ActivatePage(page);
+                    EmitPointAnnotation(page, point);
+                }
+                else Emit(new { type = "annotationBlankClick" });
             }
             e.Handled = true;
             return;
@@ -67,6 +71,11 @@ public sealed partial class NativePdfReaderHost
             _isPanning = true;
             _dragging = false;
             _pointerAnnotationHit = null;
+            _pointerFootnote = null;
+            _pointerLink = null;
+            _wordSelectionActive = false;
+            _anchorOffset = HitOffset(page, point, false, readingOrder: true);
+            _pointerClickCount = e.ClickCount;
             e.Pointer.Capture(this);
             e.Handled = true;
             return;
@@ -77,8 +86,17 @@ public sealed partial class NativePdfReaderHost
             Emit(new { type = "annotationBlankClick" });
             return;
         }
+        if (e.KeyModifiers == KeyModifiers.Shift && _touchPages is { Count: > 0 }
+            && page == _selectionPage && _touchPages.TryPeek(out var prior))
+        {
+            ((IReaderTouchSelectionHost)this).MoveHandle(prior.Page > page, point, 0);
+            e.Handled = true;
+            return;
+        }
         ActivatePage(page);
         EmitPage();
+        ClearAnnotationSelection();
+        _touchPages = null;
         ClearHover();
         if (_pointAnnotationMode)
         {
@@ -135,6 +153,8 @@ public sealed partial class NativePdfReaderHost
         if (_isPanning)
         {
             var delta = point - _handDragStart;
+            _dragging |= double.Hypot(delta.X, delta.Y) > 6;
+            if (!_dragging) return;
             var pan = _handDragOrigin - new Vector(delta.X, delta.Y);
             SetPan(pan, allowZoomOverpan: false);
             return;
@@ -149,6 +169,9 @@ public sealed partial class NativePdfReaderHost
             {
                 _longPress.Cancel();
                 _wordSelectionActive = false;
+                if (e.Pointer.Type == PointerType.Mouse && TryDragAcrossPages(point)) return;
+                _touchPages = null;
+                _selectionPage = PageNumber;
                 var hit = HitOffset(_selectionPage, point, true, readingOrder: true);
                 if (hit >= 0 && _pages.TryGetValue(_selectionPage, out var selectedPage))
                 {
@@ -191,12 +214,20 @@ public sealed partial class NativePdfReaderHost
         if (_isPanning)
         {
             _isPanning = false;
-            _pointerStart = null;
-            e.Pointer.Capture(null);
             Cursor = new Cursor(_handToolMode ? StandardCursorType.Hand : StandardCursorType.Arrow);
             FlushPendingPageEmit();
-            e.Handled = true;
-            return;
+            var delta = e.GetPosition(this) - _handDragStart;
+            if (_dragging || double.Hypot(delta.X, delta.Y) > 6)
+            {
+                CancelPointerInteraction();
+                e.Pointer.Capture(null);
+                e.Handled = true;
+                return;
+            }
+            // A stationary finger is a pick even when the surface supports panning.
+            _pointerAnnotationHit = AnnotationAt(_handDragStart)?.Id;
+            _pointerFootnote = _pointerAnnotationHit is null ? FootnoteAt(_handDragStart) : null;
+            _pointerLink = _pointerAnnotationHit is null && _pointerFootnote is null ? LinkAt(_handDragStart) : null;
         }
         if (_pointerStart is null) return;
         var dragged = _dragging;
@@ -322,11 +353,22 @@ public sealed partial class NativePdfReaderHost
             e.Handled = true;
             return;
         }
+        if (e.KeyModifiers == KeyModifiers.Shift && e.Key is Key.PageDown or Key.PageUp
+            && _selectionEnd > _selectionStart)
+        {
+            e.Handled = true;
+            _ = ExtendSelectionAsync(e.Key == Key.PageDown ? 1 : -1);
+            return;
+        }
         if ((e.Key == Key.Delete && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Meta
              || e.Key == Key.Back && e.KeyModifiers == KeyModifiers.Meta)
             && _selectedAnnotationId is { } id)
         {
-            Emit(new { type = "pdfAnnotationDelete", id });
+            var picked = _annotations.FirstOrDefault(item => item.Id == id);
+            if (picked is not null && VisiblePageNumbers.Contains(PdfMarkup.Page(picked.ChapterPath))
+                && GetAnnotationBounds(picked).Any(rect => rect.Intersects(new Rect(Viewport))))
+                Emit(new { type = "pdfAnnotationDelete", id });
+            else ClearAnnotationSelection();
             e.Handled = true;
             return;
         }
@@ -338,6 +380,7 @@ public sealed partial class NativePdfReaderHost
         }
         else if (e.Key == Key.Escape)
         {
+            ClearAnnotationSelection();
             CloseFootnotePreview();
             if (_pointAnnotationMode)
             {
@@ -393,12 +436,12 @@ public sealed partial class NativePdfReaderHost
 
     public string GetSelectedTextForCopy() =>
         _pages.TryGetValue(_selectionPage, out var page)
-            ? page.SelectionLayout.GetCopyText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)])
+            ? JoinTouchPages(page.SelectionLayout.GetCopyText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)]))
             : string.Empty;
 
     public string GetSelectedTextForTranslation() =>
         _pages.TryGetValue(_selectionPage, out var page)
-            ? page.SelectionLayout.GetTranslationText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)])
+            ? JoinTouchPages(page.SelectionLayout.GetTranslationText(_selectionRanges ?? [new(_selectionStart, _selectionEnd)]))
             : string.Empty;
 
     private void EmitSelection()
@@ -410,7 +453,7 @@ public sealed partial class NativePdfReaderHost
         var placement = rects.Count > 0 ? rects[0] : PageBounds;
         var selectedText = _pages.TryGetValue(_selectionPage, out var selectedPage)
             ? selectedPage.SelectionLayout.GetText(_selectionRanges ?? [new(start, end)]) : text[start..end];
-        Emit(new { type = "selection", text = selectedText, startOffset = start, endOffset = end,
+        Emit(new { type = "selection", text = JoinTouchPages(selectedText), startOffset = start, endOffset = end,
             prefix = text[Math.Max(0, start - 16)..start], suffix = text[end..Math.Min(text.Length, end + 16)],
             x = Math.Clamp(placement.Left, 0, Bounds.Width), y = Math.Clamp(placement.Top, 0, Bounds.Height),
             bottom = Math.Clamp(placement.Bottom, 0, Bounds.Height) });

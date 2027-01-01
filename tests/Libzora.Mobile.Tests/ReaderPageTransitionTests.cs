@@ -176,7 +176,7 @@ public sealed partial class ReaderPageTransitionTests(MobileUiSession session, X
 
                 var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 host.NavigationCompleted += (_, args) => { if (args.IsSuccess) ready.TrySetResult(); };
-                host.Navigate(new Uri(chapterPath));
+                host.Navigate(new Uri(chapterPath), GetField<ReaderLayoutSettings>(reader, "_layout"), false, null, false);
                 await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
                 await host.EnsureCompleteLayoutAsync();
                 await Render();
@@ -231,6 +231,181 @@ public sealed partial class ReaderPageTransitionTests(MobileUiSession session, X
                 window.Close();
                 Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        }, CancellationToken.None);
+
+    [Fact]
+    public Task WebtoonAutoScrollIsSessionOnlyAndPausesOnBackground() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([2400], webtoon: true);
+        var store = GetField<MobileShell>(f.Reader, "_shell").Preferences;
+        var initial = store.Current;
+        f.Reader.NativeSetMangaAutoScroll(true);
+        Assert.True(f.Reader.GetNativeState().IsMangaAutoScrolling);
+        f.Reader.NativeSetMangaAutoScroll(false);
+        Assert.False(f.Reader.GetNativeState().IsMangaAutoScrolling);
+        f.Reader.NativeSetMangaAutoScroll(true);
+        await f.Reader.PauseAsync();
+        f.Reader.NativeSetMangaAutoScroll(true);
+        Assert.False(f.Host.IsMangaAutoScrolling);
+        Assert.Same(initial, store.Current);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task MangaThumbnailsUseSeekCoordinatesAndNeverNavigate() => session.Session.Dispatch<bool>(async () =>
+    {
+        await using var f = await ScrollFixture.Create([0, 0, 0], flow: 1);
+        await PrepareComic(f, direction: 1, preload: false);
+        await File.WriteAllTextAsync(f.Chapters[1], "<html><body><p><img src='page-1.jpg'/></p>"
+            + "<p><img src='page-2.jpg'/></p></body></html>");
+        SetField(f.Reader, "_auxiliaryChapterPaths", new HashSet<string>([f.Chapters[2]], StringComparer.Ordinal));
+        SetField(f.Reader, "_bookPageCounts", Array.Empty<int>());
+        var end = await f.Reader.NativeMangaThumbnailAsync(100, CancellationToken.None);
+        Assert.NotNull(end);
+        SetField(f.Reader, "_bookPageCounts", new[] { 1, 2, 0 });
+        var earlier = await f.Reader.NativeMangaThumbnailAsync(60, CancellationToken.None);
+        Assert.NotNull(earlier);
+        Assert.False(end.AsSpan().SequenceEqual(earlier));
+        Assert.Equal(end, await f.Reader.NativeMangaThumbnailAsync(100, CancellationToken.None));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            f.Reader.NativeMangaThumbnailAsync(0, new CancellationToken(canceled: true)));
+        Assert.Equal(0, GetField<int>(f.Reader, "_chapterIndex"));
+        Assert.Equal(f.Chapters[0], f.Host.LoadedChapterPath);
+        return true;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task TabletOpeningUsesTheLastViewportEvenWithoutAnotherResizeEvent() =>
+        session.Session.Dispatch(async () =>
+        {
+            var root = Directory.CreateTempSubdirectory();
+            try
+            {
+                var paths = new AppPaths(root.FullName);
+                var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
+                    new UnavailableBookFormatConverter(), new NoFileImportSource());
+                using var modules = MobileComposition.Create(services);
+                var store = new MobilePreferencesStore(paths);
+                var shell = new MobileShell(modules, services, store);
+                store.Update(p => p with { ReaderFlowMode = 1, ReaderTwoPageInLandscape = true });
+                var reader = new ReaderPage(new Book { Id = Guid.NewGuid(), Title = "Viewport" }, modules, shell);
+                reader.UseNativeFrontend(isTablet: true);
+                SetField(reader, "_started", true);
+                ReaderLayoutSettings Layout() => GetField<ReaderLayoutSettings>(reader, "_layout");
+                var reconcile = typeof(ReaderPage).GetMethod("ReconcileViewportLayoutAsync",
+                    BindingFlags.NonPublic | BindingFlags.Instance)!.CreateDelegate<Func<Task>>(reader);
+                reader.NativeSetViewportHint(1194, 834);
+                await reader.NativeApplySettingsAsync();
+                Assert.True(Layout().TwoPageMode);
+                foreach (var (width, height, spread) in new[] { (834d, 1194d, false), (1194, 834, true),
+                    (504, 400, false), (760, 500, true), (759.5, 500, false), (760, 500, true) })
+                {
+                    SetField(reader, "_ready", false);
+                    reader.NativeSetSurfaceInsets(default, width, height);
+                    Assert.NotEqual(spread, Layout().TwoPageMode);
+                    SetField(reader, "_ready", true);
+                    await reconcile();
+                    Assert.Equal(spread, Layout().TwoPageMode);
+                    Assert.Equal(1, Layout().FlowMode);
+                    Assert.True(store.Current.ReaderTwoPageInLandscape);
+                }
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                root.Delete(recursive: true);
+            }
+        }, CancellationToken.None);
+
+    [Fact]
+    public Task MangaPreferencesFollowFileAndTabletViewportWithoutSavingProseDetection() =>
+        session.Session.Dispatch(async () =>
+        {
+            var root = Directory.CreateTempSubdirectory();
+            try
+            {
+                var paths = new AppPaths(root.FullName);
+                var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
+                    new UnavailableBookFormatConverter(), new NoFileImportSource());
+                using var modules = MobileComposition.Create(services);
+                var store = new MobilePreferencesStore(paths);
+                var shell = new MobileShell(modules, services, store);
+                var book = new Book { Id = Guid.NewGuid(), Title = "漫画设置" };
+                var file = new BookFile { Id = Guid.NewGuid(), BookId = book.Id, Format = "epub" };
+                var reader = new ReaderPage(book, modules, shell);
+                reader.UseNativeFrontend(isTablet: true);
+                SetField(reader, "_started", true);
+                SetField(reader, "_ready", true);
+                SetField(reader, "_bookFile", file);
+                SetField(reader, "_mangaSettingsInitialized", true);
+                ReaderLayoutSettings Layout() => GetField<ReaderLayoutSettings>(reader, "_layout");
+                void Resize(double width, double height) => reader.NativeSetSurfaceInsets(default, width, height);
+
+                store.Update(p => reader.RememberActiveMangaPreferences(p with { ReaderFontScale = 1.5 }));
+                Assert.False(store.Current.TryGetMangaSettings(file.Id, out _));
+                store.Update(p => reader.RememberActiveMangaPreferences(p with
+                {
+                    MangaMode = true, MangaTwoPageInLandscape = true, MangaCoverAlone = true,
+                    MangaSmartSpread = false, MangaSpreadOffset = true, MangaFitMode = 1,
+                    MangaContrast = 125, MangaSharpness = 20, MangaZoom = 1.5,
+                    MangaImageGap = 10, MangaAutoScrollSpeed = 80, ReaderTwoPageInLandscape = false
+                }));
+                await reader.NativeApplySettingsAsync();
+                Resize(1194, 834);
+                Assert.True(Layout().TwoPageMode);
+                Assert.True(Layout().MangaRightToLeft);
+                Assert.True(Layout().MangaCoverAlone);
+                Assert.False(Layout().MangaSmartSpread);
+                Assert.True(Layout().MangaSpreadOffset);
+                Assert.Equal(1, Layout().MangaFitMode);
+                Assert.Equal(125, Layout().MangaContrast);
+                Assert.Equal(20, Layout().MangaSharpness);
+                Assert.Equal(1.5, Layout().MangaZoom);
+                Assert.Equal(0, Layout().MangaImageGap);
+                Resize(834, 1194);
+                Assert.False(Layout().TwoPageMode);
+                Resize(1194, 834);
+                Assert.True(Layout().TwoPageMode);
+                Resize(700, 500);
+                Assert.False(Layout().TwoPageMode);
+                reader.UseNativeFrontend(isTablet: false);
+                Resize(852, 393);
+                Assert.False(Layout().TwoPageMode);
+                reader.UseNativeFrontend(isTablet: true);
+                Resize(1194, 834);
+
+                SetField(reader, "_bookPageCountLayout", Layout());
+                var revision = GetField<long>(reader, "_readerSettingsRevision");
+                var zoom = typeof(ReaderPage).GetMethod("OnMangaZoomChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .CreateDelegate<Action<double>>(reader);
+                SetField(reader, "_pinching", true);
+                zoom(2.2);
+                Assert.Equal(1.5, store.Current.MangaZoom);
+                SetField(reader, "_pinching", false);
+                zoom(2.25);
+                Assert.True(store.Current.TryGetMangaSettings(file.Id, out var saved));
+                Assert.Equal(2.25, saved.Zoom);
+                Assert.Equal(Layout(), GetField<ReaderLayoutSettings>(reader, "_bookPageCountLayout"));
+                await reader.NativeApplySettingsAsync();
+                Assert.Equal(revision, GetField<long>(reader, "_readerSettingsRevision"));
+
+                store.Update(p => p with { MangaDirection = 2 });
+                await reader.NativeApplySettingsAsync();
+                Assert.False(Layout().TwoPageMode);
+                Assert.Equal(0, Layout().FlowMode);
+                Assert.Equal(0, Layout().MangaFitMode);
+                Assert.Equal(10, Layout().MangaImageGap);
+                Assert.Equal(80, Layout().MangaAutoScrollSpeed);
+                store.Update(p => reader.RememberActiveMangaPreferences(p with { MangaMode = false }));
+                Assert.True(store.Current.TryGetMangaSettings(file.Id, out var disabled));
+                Assert.False(disabled.Enabled);
+                Assert.Equal(2.25, disabled.Zoom);
+            }
+            finally
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                root.Delete(recursive: true);
             }
         }, CancellationToken.None);
 
@@ -515,7 +690,7 @@ public sealed partial class ReaderPageTransitionTests(MobileUiSession session, X
                 var renderedBaselineY = targetPage.Index * targetPage.Height + targetRun.OriginY - jumpedScroll;
                 Assert.InRange(renderedBaselineY, targetRun.FontSize * 1.5, targetPage.Height * 0.6);
 
-                typeof(ReaderPage).GetMethod("StopScrollInertia", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(reader, null);
+                typeof(ReaderPage).GetMethod("StopScrollInertia", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(reader, [false]);
                 host.SeekToPixelScroll(0);
                 // One finger movement crosses the seam, then reverses slightly
                 // before the asynchronous promotion commits. Every signed pixel

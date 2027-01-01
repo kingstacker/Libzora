@@ -16,10 +16,22 @@ public static class AccountRegionPaths
         _ => throw new ArgumentOutOfRangeException(nameof(region))
     };
 
-    public static AccountRegion ReadActiveRegion(AppPaths installation)
+    internal const string LegacySessionFile = "account-session.json";
+    internal const string ProductionSessionFile = "account-session-production.json";
+    internal const string FullBetaSessionFile = "account-session-full-beta.json";
+    internal const string AppleSandboxSessionFile = "account-session-apple-sandbox.json";
+
+    public static AccountRegion ReadActiveRegion(AppPaths installation) =>
+        ReadActiveRegion(installation, AccountServerEndpoints.IsProductionBuild, AccountServerEndpoints.IsAppleStoreKitSandboxBuild, AccountServerEndpoints.IsFullBetaBuild);
+
+    internal static AccountRegion ReadActiveRegion(AppPaths installation, bool production, bool appleSandbox = false, bool fullBeta = false)
     {
-        var path = Path.Combine(installation.Data, "account-session.json");
-        if (!File.Exists(path)) return AccountRegion.International;
+        var path = Path.Combine(installation.Data, production ? ProductionSessionFile
+            : fullBeta ? FullBetaSessionFile : appleSandbox ? AppleSandboxSessionFile : LegacySessionFile);
+        // The previous file can contribute only the selected local library,
+        // never a credential. It stays byte-for-byte untouched.
+        if ((production || appleSandbox || fullBeta) && !File.Exists(path)) path = Path.Combine(installation.Data, LegacySessionFile);
+        if (!File.Exists(path)) return ReadUnselectedRegion(installation);
         try
         {
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -30,6 +42,16 @@ public static class AccountRegionPaths
                 return (AccountRegion)region;
         }
         catch (JsonException) { }
-        return AccountRegion.International;
+        return ReadUnselectedRegion(installation);
+    }
+
+    private static AccountRegion ReadUnselectedRegion(AppPaths installation)
+    {
+        // Before the International default, an installation without account
+        // settings used the root (China) library. Preserve that initial local
+        // selection instead of silently opening a new empty regional library.
+        // Explicit selections above always win; no records or keys move.
+        return InstallationDataCompatibility.HasPersistedData(installation.Root)
+            ? AccountRegion.China : AccountRegion.International;
     }
 }

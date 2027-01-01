@@ -3,6 +3,12 @@ import UIKit
 import Combine
 import ImageIO
 
+extension NativeStore {
+    var ambientFallbackCovers: [NativeVisibleCover] {
+        NativeAmbientShelf.recentCovers(in: library)
+    }
+}
+
 struct NativeShell: View {
     @ObservedObject var store: NativeStore
     @ObservedObject private var previewCenter = NativeBookPreviewCenter.shared
@@ -16,14 +22,6 @@ struct NativeShell: View {
         case 2: return .dark
         default: return systemColorScheme
         }
-    }
-    private var ambientBooks: [LibraryBook] {
-        Array(store.library.filter { $0.coverPath != nil }
-            .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }.prefix(18))
-    }
-    private var ambientKey: String {
-        guard store.preferences.colorfulMode else { return "off" }
-        return ambientBooks.map { "\($0.coverPath ?? "")|\($0.updatedAt)" }.joined(separator: "\n")
     }
     private var showingLaunch: Bool { store.preparingLibrary || store.restoringReader }
     private var showingWelcome: Bool {
@@ -39,15 +37,28 @@ struct NativeShell: View {
             store.seriesSnapshot(for: request.seriesID).map { (request, $0) }
         }
         GeometryReader { geometry in
-            TabView(selection: $selectedTab) {
-                NavigationView { NativeLibraryPage(store: store, isActive: selectedTab == 0) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("书库"), symbol: "book") }.tag(0)
-                NavigationView { NativeMaterials(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("资料"), symbol: "note.text") }.tag(1)
-                NavigationView { NativeReadingDashboard(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("统计"), symbol: "chart.bar") }.tag(2)
-                NavigationView { NativeProfilePage(store: store) }.navigationViewStyle(.stack)
-                    .tabItem { NativeTabLabel(title: L("我的"), symbol: "person") }.tag(3)
+            // A stable parent owns the launch task. Do not construct and lay out
+            // an empty library under the icon, then rebuild it for the snapshot.
+            // Failure must mount the same tabs so the retry button remains usable.
+            ZStack {
+                if store.preparingLibrary {
+                    Color.clear
+                } else {
+                    TabView(selection: $selectedTab) {
+                        NavigationView { NativeLibraryPage(store: store, isActive: selectedTab == 0) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("书库"), tab: .library, selection: selectedTab) }
+                            .tag(NativeRootTab.library.rawValue)
+                        NavigationView { NativeMaterials(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("资料"), tab: .materials, selection: selectedTab) }
+                            .tag(NativeRootTab.materials.rawValue)
+                        NavigationView { NativeReadingDashboard(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("统计"), tab: .statistics, selection: selectedTab) }
+                            .tag(NativeRootTab.statistics.rawValue)
+                        NavigationView { NativeProfilePage(store: store) }.navigationViewStyle(.stack)
+                            .tabItem { NativeTabLabel(title: L("我的"), tab: .profile, selection: selectedTab) }
+                            .tag(NativeRootTab.profile.rawValue)
+                    }
+                }
             }
             .opacity(showingLaunch ? 0 : 1)
             .offset(x: showingWelcome && !UIAccessibility.isReduceMotionEnabled ? geometry.size.width : 0)
@@ -72,6 +83,11 @@ struct NativeShell: View {
                 store.activeTab = tab
                 previewCenter.dismiss()
                 seriesCenter.dismiss()
+                if #available(iOS 18.0, *) {
+                    DispatchQueue.main.async {
+                        NativeTabBarVisibility.reconcileActiveWindow(animated: false)
+                    }
+                }
             }
             .onChange(of: geometry.size) { _ in
                 // A preview's source frame belongs to the previous window size.
@@ -113,16 +129,24 @@ struct NativeShell: View {
             NativeTxtReview(store: store, review: review).id(review.id)
                 .onAppear { store.txtPresentationActive = true }
         }
-        .modifier(NativeFeedback(store: store, active: store.readerBook == nil))
         .disabled(store.restartRequired || store.dataBusy)
-        .task(id: ambientKey) {
-            guard store.preferences.colorfulMode else {
-                store.ambient.clear(); return
+        .accessibilityHidden(store.restartRequired || store.dataBusy)
+        // The library array has copy-on-write identity on unrelated shell
+        // updates. Only order the recent covers when the input actually changes.
+        .task(id: store.isColorfulModeActive ? store.library : nil) {
+            guard store.isColorfulModeActive else {
+                store.initialAmbientTask?.cancel()
+                store.initialAmbientTask = nil
+                store.ambient.clear()
+                return
             }
-            if store.library.isEmpty { store.ambient.visibleColors = [] }
-            let paths = ambientBooks.compactMap(\.coverPath)
-            let colors = await Task.detached(priority: .utility) { NativeAmbientPalette.extract(paths: paths) }.value
-            guard !Task.isCancelled else { return }
+            let fallback = store.ambientFallbackCovers
+            guard !fallback.isEmpty else {
+                if store.libraryLoaded { store.ambient.clear() }
+                return
+            }
+            let colors = await store.ambient.sampler.fallback(fallback)
+            guard !Task.isCancelled, store.isColorfulModeActive else { return }
             if store.ambient.fallbackColors != colors {
                 store.ambient.fallbackColors = colors
             }
@@ -132,6 +156,9 @@ struct NativeShell: View {
         }
         .onReceive(store.$preparingLibrary) { preparing in
             if !preparing { showRequestedTabIfPossible() }
+        }
+        .onReceive(store.$libraryLoaded) { loaded in
+            if loaded && !store.preparingLibrary { showRequestedTabIfPossible() }
         }
         .onReceive(store.$readerPresentationActive) { active in
             if !active { showRequestedTabIfPossible() }
@@ -144,11 +171,13 @@ struct NativeShell: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
             .receive(on: DispatchQueue.main)) { _ in
-            systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if lowPower != systemLowPowerMode { systemLowPowerMode = lowPower }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .receive(on: DispatchQueue.main)) { _ in
-            systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if lowPower != systemLowPowerMode { systemLowPowerMode = lowPower }
         }
         .overlay {
             if store.restartRequired {
@@ -158,9 +187,8 @@ struct NativeShell: View {
                     Text(L("请完全关闭并重新打开应用后继续使用，以载入恢复的数据。"))
                         .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(NativeTheme.page)
-            } else if store.dataBusy {
-                VStack(spacing: 18) { ProgressView(); Text(store.busyMessage).foregroundStyle(.secondary) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(.regularMaterial)
+            } else if let progress = store.dataProgress {
+                NativeDataProgressDialog(value: progress)
             } else if showingLaunch {
                 NativeLaunchBrandView()
                     .transition(.identity)
@@ -173,6 +201,9 @@ struct NativeShell: View {
                     )
             }
         }
+        // Restore locks the library until restart. Keep its completion capsule
+        // above that screen, not underneath its opaque background.
+        .modifier(NativeFeedback(store: store, active: store.readerBook == nil && !store.dataBusy))
         .animation(
             showingWelcome
                 ? nil
@@ -190,7 +221,7 @@ struct NativeShell: View {
         }
         .overlay {
             if let request = previewCenter.request {
-                NativeBookPreviewOverlay(request: request, center: previewCenter)
+                NativeBookPreviewOverlay(request: request, center: previewCenter, store: store)
             }
         }
         .overlay {
@@ -215,11 +246,11 @@ struct NativeShell: View {
         store.widgetNavigationTask?.cancel()
         let revision = store.widgetNavigationIntent.revision
         store.widgetNavigationTask = Task { @MainActor in
-            // @Published delivers before its stored value changes.
-            await Task.yield()
+            // This new MainActor task runs after the publishing setter returns.
+            guard !Task.isCancelled else { return }
             // A target tab needs the modal gone, not a completed database
             // save. Book opens still serialize behind closingReader separately.
-            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil,
+            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil, store.libraryLoaded,
                   NativeWidgetNavigationPolicy.canPresentTab(libraryPreparing: store.preparingLibrary,
                       readerVisible: store.readerBook != nil || store.readerPresentationActive) else { return }
             // Switch the tab quietly under the active snapshot/icon overlay while the destination loads.
@@ -239,12 +270,8 @@ struct NativeShell: View {
                   CACurrentMediaTime() < readinessDeadline {
                 await NativeDisplayFrame.waitForCommit()
             }
-            if store.launchBrandActive {
-                await store.waitForMinimumLaunchBrandHold()
-                await store.waitForInitialAmbientColorsIfNeeded()
-                guard !Task.isCancelled else { return }
-            }
-            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil,
+            guard !Task.isCancelled else { return }
+            guard store.widgetNavigationIntent.isCurrent(revision), store.requestedTab != nil, store.libraryLoaded,
                   NativeWidgetNavigationPolicy.canPresentTab(libraryPreparing: store.preparingLibrary,
                       readerVisible: store.readerBook != nil || store.readerPresentationActive) else {
                 if store.pendingOpenBookId == nil && store.requestedTab == nil {
@@ -256,8 +283,9 @@ struct NativeShell: View {
             }
             store.requestedTab = nil
             let handoff: NativePageSlideTransition?
-            if store.launchBrandActive {
-                handoff = store.createLaunchBrandSlideTransition()
+            let coldLaunch = store.launchBrandActive
+            if coldLaunch {
+                handoff = store.createLaunchBrandFadeTransition()
                 store.dismissLaunchBrandCover()
             } else {
                 handoff = store.takeWidgetTabTransition()
@@ -269,8 +297,11 @@ struct NativeShell: View {
             }
             await NativeDisplayFrame.waitForCommit()
             guard !Task.isCancelled, store.widgetNavigationIntent.isCurrent(revision) else { return }
-            await handoff?.show(store.navigationWindow?.rootViewController?.view, animation: .slide,
-                                duration: NativeReaderPresentationPolicy.widgetTransitionDuration)
+            if coldLaunch {
+                await handoff?.revealLiveDestination(duration: NativeWidgetNavigationPolicy.launchTransitionDuration)
+            } else {
+                await handoff?.revealLiveDestination(duration: NativeReaderPresentationPolicy.widgetTransitionDuration)
+            }
             if !Task.isCancelled { store.widgetNavigationIntent.markPresented(revision) }
         }
     }
@@ -323,28 +354,128 @@ struct NativeLaunchBrandView: View {
     }
 }
 
-struct NativeTabLabel: View {
-    let title: String
-    let symbol: String
-    var body: some View {
-        // A concrete UIKit image retains the original outline symbol. TabView
-        // otherwise substitutes filled SF Symbol variants for the selection.
-        Label {
-            Text(title)
-        } icon: {
-            Image(uiImage: UIImage(systemName: symbol)!)
+@MainActor
+private enum NativeTabIconCache {
+    private static var images: [String: UIImage] = [:]
+    private static let symbolConfiguration = UIImage.SymbolConfiguration(
+        pointSize: 19,
+        weight: .medium,
+        scale: .medium
+    )
+
+    static func image(symbol: String, scale: CGFloat) -> UIImage {
+        let resolvedScale = max(scale, activeScreenScale)
+        let key = "\(symbol)@\(Int(resolvedScale.rounded()))x"
+        if let cached = images[key] { return cached }
+        guard let source = UIImage(systemName: symbol, withConfiguration: symbolConfiguration) else {
+            return UIImage()
         }
+        // Freeze each explicit variant as a template. This keeps the native glass tint
+        // without letting UIKit transiently fill the other three icons on launch.
+        let size = source.size
+        guard size.width > 0, size.height > 0 else { return UIImage() }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = resolvedScale
+        format.opaque = false
+        format.preferredRange = .standard
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            source.withTintColor(.black, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(origin: .zero, size: size))
+        }
+        let template = rendered
+            .withRenderingMode(.alwaysTemplate)
+            .withAlignmentRectInsets(source.alignmentRectInsets)
+        images[key] = template
+        return template
+    }
+
+    private static var activeScreenScale: CGFloat {
+        let sceneScale = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?
+            .screen.scale
+        return max(sceneScale ?? UIScreen.main.scale, 1)
     }
 }
 
+struct NativeTabLabel: View {
+    @Environment(\.displayScale) private var displayScale
+    let title: String
+    let tab: NativeRootTab
+    let selection: Int
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(uiImage: NativeTabIconCache.image(symbol: tab.symbol(selection: selection), scale: displayScale))
+                .renderingMode(.template)
+        }
+        .environment(\.symbolVariants, .none)
+    }
+}
+
+struct NativeToastMessage {
+    let text: String
+    let success: Bool
+}
+
+/// The desktop SettingsSavedCapsule, constrained to the current iOS viewport.
+/// Only the capsule moves; the surrounding reader and tab controls stay fixed.
 struct NativeToast: View {
     @Environment(\.nativeUiFont) private var uiFont
-    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let message: NativeToastMessage?
+    let bottomInset: CGFloat
+
+    private var transition: AnyTransition {
+        let fade = AnyTransition.opacity.animation(.linear(duration: 0.18))
+        if reduceMotion { return fade }
+        return fade.combined(with: .offset(y: 12).animation(.timingCurve(0.33, 1, 0.68, 1, duration: 0.24)))
+    }
+
     var body: some View {
         let _ = uiFont
-        Text(text).font(NativeTheme.font(14, relativeTo: .subheadline)).padding(.horizontal, 18).padding(.vertical, 12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .padding(.horizontal, 20).allowsHitTesting(false)
+        VStack(spacing: 0) {
+            if let message {
+                HStack(spacing: 8) {
+                    if message.success {
+                        Path { path in
+                            path.move(to: CGPoint(x: 1, y: 5.5))
+                            path.addLine(to: CGPoint(x: 4.5, y: 9))
+                            path.addLine(to: CGPoint(x: 11, y: 1.5))
+                        }
+                        .stroke(lineWidth: 2)
+                        .frame(width: 12, height: 11)
+                        .accessibilityHidden(true)
+                    }
+                    Text(verbatim: message.text)
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("feedback.toast.message")
+                }
+                .foregroundStyle(Color(uiColor: .systemBackground))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 9)
+                .background {
+                    // A pill on one line; cap the radius so wrapped text and
+                    // larger accessibility fonts stay inside the rounded ends.
+                    RoundedRectangle(cornerRadius: 20, style: .circular)
+                        .fill(Color(uiColor: .label))
+                        .shadow(color: .black.opacity(0.15), radius: 9, y: 6)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(message.success ? "feedback.toast.success" : "feedback.toast.info")
+                .frame(maxWidth: message.success ? 520 : 500)
+                .padding(.horizontal, 16)
+                .padding(.bottom, bottomInset)
+                .transition(transition)
+            }
+        }
+        .animation(.easeOut(duration: reduceMotion ? 0.18 : 0.24), value: message != nil)
+        .allowsHitTesting(false)
     }
 }
 
@@ -353,7 +484,10 @@ struct NativeFeedback: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            if active, let toast = store.toast { NativeToast(text: toast).padding(.bottom, 80) }
+            let message = active ? store.toast : nil
+            let tabHeight = message == nil ? 0 : NativeTheme.bottomTabBarInset - store.windowSafeAreaInsets.bottom
+            // Keep the detail page’s fixed Read action clear even when it hides the tab bar.
+            NativeToast(message: message, bottomInset: max(80, tabHeight + 12))
         }
     }
 }

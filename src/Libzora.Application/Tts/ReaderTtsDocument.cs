@@ -164,4 +164,5 @@ public sealed record ReaderTtsDocument(
     Func<int, CancellationToken, Task>? NavigateToSpeechOffset = null,
     string? Language = null,
     IReadOnlyList<int>? ParagraphEndOffsets = null,
-    bool HasNextChapter = true);
+    bool HasNextChapter = true,
+    string? OfflineCacheRevision = null);

@@ -168,6 +168,7 @@ struct KkBackdrop: View {
     }
 }
 
+@available(iOS 16.0, *)
 struct KkCover: View {
     let book: KkBook
     var width: CGFloat

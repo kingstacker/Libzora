@@ -177,6 +177,42 @@ public sealed class MobileUiLanguageTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("zh-Hant")]
+    [InlineData("ja-JP")]
+    [InlineData("de-DE")]
+    [InlineData("fr-FR")]
+    [InlineData("ko-KR")]
+    [InlineData("es-ES")]
+    [InlineData("it-IT")]
+    [InlineData("pt-BR")]
+    public void PasswordlessAccountHintsReuseCompleteMobileTranslations(string language)
+    {
+        foreach (var source in new[]
+        {
+            "当前账号尚未设置登录密码。设置密码后可在其他平台登录，或解绑 Apple ID。",
+            "请先设置登录密码后再注销账号。"
+        })
+        {
+            var translated = MobileUiTextCatalog.Translate(source, language);
+            Assert.False(string.IsNullOrWhiteSpace(translated));
+            Assert.NotEqual(source, translated);
+        }
+    }
+
+    [Theory]
+    [InlineData("en-US", "reimport", "library")]
+    [InlineData("zh-Hant", "重新匯入", "書庫")]
+    public void IncompleteBackupErrorsExplainHowToRecover(string language, string exportHint, string restoreHint)
+    {
+        var export = MobileUiTextCatalog.Translate(IncompleteBookBackupException.ExportMessage, language);
+        var restore = MobileUiTextCatalog.Translate(IncompleteBookBackupException.RestoreMessage, language);
+        Assert.Contains(exportHint, export);
+        Assert.Contains("23", string.Format(export!, 23));
+        Assert.Contains(restoreHint, restore);
+    }
+
     [Fact]
     public void NativeJsonRoundTripKeepsLanguageAndDoesNotTranslateBookContent()
     {

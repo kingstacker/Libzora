@@ -49,11 +49,15 @@ public sealed partial class EpubReaderPreparationService
     private const int MaximumEpubEntries = 100_000;
     private const string ExtractionReadyFileName = ".libzora-extracted";
     private const string ReaderIndexFileName = ".libzora-reader-index.json";
+    internal const string ExtractionReadyMarkerFileName = ExtractionReadyFileName;
+    internal const string ReaderIndexMarkerFileName = ReaderIndexFileName;
+    internal const string LastAccessMarkerFileName = ".libzora-last-access";
     private const string ReaderIndexFormatVersion = "6";
     private const int PhysicalTocFullScanChapterLimit = 256;
     // Bump whenever sanitization changes. Existing reader caches otherwise
     // keep stale sanitized markup indefinitely.
     private const string ExtractionFormatVersion = "71";
+    internal const string CurrentExtractionFormatVersion = ExtractionFormatVersion;
     private const string ContentSecurityPolicyBase =
         "default-src 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; " +
         "connect-src 'none'; form-action 'none'; img-src 'self' file:; " +
@@ -105,6 +109,7 @@ public sealed partial class EpubReaderPreparationService
 
         var cacheRoot = Path.GetFullPath(Path.Combine(_paths.ReaderCache, cacheKey));
         EnsureContainedPath(_paths.ReaderCache, cacheRoot);
+        using var protection = ReaderCachePruner.Protect(cacheRoot);
         Directory.CreateDirectory(cacheRoot);
 
         var extractionReadyPath = Path.Combine(cacheRoot, ExtractionReadyFileName);
@@ -115,6 +120,7 @@ public sealed partial class EpubReaderPreparationService
         if (extractionReady
             && await TryLoadReaderIndexAsync(cacheRoot, cancellationToken) is { } cachedDocument)
         {
+            TouchCacheAccess(cacheRoot);
             return cachedDocument;
         }
 
@@ -235,7 +241,31 @@ public sealed partial class EpubReaderPreparationService
             Language = ReadEpubLanguage(package)
         };
         await WriteReaderIndexAsync(cacheRoot, document, cancellationToken);
+        TouchCacheAccess(cacheRoot);
         return document;
+    }
+
+    internal static void TouchCacheAccess(string cacheRoot)
+    {
+        try
+        {
+            var marker = Path.Combine(cacheRoot, LastAccessMarkerFileName);
+            var now = DateTime.UtcNow;
+            if (File.Exists(marker))
+            {
+                if (now - File.GetLastWriteTimeUtc(marker) < TimeSpan.FromMinutes(5))
+                    return;
+                File.SetLastWriteTimeUtc(marker, now);
+            }
+            else
+            {
+                File.WriteAllBytes(marker, []);
+            }
+        }
+        catch
+        {
+            // LRU metadata is best-effort and must never fail book opening.
+        }
     }
 
     private static string? ReadEpubLanguage(XDocument package)

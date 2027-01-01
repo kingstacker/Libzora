@@ -15,7 +15,7 @@ using Libzora.Mobile.Views.Sheets;
 namespace Libzora.Mobile.Views;
 
 /// <summary>
-/// Opening EPUB/PDF and chapter navigation.
+/// EPUB opening, chapter navigation and shared reader events.
 /// </summary>
 public partial class ReaderPage
 {
@@ -23,12 +23,16 @@ public partial class ReaderPage
         string sourcePath,
         string format,
         Task<IReadOnlyList<ReaderBookmark>> bookmarksTask,
+        Task fontsTask,
         CancellationToken cancellationToken)
     {
         _isPdf = false;
         LoadingDetailText.Text = UiText.Get("正在整理章节与图片…");
         var annotationsRevision = _annotationRefreshRevision;
         var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
+        var savedProgressTask = _jump is null
+            ? _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken)
+            : Task.FromResult<ReaderProgressRow?>(_jump);
 
         _epubPath = sourcePath;
         if (format is "azw3" or "mobi" or "txt")
@@ -41,7 +45,8 @@ public partial class ReaderPage
             _epubPath = converted.EpubPath;
         }
 
-        var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
+        var savedProgress = await savedProgressTask;
+        if (_jump is null) _lastSavedProgress = savedProgress;
         var contentHash = string.IsNullOrWhiteSpace(_bookFile!.Sha256)
             ? await Hashing.Sha256Async(_epubPath, cancellationToken)
             : _bookFile.Sha256;
@@ -56,10 +61,10 @@ public partial class ReaderPage
         if (_epubDocument.Chapters.Count == 0)
             throw new InvalidDataException("EPUB 中没有可阅读章节。");
 
-        var currentPrefs = _shell.Preferences.Current;
-        if (!currentPrefs.TryGetMangaSettings(_bookFile!.Id, out var resolvedManga))
+        var bookFileId = _bookFile!.Id;
+        if (!_shell.Preferences.Current.TryGetMangaSettings(bookFileId, out var resolvedManga))
         {
-            var detected = await Task.Run(() => EpubMangaDetector.Detect(_epubDocument), cancellationToken);
+            var detected = await Task.Run(() => EpubMangaDetector.Detect(session.InitialDocument), cancellationToken);
             resolvedManga = new MobileMangaBookSettings
             {
                 Enabled = detected.IsManga,
@@ -67,16 +72,17 @@ public partial class ReaderPage
                     ? (int)MobileMangaDirection.LeftToRight
                     : (int)MobileMangaDirection.RightToLeft,
                 AutoCrop = false,
+                TwoPageInLandscape = OperatingSystem.IsIOS(),
                 BlackBackground = false
             };
         }
-        var syncedPrefs = currentPrefs.WithMangaSettings(_bookFile!.Id, resolvedManga);
-        if (syncedPrefs != currentPrefs)
-        {
-            _shell.Preferences.Update(_ => syncedPrefs);
-        }
-        _mangaSettingsInitialized = true;
-        _layout = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
+        if (OperatingSystem.IsIOS() && !resolvedManga.Enabled)
+            _publisherVertical = await Task.Run(() => EpubMangaDetector.PrefersVerticalText(session.InitialDocument), cancellationToken);
+        // Chapter preparation and manga detection do not depend on the font index.
+        await fontsTask;
+        cancellationToken.ThrowIfCancellationRequested();
+        ApplyInitialMangaSettings(bookFileId, resolvedManga);
+        _layout = ViewportLayout();
 
         var restore = ResolvePosition(savedProgress);
         if (_jump is null && restore is not null)
@@ -84,28 +90,42 @@ public partial class ReaderPage
             var syncedMarker = await _modules.Reader.Data.GetSyncedPositionMarkerAsync(_bookFile.Id, cancellationToken);
             if (syncedMarker is not null)
             {
-                var markerProgress = ResolvePosition(new ReaderProgressRow(
-                    syncedMarker.BookId,
-                    syncedMarker.BookFileId,
-                    syncedMarker.ChapterPath,
-                    syncedMarker.Fragment,
-                    syncedMarker.ChapterIndex,
-                    syncedMarker.ScrollPosition,
-                    syncedMarker.ProgressPercent,
-                    syncedMarker.FlowMode,
-                    syncedMarker.SyncedAt)
+                if (syncedMarker.PreviousLocalProgress is { } aheadLocal
+                    && ResolvePosition(aheadLocal) is { } resolvedAhead)
                 {
-                    ContentPosition = syncedMarker.ContentPosition
-                });
-                if (markerProgress is not null && markerProgress.ChapterIndex == restore.ChapterIndex)
+                    // Local reading position was further ahead than the synced
+                    // remote position: open at the local position and prompt the
+                    // user to pick which position to keep.
+                    restore = resolvedAhead;
+                    _pendingSyncedPositionConflict = (resolvedAhead, syncedMarker);
+                    _handledSyncedMarkerAt = syncedMarker.SyncedAt;
+                }
+                else
                 {
-                    _activeSyncedMarker = syncedMarker with
+                    var markerProgress = ResolvePosition(new ReaderProgressRow(
+                        syncedMarker.BookId,
+                        syncedMarker.BookFileId,
+                        syncedMarker.ChapterPath,
+                        syncedMarker.Fragment,
+                        syncedMarker.ChapterIndex,
+                        syncedMarker.ScrollPosition,
+                        syncedMarker.ProgressPercent,
+                        syncedMarker.FlowMode,
+                        syncedMarker.SyncedAt)
                     {
-                        ChapterIndex = markerProgress.ChapterIndex,
-                        ScrollPosition = markerProgress.ScrollPosition,
-                        Fragment = markerProgress.Fragment,
-                        ContentPosition = markerProgress.ContentPosition
-                    };
+                        ContentPosition = syncedMarker.ContentPosition
+                    });
+                    if (markerProgress is not null && markerProgress.ChapterIndex == restore.ChapterIndex)
+                    {
+                        _activeSyncedMarker = syncedMarker with
+                        {
+                            ChapterIndex = markerProgress.ChapterIndex,
+                            ScrollPosition = markerProgress.ScrollPosition,
+                            Fragment = markerProgress.Fragment,
+                            ContentPosition = markerProgress.ContentPosition
+                        };
+                        _handledSyncedMarkerAt = syncedMarker.SyncedAt;
+                    }
                 }
             }
         }
@@ -135,13 +155,14 @@ public partial class ReaderPage
             UseCachedScrollRendering = _usesNativeFrontend,
             PaginatedChapterPreloadEnabled = _usesNativeFrontend
         };
+        host.PaginatedMangaPreloadEnabled = _usesNativeFrontend;
         _readerHost = host;
         AttachNativePresentationFrameHost();
         RefreshReaderAppearance();
-        host.SetPowerSavingMode(IsPowerSavingActive);
-        host.SetAppearance(new ReaderAppearanceSettings { Theme = CurrentTheme });
         host.WebMessageReceived += OnReaderWebMessage;
         host.LayoutCompleted += OnReaderLayoutCompleted;
+        host.MangaZoomChanged += OnMangaZoomChanged;
+        host.AutoScrollChanged += OnAutoScrollChanged;
         ReaderHostSlot.Content = host.View;
         var slotBounds = ReaderHostSlot.Bounds;
         if (slotBounds.Width < 2 || slotBounds.Height < 2)
@@ -169,7 +190,10 @@ public partial class ReaderPage
         var composeOffset = restore?.ContentPosition is { TextOffset: >= 0 } saved
             ? saved.TextOffset
             : (int?)null;
-        var allowPartialCompose = restore is null || composeOffset is not null;
+        // A legacy zero position with no fragment is just the chapter start.
+        // Image anchors and nonzero legacy coordinates still need the full layout.
+        var allowPartialCompose = restore is null || composeOffset is not null
+            || (restore is { ScrollPosition: 0, ContentPosition: null } && string.IsNullOrWhiteSpace(restore.Fragment));
         SyncScrollNextChapterPath(host, _chapterIndex);
         if (!await NavigateEpubAsync(
                 host, target, cancellationToken, composeOffset,
@@ -188,18 +212,42 @@ public partial class ReaderPage
                 contentPosition: restore.ContentPosition);
         }
 
+        if (IsMangaMode && MangaPointAnchor.TryParse(_jump?.Fragment, out var noteAnchor))
+            host.RevealMangaNote(noteAnchor);
         _bookmarks.AddRange(await bookmarksTask);
         await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
-        host.SetAnnotations(_annotations.ToList());
+        ApplyHostAnnotations(host);
         host.SetResumeMarker(ToResumeMarker(_activeSyncedMarker));
         _syncedMarkerScrollOrigin = _epubPosition;
         UpdateEpubLabels();
         LoadingPanel.IsVisible = false;
         _ready = true;
+        StartWordSession();
+        // Rotation while opening can arrive after the initial layout but before size events are enabled.
+        await ReconcileViewportLayoutAsync();
         if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
         RequestNativePresentationFrame();
         NotifyNativeState();
+        if (_usesNativeFrontend && !IsMangaMode) _ = LoadPageTabsAsync();
         host.CompleteLayoutInBackground();
+        if (_pendingSyncedPositionConflict is not null)
+            _ = ResolvePendingSyncedPositionConflictAsync();
+    }
+
+    private void ApplyInitialMangaSettings(Guid bookFileId, MobileMangaBookSettings resolvedManga)
+    {
+        // Recheck after the awaits: even an explicit opt-out wins over detection.
+        // A negative sample may be incomplete. Project it onto the active reader
+        // without saving a permanent opt-out for this book.
+        var currentPrefs = _shell.Preferences.Current;
+        var hasStoredManga = currentPrefs.TryGetMangaSettings(bookFileId, out var storedManga);
+        if (hasStoredManga) resolvedManga = storedManga;
+        var rememberManga = !hasStoredManga && resolvedManga.Enabled;
+        if (rememberManga || currentPrefs.GetMangaSettings() != resolvedManga)
+        {
+            _shell.Preferences.Update(value => value.WithMangaSettings(rememberManga ? bookFileId : null, resolvedManga));
+        }
+        _mangaSettingsInitialized = true;
     }
 
     /// <summary>
@@ -237,73 +285,6 @@ public partial class ReaderPage
             ? Path.GetRelativePath(document.RootPath, document.Chapters[index]).Replace('\\', '/')
             : string.Empty;
 
-    private async Task OpenPdfAsync(
-        string path,
-        Task<IReadOnlyList<ReaderBookmark>> bookmarksTask,
-        CancellationToken cancellationToken)
-    {
-        _isPdf = true;
-        TypographyLabel.Text = UiText.Get("显示");
-        LoadingDetailText.Text = UiText.Get("正在渲染 PDF 页面…");
-        var annotationsRevision = _annotationRefreshRevision;
-        var annotationsTask = _modules.Reader.Data.GetAnnotationsAsync(_bookFile!.Id, cancellationToken);
-
-        var savedProgress = _jump ?? await _modules.Reader.Data.GetProgressAsync(_bookFile!.Id, cancellationToken);
-        var initialPage = Math.Max(1, (savedProgress?.ChapterIndex ?? 0) + 1);
-
-        var host = new NativePdfReaderHost { Focusable = false };
-        _readerHost = host;
-        AttachNativePresentationFrameHost();
-        _mangaSettingsInitialized = false;
-        RefreshReaderAppearance();
-        host.SetPowerSavingMode(IsPowerSavingActive);
-        host.SetAppearance(new ReaderAppearanceSettings { Theme = CurrentTheme });
-        host.WebMessageReceived += OnReaderWebMessage;
-        ReaderHostSlot.Content = host.View;
-
-        _pdfPageCount = await host.PrepareDocumentAsync(path, cancellationToken);
-        if (_pdfPageCount <= 0) throw new InvalidOperationException("这个 PDF 没有可显示的页面。");
-        _bookmarks.AddRange(await bookmarksTask);
-        await LoadInitialAnnotationsAsync(annotationsTask, annotationsRevision, cancellationToken);
-        host.SetAnnotations(_annotations.ToList());
-        // Sync global PdfZoom chip with this book's remembered zoom before applying.
-        var bookZoom = _shell.Preferences.Current.GetEffectivePdfZoom(_bookFile!.Id);
-        if (Math.Abs(_shell.Preferences.Current.PdfZoom - bookZoom) > 0.01)
-        {
-            _shell.Preferences.Update(value => value with { PdfZoom = bookZoom });
-        }
-
-        await host.SetDisplayModeAsync(DesiredPdfDisplayMode);
-        await host.SetFitModeAsync(DesiredPdfFitMode);
-        if (_shell.Preferences.Current.PdfAutoCrop)
-        {
-            await host.SetAutoCropMarginsAsync(true);
-        }
-        initialPage = Math.Clamp(initialPage, 1, _pdfPageCount);
-        if (_jump is null && savedProgress is not null)
-        {
-            var syncedMarker = await _modules.Reader.Data.GetSyncedPositionMarkerAsync(_bookFile!.Id, cancellationToken);
-            if (syncedMarker is not null && Math.Clamp(syncedMarker.ChapterIndex + 1, 1, _pdfPageCount) == initialPage)
-            {
-                _activeSyncedMarker = syncedMarker with { ChapterIndex = initialPage - 1 };
-            }
-        }
-        var target = new Uri(new Uri(path).AbsoluteUri + $"#page={initialPage}");
-        if (!await host.NavigateAsync(target, cancellationToken))
-            throw new InvalidOperationException(host.LastError ?? "阅读器无法加载 PDF。");
-
-        await ApplyPdfZoomAsync(host);
-        host.SetResumeMarker(ToResumeMarker(_activeSyncedMarker));
-        _pdfPage = host.PageNumber;
-        BuildPdfToc(host.CachedDocumentInfo);
-        UpdatePdfLabels();
-        LoadingPanel.IsVisible = false;
-        _ready = true;
-        if (_isReaderForeground && !_listeningClock.IsPlaying) _activityClock.Resume(DateTimeOffset.UtcNow);
-        RequestNativePresentationFrame();
-        NotifyNativeState();
-    }
-
     private long _readerNavigationGeneration;
 
     private long BeginReaderNavigation() => ++_readerNavigationGeneration;
@@ -330,20 +311,33 @@ public partial class ReaderPage
 
     private void SyncScrollNextChapterPath(NativeReaderHost host, int chapter)
     {
-        string? nextPath = null;
+        host.SeamlessWebtoonChapters = _usesNativeFrontend;
+        var nextPaths = new List<string>(4);
+        var previousPaths = new List<string>(2);
         if (_epubDocument is not null)
         {
-            var nextReading = ResolveReadingChapter(chapter + 1, 1);
-            if (nextReading > chapter && nextReading < _epubDocument.Chapters.Count)
+            var nextCursor = chapter;
+            for (var i = 0; i < 4; i++)
             {
-                nextPath = _epubDocument.Chapters[nextReading];
+                var nextReading = ResolveReadingChapter(nextCursor + 1, 1);
+                if (nextReading <= nextCursor || nextReading >= _epubDocument.Chapters.Count) break;
+                nextPaths.Add(_epubDocument.Chapters[nextReading]);
+                nextCursor = nextReading;
+            }
+            var previousCursor = chapter;
+            for (var i = 0; i < 2; i++)
+            {
+                var previousReading = ResolveReadingChapter(previousCursor - 1, -1);
+                if (previousReading < 0 || previousReading >= previousCursor) break;
+                previousPaths.Add(_epubDocument.Chapters[previousReading]);
+                previousCursor = previousReading;
             }
         }
-        host.SetScrollNextChapterPath(nextPath);
-        var previousReading = _epubDocument is null ? -1 : ResolveReadingChapter(chapter - 1, -1);
-        var previousPath = previousReading >= 0 && _epubDocument is not null
-            ? _epubDocument.Chapters[previousReading] : null;
-        host.SetScrollPreviousChapterPath(previousPath);
+        host.SetMangaSpreadDocument(_epubDocument, NavigationFragmentsFor);
+        host.SetScrollNextChapterPaths(nextPaths);
+        host.SetScrollPreviousChapterPaths(previousPaths);
+        var previousPath = previousPaths.Count > 0 ? previousPaths[0] : null;
+        var nextPath = nextPaths.Count > 0 ? nextPaths[0] : null;
         if (_usesNativeFrontend)
         {
             var prepared = _epubPreparationSession is not { IsComplete: false } && _epubDocument is not null;
@@ -366,8 +360,10 @@ public partial class ReaderPage
     {
         var generation = BeginReaderNavigation();
         var previous = _chapterIndex;
+        if (chapter != previous) ClearFootnoteTablePreviewCache();
         _chapterIndex = chapter;
         SyncScrollNextChapterPath(host, chapter);
+        ApplyHostAnnotations(host);
         var navigated = false;
         try
         {
@@ -385,6 +381,7 @@ public partial class ReaderPage
             {
                 _chapterIndex = previous;
                 SyncScrollNextChapterPath(host, previous);
+                ApplyHostAnnotations(host);
                 SetNavigationFragmentsFor(host, new Uri(_epubDocument!.Chapters[previous]));
                 var restored = host.GetScrollState();
                 ApplyScrollUpdate(_layout.FlowMode == 0 ? restored.Position : 0,
@@ -420,11 +417,19 @@ public partial class ReaderPage
                 if (targetChapter >= 0)
                 {
                     await prepSession.EnsureChapterReadyAsync(targetChapter, cancellationToken);
-                    if (IsEpubScrollMode)
+                    if (_layout is { MangaMode: true, TwoPageMode: true, FlowMode: 1 })
+                        await NativeReaderHost.PrepareSpreadNeighborsAsync(doc, targetChapter, prepSession, cancellationToken);
+                    if (UsesContinuousChapterScroll)
                     {
-                        var nextReading = ResolveReadingChapter(targetChapter + 1, 1);
-                        if (nextReading > targetChapter && nextReading < doc.Chapters.Count)
+                        var count = IsMangaVerticalScroll ? 3 : 1;
+                        var cursor = targetChapter;
+                        for (var i = 0; i < count; i++)
+                        {
+                            var nextReading = ResolveReadingChapter(cursor + 1, 1);
+                            if (nextReading <= cursor || nextReading >= doc.Chapters.Count) break;
                             await prepSession.EnsureChapterReadyAsync(nextReading, cancellationToken);
+                            cursor = nextReading;
+                        }
                     }
                 }
             }
@@ -454,18 +459,28 @@ public partial class ReaderPage
     private void SetNavigationFragmentsFor(NativeReaderHost host, Uri target) =>
         host.SetNavigationFragments(NavigationFragmentsFor(target));
 
+    private Dictionary<string, string[]>? _navigationFragmentsByDocument;
+
     private string[] NavigationFragmentsFor(Uri target)
     {
-        var fragments = new List<string>(_tocEntries.Count);
-        foreach (var entry in _tocEntries)
+        // Current + previous + next used to reparse the entire TOC for each
+        // handoff. Index once per TOC, matching TargetsSameDocument exactly.
+        static string Key(Uri uri) => uri.GetComponents(
+            UriComponents.SchemeAndServer | UriComponents.Path | UriComponents.Query, UriFormat.SafeUnescaped);
+        if (_navigationFragmentsByDocument is null)
         {
-            if (string.IsNullOrWhiteSpace(entry.Target)) continue;
-            if (!Uri.TryCreate(entry.Target, UriKind.Absolute, out var uri)) continue;
-            if (!ReaderNavigationLocationPolicy.TargetsSameDocument(uri, target)) continue;
-            if (uri.Fragment.Length <= 1) continue;
-            fragments.Add(uri.Fragment);
+            var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in _tocEntries)
+            {
+                if (!Uri.TryCreate(entry.Target, UriKind.Absolute, out var uri) || uri.Fragment.Length <= 1) continue;
+                var key = Key(uri);
+                if (!groups.TryGetValue(key, out var fragments)) groups[key] = fragments = [];
+                fragments.Add(uri.Fragment);
+            }
+            _navigationFragmentsByDocument = groups.ToDictionary(
+                group => group.Key, group => group.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
         }
-        return fragments.ToArray();
+        return _navigationFragmentsByDocument.GetValueOrDefault(Key(target)) ?? [];
     }
 
     private async Task ObserveEpubCompletionAsync(EpubProgressiveSession session)
@@ -493,13 +508,16 @@ public partial class ReaderPage
                 // The completed index knows which spine documents are note
                 // containers and may disagree with the opening estimate.
                 InvalidateBookPageCounts();
+                BuildEpubToc();
                 if (_readerHost is NativeReaderHost host)
                 {
                     SyncScrollNextChapterPath(host, _chapterIndex);
+                    if (_layout is { MangaMode: true, TwoPageMode: true })
+                        _ = host.RefreshMangaSpreadAsync(completed);
+                    ApplyHostAnnotations(host);
                     if (host.Source is { } source)
                         SetNavigationFragmentsFor(host, source);
                 }
-                BuildEpubToc();
                 UpdateEpubLabels();
                 NotifyNativeState();
             }, DispatcherPriority.Background);
@@ -539,6 +557,8 @@ public partial class ReaderPage
                     _footnoteReturnSettledTop = top;
                     _footnoteReturnSettledLeft = left;
                 }
+                ObserveReadingWords(root.TryGetProperty("readingMovement", out var movement)
+                    && movement.ValueKind == JsonValueKind.True);
                 ApplyScrollUpdate(top, left);
             }
             else if (type.GetString() == "link")
@@ -551,6 +571,11 @@ public partial class ReaderPage
                     && isFootnote
                     && !IsExactFootnoteBacklink(linkHref))
                     _ = ShowFootnoteAsync(root);
+                else if (_usesNativeFrontend
+                    && !isFootnote
+                    && !IsExactFootnoteBacklink(linkHref)
+                    && TryMatchInChapterMediaLink(linkHref, out var mediaTarget))
+                    _ = ShowMediaFootnoteAsync(root, mediaTarget);
                 else
                     _ = HandleLinkAsync(
                         linkHref,
@@ -570,13 +595,14 @@ public partial class ReaderPage
             }
             else if (type.GetString() == "readerObject" && _usesNativeFrontend)
             {
-                _tapConsumed = true;
                 var kind = root.TryGetProperty("kind", out var kindElement) ? kindElement.GetString() : null;
                 if (IsMangaMode && kind is "imageTap" or "image")
                 {
-                    // Manga mode handles taps, double-tap zoom, and pinch in-place.
+                    // No viewer consumed this tap. Let the surface finish its
+                    // own page turn or in-place zoom, including over an image.
                     return;
                 }
+                _tapConsumed = true;
                 if (kind == "imageTap")
                 {
                     var ratio = root.TryGetProperty("ratio", out var ratioElement) && ratioElement.ValueKind == JsonValueKind.Number
@@ -598,7 +624,7 @@ public partial class ReaderPage
                 if (direction != 0 && !_turning && !_disposed && IsContinuousVerticalScroll
                     && _readerHost is NativeReaderHost host)
                 {
-                    if (!IsEpubScrollMode)
+                    if (!UsesContinuousChapterScroll)
                     {
                         StopScrollInertia();
                     }
@@ -631,8 +657,18 @@ public partial class ReaderPage
                     ClearActiveSyncedMarker();
                 }
                 _pdfPage = nextPdfPage;
+                ObserveReadingWords(root.TryGetProperty("readingMovement", out var pageMovement)
+                    && pageMovement.ValueKind == JsonValueKind.True);
                 UpdatePdfLabels();
                 _ = SaveProgressSoonAsync(force: false);
+            }
+            else if (type.GetString() == "pdfHistory") NotifyNativeState();
+            else if (type.GetString() == "pdfPointAnnotation")
+            {
+                _tapConsumed = true;
+                CancelPendingDelayedTap();
+                StartPdfNote(root.GetProperty("page").GetInt32(), root.GetProperty("pageX").GetDouble(),
+                    root.GetProperty("pageY").GetDouble());
             }
             else if (type.GetString() == "pdfLink")
             {
@@ -649,7 +685,7 @@ public partial class ReaderPage
                     : null;
                 if (targetPage >= 1 && targetPage <= _pdfPageCount)
                 {
-                    _ = GoToPdfPageAsync(targetPage, targetTop);
+                    _ = GoToPdfPageAsync(targetPage, targetTop, left: ReadDouble(root, "left"));
                 }
                 else if (!string.IsNullOrWhiteSpace(uriText))
                 {
@@ -703,7 +739,7 @@ public partial class ReaderPage
         var pages = Math.Max(1, host.PageCount);
         var page = Math.Clamp(host.CurrentPage, 0, pages - 1);
         var pagePosition = BookPagePosition(page, pages);
-        _overallProgress = IsEpubScrollMode
+        _overallProgress = UsesContinuousChapterScroll
             ? CalculateEpubProgressFraction(host.GetScrollState().Ratio)
             : CalculateEpubProgressFraction(page, pages);
         PresentPosition(title, pagePosition, deferNativePresentation);
@@ -731,7 +767,8 @@ public partial class ReaderPage
                 fromEnd: direction < 0,
                 direction,
                 carryOffset: direction > 0 ? carryOffset : 0,
-                carryUpDelta: direction < 0 ? carryUpDelta : 0);
+                carryUpDelta: direction < 0 ? carryUpDelta : 0,
+                readingTurn: true);
             ScheduleSpeechRestartAfterNavigation();
         }
         finally

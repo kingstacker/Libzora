@@ -93,8 +93,11 @@ public sealed class EpubProgressiveSession : IAsyncDisposable
 
 public sealed partial class EpubReaderPreparationService
 {
-    private const long Stage1InlineNonHtmlBudgetBytes = 16L * 1024 * 1024;
-    private const long Stage1OversizedSingleAssetLimitBytes = 512L * 1024;
+    private const long Stage1SmallBookNonHtmlLimitBytes = 4L * 1024 * 1024;
+    private const long Stage1FontBudgetBytes = 8L * 1024 * 1024;
+    private static readonly System.Text.RegularExpressions.Regex Stage1AssetReferencePattern = new(
+        @"(?:src|href|poster|xlink:href)\s*=\s*(?:""(?<val>[^""#]+)""|'(?<val>[^'#]+)')|url\s*\(\s*[""']?(?<val>[^)'""#]+)[""']?\s*\)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
 
     public Task<EpubProgressiveSession> PrepareProgressiveAsync(
         string epubPath,
@@ -124,12 +127,14 @@ public sealed partial class EpubReaderPreparationService
 
         var cacheRoot = Path.GetFullPath(Path.Combine(_paths.ReaderCache, cacheKey));
         EnsureContainedPath(_paths.ReaderCache, cacheRoot);
+        using var protection = ReaderCachePruner.Protect(cacheRoot);
         Directory.CreateDirectory(cacheRoot);
 
         var extractionReadyPath = Path.Combine(cacheRoot, ExtractionReadyFileName);
         if (await IsExtractionReadyAsync(extractionReadyPath, cacheKey, initialCancellationToken).ConfigureAwait(false)
             && await TryLoadReaderIndexAsync(cacheRoot, initialCancellationToken).ConfigureAwait(false) is { } cached)
         {
+            TouchCacheAccess(cacheRoot);
             return new EpubProgressiveSession(cached);
         }
 
@@ -271,6 +276,14 @@ public sealed partial class EpubReaderPreparationService
                 QueueIfPresent(chapters[targetIndex + 1]);
             QueueIfPresent(chapters[0]);
 
+            // Detection runs before Stage 2. Include only small sample markup in
+            // the sanitized batch, not its images in the opening asset list.
+            foreach (var path in EpubMangaDetector.SampleChapters(chapters))
+            {
+                if (entryByDestination[path].Length is >= 0 and <= EpubMangaDetector.FastSampleThresholdBytes)
+                    QueueIfPresent(path);
+            }
+
             var navManifestItem = manifest.Values.FirstOrDefault(item => HasToken(item.Properties, "nav"));
             string? navPath = null;
             if (navManifestItem?.Href is { } navHref)
@@ -291,7 +304,15 @@ public sealed partial class EpubReaderPreparationService
                 QueueIfPresent(ncxPath);
             }
 
-            long nonHtmlAssetBytes = 0;
+            long totalNonHtmlBytes = 0;
+            foreach (var (entry, destination) in entriesInOrder)
+            {
+                var ext = Path.GetExtension(destination);
+                if (!ext.Equals(".css", StringComparison.OrdinalIgnoreCase) && !IsHtmlOrXmlExtension(ext) && entry.Length > 0)
+                    totalNonHtmlBytes += entry.Length;
+            }
+            var extractAllSmallBookAssets = totalNonHtmlBytes <= Stage1SmallBookNonHtmlLimitBytes;
+            long fontBytes = 0;
             foreach (var (entry, destination) in entriesInOrder)
             {
                 var ext = Path.GetExtension(destination);
@@ -303,11 +324,14 @@ public sealed partial class EpubReaderPreparationService
                 }
                 else if (!isHtmlOrXml && entry.Length >= 0)
                 {
-                    if (nonHtmlAssetBytes + entry.Length <= Stage1InlineNonHtmlBudgetBytes
-                        || entry.Length <= Stage1OversizedSingleAssetLimitBytes)
+                    if (extractAllSmallBookAssets)
                     {
                         QueueIfPresent(destination);
-                        nonHtmlAssetBytes += entry.Length;
+                    }
+                    else if (IsFontExtension(ext) && fontBytes + entry.Length <= Stage1FontBudgetBytes)
+                    {
+                        QueueIfPresent(destination);
+                        fontBytes += entry.Length;
                     }
                 }
             }
@@ -321,6 +345,35 @@ public sealed partial class EpubReaderPreparationService
                 () => expandedBytes,
                 delta => expandedBytes += delta,
                 initialCancellationToken).ConfigureAwait(false);
+
+            // For illustrated/manga books above the small-book threshold, extract only
+            // the assets referenced by the opening chapters so Stage 1 never stalls
+            // unpacking hundreds of offscreen images.
+            if (!extractAllSmallBookAssets)
+            {
+                var referencedAssets = new List<ZipArchiveEntry>();
+                var stage1ChapterPaths = new List<string>(3) { chapters[targetIndex] };
+                if (targetIndex + 1 < chapters.Count) stage1ChapterPaths.Add(chapters[targetIndex + 1]);
+                if (targetIndex != 0) stage1ChapterPaths.Add(chapters[0]);
+                CollectReferencedAssetEntries(
+                    stage1ChapterPaths,
+                    normalizedRoot,
+                    extractedPaths,
+                    entryByDestination,
+                    referencedAssets);
+                if (referencedAssets.Count > 0)
+                {
+                    await ExtractEntriesBatchLockedAsync(
+                        referencedAssets,
+                        entry => Path.GetFullPath(ResolveContainedPathNormalized(normalizedRoot, cacheRoot, entry.FullName)),
+                        cacheRoot,
+                        createdDirectories,
+                        extractedPaths,
+                        () => expandedBytes,
+                        delta => expandedBytes += delta,
+                        initialCancellationToken).ConfigureAwait(false);
+                }
+            }
 
             var initialNavigation = await ReadInitialNavigationFastAsync(
                 navPath,
@@ -367,18 +420,34 @@ public sealed partial class EpubReaderPreparationService
                 await archiveLock.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
-                    if (Volatile.Read(ref archivedDisposed) != 0 || extractedPaths.Contains(path))
+                    if (Volatile.Read(ref archivedDisposed) != 0)
                         return;
 
-                    var toExtract = new List<ZipArchiveEntry>(8);
-                    if (entryByDestination.TryGetValue(path, out var chapterEntry))
-                        toExtract.Add(chapterEntry);
-
-                    // Also extract any adjacent or deferred asset entries if small enough so chapter images never miss.
-                    if (toExtract.Count > 0)
+                    if (!extractedPaths.Contains(path) && entryByDestination.TryGetValue(path, out var chapterEntry))
                     {
                         await ExtractEntriesBatchLockedAsync(
-                            toExtract,
+                            [chapterEntry],
+                            entry => Path.GetFullPath(ResolveContainedPathNormalized(normalizedRoot, cacheRoot, entry.FullName)),
+                            cacheRoot,
+                            createdDirectories,
+                            extractedPaths,
+                            () => expandedBytes,
+                            delta => expandedBytes += delta,
+                            ct).ConfigureAwait(false);
+                    }
+
+                    // Ensure images/SVGs referenced by this chapter are extracted on demand.
+                    var chapterAssets = new List<ZipArchiveEntry>();
+                    CollectReferencedAssetEntries(
+                        [path],
+                        normalizedRoot,
+                        extractedPaths,
+                        entryByDestination,
+                        chapterAssets);
+                    if (chapterAssets.Count > 0)
+                    {
+                        await ExtractEntriesBatchLockedAsync(
+                            chapterAssets,
                             entry => Path.GetFullPath(ResolveContainedPathNormalized(normalizedRoot, cacheRoot, entry.FullName)),
                             cacheRoot,
                             createdDirectories,
@@ -396,6 +465,7 @@ public sealed partial class EpubReaderPreparationService
 
             async Task<EpubReaderDocument> RunStage2Async(CancellationToken ct)
             {
+                using var stageProtection = ReaderCachePruner.Protect(cacheRoot);
                 const int backgroundBatchSize = 24;
                 while (remainingIndex < entriesInOrder.Count)
                 {
@@ -522,6 +592,7 @@ public sealed partial class EpubReaderPreparationService
                     $"{cacheKey}\n{ExtractionFormatVersion}",
                     System.Text.Encoding.UTF8,
                     ct).ConfigureAwait(false);
+                TouchCacheAccess(cacheRoot);
                 return document;
             }
 
@@ -545,6 +616,59 @@ public sealed partial class EpubReaderPreparationService
         || extension.Equals(".htm", StringComparison.OrdinalIgnoreCase)
         || extension.Equals(".xml", StringComparison.OrdinalIgnoreCase)
         || extension.Equals(".svg", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFontExtension(string extension) =>
+        extension.Equals(".ttf", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".otf", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".woff", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".woff2", StringComparison.OrdinalIgnoreCase);
+
+    private static void CollectReferencedAssetEntries(
+        IEnumerable<string> htmlPaths,
+        string normalizedCacheRoot,
+        HashSet<string> extractedPaths,
+        Dictionary<string, ZipArchiveEntry> entryByDestination,
+        List<ZipArchiveEntry> results)
+    {
+        var seen = new HashSet<string>(entryByDestination.Comparer);
+        foreach (var htmlPath in htmlPaths)
+        {
+            if (!File.Exists(htmlPath)) continue;
+            var baseDir = Path.GetDirectoryName(htmlPath);
+            if (string.IsNullOrEmpty(baseDir)) continue;
+            string markup;
+            try
+            {
+                var info = new FileInfo(htmlPath);
+                if (info.Length <= 0 || info.Length > InlineSanitizeThresholdBytes) continue;
+                markup = File.ReadAllText(htmlPath);
+            }
+            catch { continue; }
+
+            foreach (System.Text.RegularExpressions.Match match in Stage1AssetReferencePattern.Matches(markup))
+            {
+                var raw = match.Groups["val"].Value.Trim();
+                if (raw.Length == 0
+                    || raw.StartsWith("http:", StringComparison.OrdinalIgnoreCase)
+                    || raw.StartsWith("https:", StringComparison.OrdinalIgnoreCase)
+                    || raw.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+                    || raw.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var queryIndex = raw.IndexOf('?');
+                if (queryIndex >= 0) raw = raw[..queryIndex];
+                if (raw.Length == 0) continue;
+                string unescaped;
+                try { unescaped = Uri.UnescapeDataString(raw); }
+                catch { unescaped = raw; }
+                string resolved;
+                try { resolved = ResolvePublicationPathNormalized(baseDir, normalizedCacheRoot, unescaped); }
+                catch { continue; }
+                if (extractedPaths.Contains(resolved) || !seen.Add(resolved)) continue;
+                if (entryByDestination.TryGetValue(resolved, out var entry))
+                    results.Add(entry);
+            }
+        }
+    }
 
     private static async Task ExtractEntriesBatchLockedAsync(
         IReadOnlyList<ZipArchiveEntry> entries,

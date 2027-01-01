@@ -43,7 +43,46 @@ public interface ISyncObjectStore : IDisposable
     Task TestWriteAsync(string prefix, CancellationToken cancellationToken);
 }
 
-public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified);
+public interface ISyncSnapshotReferencesStore
+{
+    bool SupportsSnapshotReferences { get; }
+    Task SetSnapshotReferencesAsync(string key, IReadOnlyList<string> references, IReadOnlyList<string[]> requiredGroups, bool compatible, CancellationToken token);
+}
+
+/// <summary>Abort only outstanding multipart sessions under the mapped directory prefix.</summary>
+internal interface ISyncMultipartCleanupStore
+{
+    bool SupportsMultipartCleanup { get; }
+    Task<int> CleanupIncompleteMultipartUploadsAsync(string prefix, TimeSpan retention, CancellationToken cancellationToken);
+}
+
+public interface ISyncBatchDeleteStore
+{
+    Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken);
+}
+
+public sealed record SyncVersionedListing(string Revision, IReadOnlyList<SyncObjectMetadata> Objects);
+
+public sealed class SyncConflictException(string message, Exception? inner = null)
+    : IOException(message, inner);
+
+public interface ISyncRevisionedCleanupStore
+{
+    bool SupportsRevisionedCleanup { get; }
+    Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken);
+    Task<string> DeleteBatchIfRevisionAsync(
+        IReadOnlyList<string> keys,
+        string expectedRevision,
+        CancellationToken cancellationToken);
+}
+
+public sealed record SyncObjectMetadata(string Key, DateTimeOffset? LastModified, long? SizeBytes = null)
+{
+    public string? ETag { get; init; }
+    /// <summary>Cleanup must read this head and retain its references without rewriting or retiring it.</summary>
+    public bool Protected { get; init; }
+    internal bool HasVersion => !string.IsNullOrWhiteSpace(ETag) && !ETag.StartsWith("W/", StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed class SyncObjectRead(
     Stream stream,
@@ -86,6 +125,17 @@ public sealed class SyncObjectTooLargeException(string message, long actualBytes
 {
     public long ActualBytes { get; } = actualBytes;
     public long LimitBytes { get; } = limitBytes;
+}
+
+/// <summary>
+/// Another device restored the cloud library to a snapshot, advancing the cloud
+/// restore epoch. Local sync must pause until the user explicitly applies the
+/// cloud version from version history.
+/// </summary>
+public sealed class CloudRestoreRequiredException(long cloudEpoch, string message)
+    : InvalidOperationException(message)
+{
+    public long CloudEpoch { get; } = cloudEpoch;
 }
 
 /// <summary>

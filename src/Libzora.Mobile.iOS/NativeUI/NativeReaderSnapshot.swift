@@ -33,7 +33,7 @@ extension NativeStore {
         let powerSaving = preferences.isPowerSaving(systemLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         return !powerSaving
             && preferences.readerThemeFollowsAppearance
-            && preferences.colorfulMode
+            && isColorfulModeActive
             && !ambient.colors.isEmpty
     }
 

@@ -2,14 +2,14 @@
 
 ## Dependency direction
 
+The desktop and mobile shells share the reader controls and services. The
+following shows the dependency direction, not every direct project reference:
+
 ```text
-Desktop.Windows / Desktop.Linux / Desktop.MacOS
-    -> Libzora.App (Avalonia views and desktop lifecycle)
-        -> Libzora.Application (application services and TTS coordination)
-            -> Libzora.Infrastructure (storage, parsing, network clients)
-                -> Libzora.Core (models and platform contracts)
-            -> Libzora.Layout (chapter parsing and text layout models)
-        -> Libzora.Layout (text layout and drawing)
+Desktop.Windows / Desktop.Linux / Desktop.MacOS -> Libzora.App
+Mobile.iOS / Mobile.Android / Mobile.Desktop    -> Libzora.Mobile
+Libzora.App / Libzora.Mobile -> Libzora.Reader -> Libzora.Application
+Libzora.Application -> Libzora.Infrastructure -> Libzora.Layout -> Libzora.Core
 ```
 
 `Libzora.Application` must not reference Avalonia, `Libzora.App`, or a desktop
@@ -136,29 +136,18 @@ data root, secret protector, conversion adapter, and audio cache directory.
 1. Remaining reader session orchestration and PDF/EPUB capability contracts.
 2. Library/import and synchronization execution independent of window events.
 3. Platform file access and application lifecycle adapters for mobile suspension.
-4. Responsive mobile navigation and gesture handling, separate from MainWindow.
+4. Keep platform navigation and touch handling independent of `MainWindow`.
 
-Do not label the desktop application as fully mobile-ready until these remaining
-boundaries and the Android native dependency graph have been validated.
+## Mobile platforms
 
-## Android adaptation inventory
+`Libzora.Mobile.sln` includes the shared shell, its desktop preview and the
+platform heads. `Libzora.Mobile` reuses `Libzora.Reader` for EPUB and PDF;
+its preview is not a test of native controls, signing or device storage. The
+[iOS frontend](ios-native-frontend.md) uses SwiftUI by default, with a bridge
+to shared C# services. The [mobile project guide](mobile-skeleton.md) covers
+the shared Avalonia shell and preview.
 
-| Area | Current boundary and remaining work |
-| --- | --- |
-| Application entry and views | Desktop lifetime and `MainWindow` dominate startup and navigation. A mobile single-view shell, responsive layout, back handling and lifecycle/suspension adapters are still needed. |
-| Reader | Core and Application expose session, navigation, layout, search and speech capabilities. Existing renderers are desktop Avalonia controls; Android needs compatible rendering, touch gestures and mobile resource limits. |
-| Files and storage | `AppPaths` accepts a platform-selected root and file import can stage provider streams. Android must supply private writable paths and validate document-provider access and permissions. Folder, font, backup and other pickers still assume local paths. |
-| Sync and recovery | S3/WebDAV protocol and persistence are in Infrastructure. Scheduling, UI status, shutdown and most operation coordination remain in `MainWindow`; Android needs lifecycle-aware scheduling. |
-| Platform integrations | Secrets, TTS, conversion, device discovery and update installation have injectable contracts or options. Desktop supplies Calibre explicitly; Android must supply or disable platform-specific implementations. |
-| Native dependencies | Infrastructure references desktop PDFium native packages and ONNX/Skia dependencies. Android native assets, ABIs, packaging and actual device behavior have not been established. |
-
-An Android head project now exists in a separate solution (`Libzora.Mobile.sln`):
-`Libzora.Mobile` holds a platform-neutral single-view shell with library, book
-detail, materials and profile pages, and `Libzora.Mobile.Android` supplies the
-private data root, secret protector and document-provider import. See
-[mobile-skeleton.md](mobile-skeleton.md) for the layout, the stubs that remain
-(notably the reader renderers) and the build prerequisites.
-
-The Android workload is still not installed in the checked development
-environment, so none of this constitutes an Android build, APK, emulator test or
-device validation.
+The Android head provides platform storage, secret protection and import
+adapters. Android-specific work and validation are deferred. Neither desktop
+nor iOS test results establish Android support for native dependencies,
+packaging, lifecycle behavior or device access.

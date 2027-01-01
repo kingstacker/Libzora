@@ -162,6 +162,7 @@ public partial class MainWindow
             await _s3SyncService.ResetLocalBaselineAsync(
                 _s3SyncStoredSettings.DeviceId,
                 _lifetimeCancellation.Token);
+            _localSyncChanges.SwitchTarget();
             _lastS3SyncAt = null;
             await _library.InitializeAsync(_lifetimeCancellation.Token);
             await _readerData.InitializeAsync(_lifetimeCancellation.Token);
@@ -273,7 +274,6 @@ public partial class MainWindow
         try
         {
             await _kindleEmailSettingsStore.SaveAsync(settings, _lifetimeCancellation.Token);
-            HandleLocalDataChanged(LocalDataChangeKind.Settings);
             _kindleEmailSettings = settings;
             KindleEmailSettingsStatusText.Text = T("Kindle 邮箱设置已保存。");
             ShowSettingsSavedStatus();

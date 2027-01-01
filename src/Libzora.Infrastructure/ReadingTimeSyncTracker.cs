@@ -62,6 +62,26 @@ internal static partial class ReadingTimeSyncTracker
                 END;
             """, ("$device", Guid.NewGuid().ToString("N")));
         await schema.ExecuteNonQueryAsync(cancellationToken);
+        using var inspect = Command(connection, transaction, "PRAGMA table_info(S3SyncReadingTimeCounters);");
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var rows = await inspect.ExecuteReaderAsync(cancellationToken))
+            while (await rows.ReadAsync(cancellationToken)) columns.Add(rows.GetString(1));
+        string[] required = ["ListeningSeconds", "TotalWords", "SampleWords", "SampleMilliseconds", "KindleMilliseconds"];
+        if (!columns.IsSupersetOf(required))
+        {
+            foreach (var column in required.Where(column => !columns.Contains(column)))
+            {
+                using var alter = Command(connection, transaction,
+                    $"ALTER TABLE S3SyncReadingTimeCounters ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0 CHECK ({column} >= 0);");
+                await alter.ExecuteNonQueryAsync(cancellationToken);
+            }
+            // A journal installed before this migration compares only the old columns.
+            // Invalidate it here so sync rebuilds coverage after the ALTERs, even
+            // when its preflight already repaired a missing journal this run.
+            using var invalidate = Command(connection, transaction,
+                "DROP TRIGGER IF EXISTS S3SyncLocalMutation_S3SyncReadingTimeCounters_Update;");
+            await invalidate.ExecuteNonQueryAsync(cancellationToken);
+        }
         await EnsureListeningCountersAsync(connection, transaction, cancellationToken);
     }
 
@@ -231,6 +251,8 @@ internal static partial class ReadingTimeSyncTracker
     {
         await RecordCurrentTotalAsync(connection, transaction, sourceFileId, cancellationToken);
         await RecordCurrentTotalAsync(connection, transaction, targetFileId, cancellationToken);
+        var pace = await ReadPaceCountersAsync(connection, transaction, sourceFileId, cancellationToken);
+        await MergePaceAsync(connection, transaction, targetFileId, pace.GetValueOrDefault(sourceFileId), cancellationToken);
         var listening = await ReadListeningAsync(connection, transaction, sourceFileId, cancellationToken);
         foreach (var (device, seconds) in listening)
             await SetListeningMaximumAsync(connection, transaction, targetFileId, device, seconds, cancellationToken);
@@ -299,6 +321,7 @@ internal static partial class ReadingTimeSyncTracker
         if (stats.Count == 0) return;
 
         var countersByFile = await ReadAllAsync(connection, transaction, cancellationToken);
+        var paceByFile = await ReadPaceCountersAsync(connection, transaction, null, cancellationToken);
         var daysByFile = await ReadAllDaysAsync(connection, transaction, cancellationToken);
         var baseDeviceId = await ReadLocalDeviceIdAsync(connection, transaction, cancellationToken);
 
@@ -323,6 +346,7 @@ internal static partial class ReadingTimeSyncTracker
                 }
             }
 
+            item.PaceByDevice = paceByFile.GetValueOrDefault(item.BookFileId);
             item.SecondsByDevice = counters;
             item.CumulativeSeconds = Total(counters);
             item.SecondsByDateByDevice = daysByFile.TryGetValue(item.BookFileId, out var days)

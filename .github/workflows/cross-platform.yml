@@ -29,6 +29,13 @@ jobs:
       - uses: actions/checkout@v7
       - name: Run release tooling regressions
         run: |
+          python3 -I scripts/test-client-release.py
+          python3 -I scripts/test-download-mirror.py
+          python3 -I tests/ScriptTests/test_build_calibre_converter.py
+          python3 -I tests/ScriptTests/test_calibre_bundles.py
+          python3 -I tests/ScriptTests/test_beta_config.py
+          python3 -I tests/ScriptTests/test_ios_testflight_packaging.py
+          python3 -I tests/ScriptTests/test_macos_icloud_signing.py
           python3 -I scripts/test-third-party-notices.py
           python3 -I tests/installer/test_install_data_safety.py
           node --test scripts/test-release-workflow.mjs scripts/test-website-downloads.mjs
@@ -55,6 +62,13 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache pinned Calibre assets
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/libzora-calibre
+          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Run quick portable tests
         timeout-minutes: 15
         run: >-

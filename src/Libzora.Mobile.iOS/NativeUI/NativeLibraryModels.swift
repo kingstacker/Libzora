@@ -13,6 +13,7 @@ struct LibraryBook: Decodable, Identifiable, Equatable {
     let favorite: Bool
     let readingStatus: Int
     let syncStatus: Int?
+    var hasLocalICloudDownload: Bool?
     let collectionIds: [String]
     let updatedAt: String
     let createdAt: String
@@ -29,6 +30,12 @@ struct LibraryBook: Decodable, Identifiable, Equatable {
     let category: String
     let onlineRating: Double?
     var readingStatusExplicit: Bool?
+
+    /// The bridge sends one title per file, including duplicate extensions.
+    /// Do not query file availability or progress while displaying the shelf.
+    var hasMultipleFiles: Bool {
+        (fileTitles?.count ?? formats.split(separator: "·").count) > 1
+    }
 }
 
 enum NativeBookReadingStatus {
@@ -39,5 +46,26 @@ enum NativeBookReadingStatus {
         if book.progress >= 99.5 { return 2 }
         if book.progress > 0 { return 1 }
         return 0
+    }
+}
+
+struct NativeBookFileRecord: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let format: String
+    let size: String
+    let readable: Bool
+    let local: Bool
+
+    var canReadLocally: Bool { readable && local }
+}
+struct NativeBookFilesSnapshot: Decodable {
+    let files: [NativeBookFileRecord]
+    let preferredFileId: String?
+
+    /// Preserve bridge order within each group. A recent cloud-only file
+    /// must never outrank a downloaded copy in the explicit local picker.
+    var readingFiles: [NativeBookFileRecord] {
+        files.filter(\.canReadLocally) + files.filter { $0.readable && !$0.local }
     }
 }

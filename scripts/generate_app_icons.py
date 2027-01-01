@@ -4,14 +4,21 @@
 One canonical genus-2 boundary model—three non-overlapping closed contours
 (outer silhouette, back-page window, front-page window) built from straight
 segments, circular fillets, analytical parallel offsets, and exact line-line
-intersections—drives both the Icon Composer vector layer (``Mark.svg``) and
-every supersampled raster/ICO export across macOS, iOS, Android, Windows, Linux,
-and Website.
+intersections—drives the flat supersampled raster/ICO exports across Windows,
+Linux, Android, Website, legacy iOS fallback, and desktop menu-bar/tray glyphs.
+
+Apple's macOS and iOS main app icons are independently maintained as layered
+Icon Composer documents (``scripts/macos/Libzora.icon`` and
+``scripts/ios/Libzora.icon``). On macOS with Xcode 26+, ``--sync-macos-dock``
+re-renders ``src/Libzora.App/Assets/Icons/libzora-dock.png`` directly from
+``scripts/macos/Libzora.icon`` via ``actool`` and ``iconutil`` so loose Debug
+executables match the bundled ``Libzora.icns`` artwork.
 
 Requires Pillow 11.3.0 for reproducible raster output.
 Install: python3 -m pip install Pillow==11.3.0
 Run: python3 scripts/generate_app_icons.py
 Check: python3 scripts/generate_app_icons.py --check
+Sync macOS Debug Dock icon (macOS + Xcode 26+): python3 scripts/generate_app_icons.py --sync-macos-dock
 Preview elsewhere: python3 scripts/generate_app_icons.py --output /tmp/icons
 """
 from __future__ import annotations
@@ -20,9 +27,10 @@ import argparse
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
-import json
 import math
 from pathlib import Path
+import subprocess
+import tempfile
 from typing import Union
 
 from PIL import Image, ImageChops, ImageDraw
@@ -376,12 +384,11 @@ def masters() -> dict[str, Image.Image]:
     """Rasterize shared 4x masters once; resize/pad these for each platform."""
     size = CANVAS * SUPERSAMPLE
     flat = _render_plated_master(PLATE_ORIGIN, PLATE_SIZE, PLATE_RADIUS, size)
-    macos = _render_plated_master(MACOS_PLATE_ORIGIN, MACOS_PLATE_SIZE, MACOS_PLATE_RADIUS, size)
     fullbleed_mask = rasterize_mark(MARK_SCALE, size, offset=MARK_OFFSET)
     mark = mask_to_colored_rgba(fullbleed_mask, INK)
     stencil = mask_to_colored_rgba(fullbleed_mask, (0, 0, 0))
     solid_stencil = mask_to_colored_rgba(rasterize_mark_solid(MARK_SCALE, size, offset=MARK_OFFSET), (0, 0, 0))
-    return {"flat": flat, "macos": macos, "mark": mark, "stencil": stencil, "solid-stencil": solid_stencil}
+    return {"flat": flat, "mark": mark, "stencil": stencil, "solid-stencil": solid_stencil}
 
 
 @dataclass(frozen=True)
@@ -394,14 +401,15 @@ class IconTemplate:
 
 
 DESKTOP_ICON = "src/Libzora.App/Assets/Icons/libzora.png"
+MACOS_DOCK_ICON = "src/Libzora.App/Assets/Icons/libzora-dock.png"
+MACOS_ICON_DOCUMENT = "scripts/macos/Libzora.icon"
+IOS_ICON_DOCUMENT = "scripts/ios/Libzora.icon"
+WINDOWS_TRAY_ICON = "src/Libzora.App/Assets/Icons/tray-windows.ico"
+WINDOWS_TRAY_WHITE_ICON = "src/Libzora.App/Assets/Icons/tray-windows-white.ico"
 WEBSITE_ICON = "website/assets/libzora.png"
 TOUCH_ICON = "website/assets/apple-touch-icon.png"
-COMPOSER_CONFIG = "scripts/macos/Libzora.icon/icon.json"
-COMPOSER_ASSETS = "scripts/macos/Libzora.icon/Assets"
-MARK_SVG = f"{COMPOSER_ASSETS}/Mark.svg"
 TEMPLATES = (
     IconTemplate(DESKTOP_ICON, 256),
-    IconTemplate("src/Libzora.App/Assets/Icons/libzora-dock.png", 1024, "macos"),
     IconTemplate("src/Libzora.App/Assets/Icons/tray.png", 128, "solid-stencil"),
     IconTemplate("src/Libzora.Mobile.iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png", 1024, "mark", opaque=True),
     IconTemplate("src/Libzora.Mobile.Android/Resources/drawable-nodpi/app_icon.png", 256),
@@ -411,6 +419,8 @@ TEMPLATES = (
 )
 ICO_VARIANTS = (
     ("src/Libzora.App/Assets/Icons/Libzora.ico", DESKTOP_ICON, (16, 20, 24, 32, 40, 48, 64, 128, 256)),
+    (WINDOWS_TRAY_ICON, "src/Libzora.App/Assets/Icons/tray.png", (16, 20, 24, 32, 40, 48, 64, 128)),
+    (WINDOWS_TRAY_WHITE_ICON, "src/Libzora.App/Assets/Icons/tray.png", (16, 20, 24, 32, 40, 48, 64, 128)),
     ("website/favicon.ico", WEBSITE_ICON, (16, 32, 48, 256)),
 )
 
@@ -444,41 +454,66 @@ def same_pixels(a: Image.Image, b: Image.Image) -> bool:
     return a.size == b.size and a.mode == b.mode and a.tobytes() == b.tobytes()
 
 
-def encode_ico(image: Image.Image, sizes: tuple[int, ...]) -> bytes:
+def render_windows_tray_frame(size: int, *, white: bool = False) -> Image.Image:
+    """A pure white/black solid glyph, retaining the canonical alpha and margins.
+
+    Windows does not tint tray images, so export both colors for the shell
+    theme adapter. No plate, outline or change to the brand geometry is needed.
+    """
+    alpha = masters()["solid-stencil"].getchannel("A").resize((size, size), Image.Resampling.LANCZOS)
+    return mask_to_colored_rgba(alpha, (255, 255, 255) if white else (0, 0, 0))
+
+
+def encode_ico(image: Image.Image, sizes: tuple[int, ...], *, windows_tray: bool = False, white_tray: bool = False) -> bytes:
     data = BytesIO()
-    image.save(data, "ICO", sizes=[(size, size) for size in sizes])
+    if windows_tray:
+        frames = [render_windows_tray_frame(size, white=white_tray) for size in sizes]
+        frames[-1].save(data, "ICO", sizes=[(size, size) for size in sizes], append_images=frames[:-1])
+    else:
+        image.save(data, "ICO", sizes=[(size, size) for size in sizes])
     return data.getvalue()
 
 
-def _srgb_literal(rgb: tuple[int, int, int]) -> str:
-    channels = ",".join(f"{value / 255:.6f}" for value in rgb)
-    return f"srgb:{channels},1.0"
-
-
-def composer_config() -> dict:
-    """Configure Apple's Icon Composer bundle for Light, Dark, and Tinted appearances."""
-    return {
-        "fill-specializations": [
-            {"value": {"solid": _srgb_literal(PLATE_RGB)}},
-            {"appearance": "dark", "value": {"solid": _srgb_literal(DARK_PLATE_RGB)}},
-        ],
-        "groups": [{
-            "layers": [{
-                "fill-specializations": [
-                    {"value": {"solid": _srgb_literal(INK)}},
-                    {"appearance": "dark", "value": {"solid": _srgb_literal(DARK_INK)}},
-                    {"appearance": "tinted", "value": {"solid": _srgb_literal(TINTED_INK)}},
-                ],
-                "image-name": "Mark.svg",
-                "name": "Mark",
-                "position": {"scale": 1, "translation-in-points": [0, 0]},
-            }],
-            "shadow": {"kind": "neutral", "opacity": 0.0},
-            "specular": False,
-            "translucency": {"enabled": False, "value": 0.0},
-        }],
-        "supported-platforms": {"squares": "shared"},
-    }
+def sync_macos_dock_icon(root: Path) -> Path:
+    """Render macOS Debug Dock PNG from scripts/macos/Libzora.icon via Xcode actool."""
+    icon_source = ROOT / MACOS_ICON_DOCUMENT
+    if not (icon_source / "icon.json").is_file():
+        raise FileNotFoundError(f"Missing macOS Icon Composer source: {icon_source}")
+    target = root / MACOS_DOCK_ICON
+    with tempfile.TemporaryDirectory(prefix="libzora-macos-icon-") as workdir:
+        compiled = Path(workdir) / "compiled"
+        compiled.mkdir()
+        subprocess.run(
+            [
+                "xcrun", "actool", "--compile", str(compiled),
+                "--platform", "macosx", "--target-device", "mac",
+                "--minimum-deployment-target", "12.0",
+                "--app-icon", "Libzora", "--standalone-icon-behavior", "all",
+                "--output-partial-info-plist", str(compiled / "partial.plist"),
+                "--warnings", "--notices", "--errors", str(icon_source),
+            ],
+            check=True,
+        )
+        icns_path = compiled / "Libzora.icns"
+        if any(not path.is_file() or path.stat().st_size == 0
+               for path in (icns_path, compiled / "Assets.car")):
+            raise RuntimeError("actool did not produce Libzora.icns and Assets.car; use Xcode 26 or newer.")
+        iconset = Path(workdir) / "Libzora.iconset"
+        subprocess.run(
+            ["iconutil", "--convert", "iconset", "--output", str(iconset), str(icns_path)],
+            check=True,
+        )
+        source_png = iconset / "icon_512x512@2x.png"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Re-encode through Pillow to strip tool EXIF metadata and keep deterministic RGBA PNG output.
+        with Image.open(source_png) as rendered:
+            if rendered.size != (CANVAS, CANVAS):
+                raise RuntimeError("iconutil did not produce a 1024x1024 macOS Dock icon.")
+            clean = rendered.convert("RGBA")
+            clean.info.clear()
+            clean.save(target, "PNG", optimize=True)
+    print(f"Updated {MACOS_DOCK_ICON}")
+    return target
 
 
 def generate(root: Path, check: bool = False) -> list[str]:
@@ -498,7 +533,9 @@ def generate(root: Path, check: bool = False) -> list[str]:
             image.save(target, "PNG", optimize=True)
             print(f"Updated {path}")
     for path, source_path, sizes in ICO_VARIANTS:
-        data = encode_ico(images[source_path], sizes)
+        data = encode_ico(images[source_path], sizes,
+                          windows_tray=path in (WINDOWS_TRAY_ICON, WINDOWS_TRAY_WHITE_ICON),
+                          white_tray=path == WINDOWS_TRAY_WHITE_ICON)
         target = root / path
         if check:
             if not target.exists():
@@ -514,56 +551,30 @@ def generate(root: Path, check: bool = False) -> list[str]:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             print(f"Updated {path}")
-
-    assets_dir = root / COMPOSER_ASSETS
-    if assets_dir.exists():
-        for entry in sorted(assets_dir.iterdir()):
-            if entry.is_file() and entry.name not in ("Mark.svg", ".DS_Store"):
-                rel = f"{COMPOSER_ASSETS}/{entry.name}"
-                if check:
-                    stale.append(rel)
-                else:
-                    entry.unlink()
-                    print(f"Removed obsolete {rel}")
-
-    svg_text = mark_svg_document()
-    svg_target = root / MARK_SVG
-    if check:
-        if not svg_target.exists() or svg_target.read_text(encoding="utf-8") != svg_text:
-            stale.append(MARK_SVG)
-    else:
-        svg_target.parent.mkdir(parents=True, exist_ok=True)
-        svg_target.write_bytes(svg_text.encode("utf-8"))
-        print(f"Updated {MARK_SVG}")
-
-    target = root / COMPOSER_CONFIG
-    config = composer_config()
-    if check:
-        try:
-            current = json.loads(target.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            current = None
-        if current != config:
-            stale.append(COMPOSER_CONFIG)
-    else:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((json.dumps(config, indent=2) + "\n").encode("utf-8"))
-        print(f"Updated {COMPOSER_CONFIG}")
     return stale
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT, help="Export into a separate root for previews")
-    parser.add_argument("--check", action="store_true", help="Verify all exports without changing files")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Verify all flat exports without changing files")
+    mode.add_argument(
+        "--sync-macos-dock",
+        action="store_true",
+        help="Re-render src/Libzora.App/Assets/Icons/libzora-dock.png from scripts/macos/Libzora.icon via Xcode actool",
+    )
     args = parser.parse_args()
+    if args.sync_macos_dock:
+        sync_macos_dock_icon(args.output)
+        return
     stale = generate(args.output, check=args.check)
     if stale:
         for path in stale:
             print(f"Out-of-date icon: {path}")
         raise SystemExit(1)
     if args.check:
-        print("All icon exports match the canonical open-book geometry model.")
+        print("All flat icon exports match the canonical open-book geometry model.")
 
 
 if __name__ == "__main__":

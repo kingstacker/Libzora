@@ -121,9 +121,36 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
         Assert.Equal("secret-bearer-token-xyz", reloadedA.Settings.ProviderSecrets?["accessToken"]);
         Assert.Equal("https://sync.example.com", reloadedA.Settings.ProviderOptions?["serverUrl"]);
 
-        // Sync Device A -> shared remote
-        _ = await serviceA.SyncAsync("device-a", reloadedA.Settings);
-        Assert.NotEmpty(sharedRemote.Objects);
+        // Fail after the first device uploads its files but before it can publish
+        // a baseline. A fresh service must find those same objects on retry.
+        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interrupt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sharedRemote.BeforeSnapshotWrite = async () =>
+        {
+            publishing.SetResult();
+            await interrupt.Task;
+            throw new IOException("Simulated interruption before snapshot publish.");
+        };
+        var firstSync = serviceA.SyncAsync(reloadedA.DeviceId, reloadedA.Settings);
+        try
+        {
+            await publishing.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var status = await serviceA.TryGetStatusAsync(reloadedA.DeviceId, reloadedA.Settings)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Null(status);
+        }
+        finally
+        {
+            interrupt.SetResult();
+        }
+        await Assert.ThrowsAsync<IOException>(() => firstSync);
+        var uploadedFiles = sharedRemote.Objects.Keys.Order(StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(uploadedFiles);
+        sharedRemote.BeforeSnapshotWrite = null;
+        var restarted = new S3SyncService(pathsA, protectorA, registry, new AllowAllFeatures());
+        _ = await restarted.SyncAsync(reloadedA.DeviceId, reloadedA.Settings);
+        Assert.Equal(uploadedFiles, sharedRemote.Objects.Keys
+            .Where(key => key.Contains("/objects/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         // Verify remote payload is genuinely client-side encrypted (no plaintext book content on server)
         Assert.All(sharedRemote.Objects.Values, payload =>
             Assert.DoesNotContain("Cross-device encrypted sync test content", Encoding.UTF8.GetString(payload), StringComparison.Ordinal));
@@ -143,6 +170,51 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
         Assert.Equal(1, syncResultB.FilesDownloaded);
         var booksB = await libraryB.SearchAsync();
         Assert.Single(booksB);
+    }
+
+    [Fact]
+    public async Task GuardedStoreRetriesReadOnceOnTransientTimeoutButNotDelete()
+    {
+        var inner = new FlakyTimeoutStore();
+        using var guarded = new GuardedSyncObjectStore(
+            inner,
+            new SyncProviderCapabilities(),
+            delay: (_, _) => Task.CompletedTask);
+
+        using (var read = await guarded.OpenReadAsync("devices/dev1/snapshot.bin", CancellationToken.None))
+        {
+            using var reader = new StreamReader(read.ResponseStream);
+            Assert.Equal("ok", await reader.ReadToEndAsync());
+        }
+        Assert.Equal(2, inner.ReadCalls);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => guarded.DeleteAsync("devices/dev1/snapshot.bin", CancellationToken.None));
+        Assert.Equal(1, inner.DeleteCalls);
+    }
+
+    private sealed class FlakyTimeoutStore : ISyncObjectStore
+    {
+        public int ReadCalls { get; private set; }
+        public int DeleteCalls { get; private set; }
+        public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+        public Task<IReadOnlyList<SyncObjectMetadata>> ListObjectsAsync(string prefix, CancellationToken ct) => Task.FromResult<IReadOnlyList<SyncObjectMetadata>>([]);
+        public Task<bool> ExistsAsync(string key, CancellationToken ct) => Task.FromResult(true);
+        public Task<SyncObjectRead> OpenReadAsync(string key, CancellationToken ct, long rangeStart = 0)
+        {
+            ReadCalls++;
+            if (ReadCalls == 1)
+                throw new TimeoutException("官方云连接超时，请检查网络或代理设置后重试。");
+            var stream = new MemoryStream("ok"u8.ToArray());
+            return Task.FromResult(new SyncObjectRead(stream, stream.Length, stream));
+        }
+        public Task PutAsync(string key, Stream input, string contentType, CancellationToken ct, string? knownSha256 = null) => Task.CompletedTask;
+        public Task DeleteAsync(string key, CancellationToken ct)
+        {
+            DeleteCalls++;
+            throw new TimeoutException("官方云连接超时，请检查网络或代理设置后重试。");
+        }
+        public Task TestWriteAsync(string prefix, CancellationToken ct) => Task.CompletedTask;
+        public void Dispose() { }
     }
 
     private sealed class AllowAllFeatures : IDeviceFeatureAccess
@@ -205,6 +277,7 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
 
     private sealed class InMemoryObjectStore : ISyncObjectStore
     {
+        public Func<Task>? BeforeSnapshotWrite { get; set; }
         public ConcurrentDictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
         public Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<string>>(Objects.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal).ToArray());
@@ -217,12 +290,13 @@ public sealed class SyncExtensibilityAndICloudTests : IDisposable
             var stream = new MemoryStream(data, writable: false);
             return Task.FromResult(new SyncObjectRead(stream, data.Length, stream));
         }
-        public Task PutAsync(string key, Stream input, string contentType, CancellationToken ct, string? knownSha256 = null)
+        public async Task PutAsync(string key, Stream input, string contentType, CancellationToken ct, string? knownSha256 = null)
         {
+            if (BeforeSnapshotWrite is { } beforeWrite && key.EndsWith("/snapshot.bin", StringComparison.Ordinal))
+                await beforeWrite();
             using var ms = new MemoryStream();
             input.CopyTo(ms);
             Objects[key] = ms.ToArray();
-            return Task.CompletedTask;
         }
         public Task DeleteAsync(string key, CancellationToken ct) { Objects.TryRemove(key, out _); return Task.CompletedTask; }
         public Task TestWriteAsync(string prefix, CancellationToken ct) => Task.CompletedTask;

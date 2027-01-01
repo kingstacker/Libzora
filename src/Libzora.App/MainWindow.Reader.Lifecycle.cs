@@ -61,7 +61,7 @@ public partial class MainWindow
 
     private Task CloseReaderAsync() => CloseReaderCoreAsync(animate: true);
 
-    private async Task CloseReaderCoreAsync(bool animate)
+    private async Task CloseReaderCoreAsync(bool animate, bool persistState = true)
     {
         if (Interlocked.Exchange(ref _readerCloseInProgress, 1) != 0) return;
         // Preserve the reading viewport until its progress has been saved.
@@ -104,22 +104,30 @@ public partial class MainWindow
             }
             ReaderTtsPopup.IsOpen = false;
 
-            await SaveReaderCheckpointBeforeCloseAsync();
-            await SaveReaderPreferencesBeforeCloseAsync();
+            if (persistState)
+            {
+                await SaveReaderCheckpointBeforeCloseAsync();
+                await SaveReaderPreferencesBeforeCloseAsync();
 
-            StopAndCaptureReaderReadingTime();
-            // Reading time is accounted by the active-seconds flush (the stats
-            // timer), matching the WinUI reference: time only accrues while the
-            // window is active and the reader is visible.
-            try
-            {
-                var flush = FlushReaderActiveSecondsAsync();
-                try { await flush.WaitAsync(ReaderCloseCheckpointTimeout); }
-                catch (TimeoutException) { _ = ObserveLateReadingTimeFlushAsync(flush); }
+                StopAndCaptureReaderReadingTime();
+                // Reading time is accounted by the active-seconds flush (the stats
+                // timer), matching the WinUI reference: time only accrues while the
+                // window is active and the reader is visible.
+                try
+                {
+                    var flush = Task.WhenAll(FlushReaderActiveSecondsAsync(), _readerWords?.FlushAsync() ?? Task.CompletedTask);
+                    try { await flush.WaitAsync(ReaderCloseCheckpointTimeout); }
+                    catch (TimeoutException) { _ = ObserveLateReadingTimeFlushAsync(flush); }
+                }
+                catch (Exception exception)
+                {
+                    await ShowMessageAsync(T("阅读时长保存失败"), T("阅读时长保存失败，请检查存储空间或文件权限：{0}", UiText.Localize(exception.Message)));
+                }
             }
-            catch (Exception exception)
+            else
             {
-                await ShowMessageAsync(T("阅读时长保存失败"), T("阅读时长保存失败，请检查存储空间或文件权限：{0}", UiText.Localize(exception.Message)));
+                StopAndCaptureReaderReadingTime();
+                _readerTimeAccumulator.Clear();
             }
         }
         finally
@@ -133,6 +141,24 @@ public partial class MainWindow
             finally
             {
                 Interlocked.Exchange(ref _readerCloseInProgress, 0);
+                ScheduleDesktopReaderPrune();
+                if (!_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
+                {
+                    // An in-flight pass schedules newer writes in its finally block.
+                    // Clear the reading delay before it computes that next deadline.
+                    var now = DateTimeOffset.UtcNow;
+                    _localSyncChanges.FlushDataDebounce(now);
+                    if (_pendingRemoteSyncAfterReader)
+                    {
+                        _pendingRemoteSyncAfterReader = false;
+                        _ = RunRemotePushS3SyncAsync();
+                    }
+                    else if (!_s3SyncBusy && (HasPendingS3LocalChanges || _lastS3SyncAt is null
+                        || now - _lastS3SyncAt >= TimeSpan.FromSeconds(30)))
+                    {
+                        _ = RunLifecycleS3SyncAsync();
+                    }
+                }
             }
         }
     }
@@ -170,7 +196,7 @@ public partial class MainWindow
                     .WaitAsync(ReaderCloseCheckpointTimeout);
             }
 
-            await SaveReaderProgressAsync(CancellationToken.None)
+            await SaveReaderProgressAsync(CancellationToken.None, isUserNavigation: false)
                 .WaitAsync(ReaderCloseCheckpointTimeout);
         }
         catch
@@ -225,6 +251,11 @@ public partial class MainWindow
         _readerAiCancellation?.Cancel();
         _readerAiCancellation?.Dispose();
         _readerAiCancellation = null;
+        if (_readerEpubPreparationSession is { } epubSession)
+        {
+            _readerEpubPreparationSession = null;
+            _ = epubSession.DisposeAsync().AsTask();
+        }
         ReleaseReaderHosts();
         // Restore a clean shelf before revealing it. Selection may remain, but
         // details and their cover reading scrim require a fresh single click.
@@ -241,12 +272,15 @@ public partial class MainWindow
         StopReaderFootnoteHoverPoll();
         _readerFootnoteHoverSequence++;
         HideReaderFootnotePopup();
+        ClearReaderFootnoteMediaCache();
         HideReaderAnnotationHoverPopup();
         _readerBookmarkIndicatorSequence++;
         ReaderBookmarkCornerMarker.IsVisible = false;
+        ResetReaderPageTabs();
         _readerActiveSyncedMarker = null;
         _readerSyncedMarkerScrollOrigin = 0;
         _readerSyncedMarkerScrollArmed = false;
+        ResetDesktopSyncedPositionTracking();
         ReaderTocCompactPanel.IsVisible = false;
         _readerSliderDragging = false;
         _readerSliderPreviewVisible = false;
@@ -261,7 +295,7 @@ public partial class MainWindow
         ReaderHeaderBar.IsVisible = true;
         ReaderContentPanel.RowDefinitions[2].Height = new GridLength(42);
         ReaderFooterBar.IsVisible = true;
-        _readerBookReadingStats = null;
+        _readerWords = null;
         ReaderTransitionCover.Opacity = 0;
         _readerAssistantVisibleBeforeZen = false;
         _readerIsPdf = false;
@@ -311,6 +345,10 @@ public partial class MainWindow
 
     private void ReleaseReaderHosts()
     {
+        _readerMangaSliderTimer?.Stop();
+        SetReaderMangaHost(null);
+        SetReaderAutoScrollHost(null);
+        CancelMangaProgressDrag();
         var activeHost = _readerActiveHost;
         var preloadHost = _readerPreloadHost;
         _readerActiveHost = null;
@@ -328,6 +366,8 @@ public partial class MainWindow
         ReleaseReaderHost(activeHost, ReaderActiveHostSlot);
         if (!ReferenceEquals(activeHost, preloadHost))
             ReleaseReaderHost(preloadHost, ReaderPreloadHostSlot);
+        if (activeHost is NativeReaderHost || preloadHost is NativeReaderHost)
+            NativeReaderHost.TrimSharedReaderCaches(clearAll: _appSettings.ReaderCacheMode == ReaderCacheMode.Compact);
     }
 
     private void ReleaseReaderHost(IReaderHost? host, ContentControl slot)
@@ -352,9 +392,15 @@ public partial class MainWindow
         catch { }
     }
 
-    private async Task SaveReaderProgressAsync(CancellationToken cancellationToken)
+    private async Task SaveReaderProgressAsync(
+        CancellationToken cancellationToken,
+        bool isUserNavigation = true)
     {
         if (_readerBookCard is null || _readerBookFile is null) return;
+        if (isUserNavigation)
+            _readerSuppressProgressSaveAfterRemoteReset = false;
+        else if (_readerSuppressProgressSaveAfterRemoteReset)
+            return;
 
         if (_readerIsPdf)
         {
@@ -381,6 +427,10 @@ public partial class MainWindow
         TryApplyLinuxReaderTextFallbackState();
 
         var nativeReader = CurrentReaderHost as IReaderPositionHost;
+        // A live webtoon can already be painting the next or previous chapter
+        // while its chapter-local position still belongs to the outgoing one.
+        if (nativeReader is NativeReaderHost { SeamlessWebtoonChapters: true } webtoon
+            && (webtoon.IsContinuousScrollHandoffPending || !webtoon.IsReadingPositionInLoadedChapter)) return;
         var contentPosition = nativeReader?.CaptureContentPosition();
         if (nativeReader is not null && (contentPosition is null
             || nativeReader.Source is not { IsFile: true } source

@@ -1,30 +1,23 @@
 import SwiftUI
+import UIKit
 
 struct NativeReaderAdvancedTypography: View {
     @ObservedObject var store: NativeStore
+    let isPdf: Bool
+    let isManga: Bool
     let fontOptions: [ReaderFontOption]
+    @Binding var paper: Int
     let close: () -> Void
-
     @State private var latinFontPicker = false
-    @State private var loadedOptions: [ReaderFontOption] = []
 
-    private var effectiveOptions: [ReaderFontOption] {
-        loadedOptions.isEmpty ? fontOptions : loadedOptions
-    }
-
-    private var currentLatinFontName: String {
+    private var original: Bool { store.preferences.readerTypographyMode == 1 }
+    private var latinFontName: String {
         let key = store.preferences.readerLatinFontFamily
-        if key.isEmpty || key == "auto" { return L("跟随正文") }
-        if let option = effectiveOptions.first(where: { $0.kind == "latin" && $0.key == key }) {
-            return option.name
-        }
-        if key.hasPrefix("system:") {
-            return String(key.dropFirst("system:".count))
-        }
-        return L("跟随正文")
+        if let option = fontOptions.first(where: { $0.kind == "latin" && $0.key == key }) { return option.name }
+        return key.hasPrefix("system:") ? String(key.dropFirst("system:".count)) : L("跟随正文")
     }
 
-    private func preference<Value>(_ key: WritableKeyPath<MobilePreferences, Value>) -> Binding<Value> {
+    func preference<Value>(_ key: WritableKeyPath<MobilePreferences, Value>) -> Binding<Value> {
         Binding(get: { store.preferences[keyPath: key] }, set: { newValue in
             var value = store.preferences
             value[keyPath: key] = newValue
@@ -32,152 +25,171 @@ struct NativeReaderAdvancedTypography: View {
         })
     }
 
+    // Selecting the same value as the preset still pins it. Only the explicit
+    // follow choice clears that field; the bridge resolves its effective value.
+    private func spacing(_ metric: WritableKeyPath<MobilePreferences, Double>,
+                         manual: WritableKeyPath<MobilePreferences, Bool>) -> Binding<Double> {
+        Binding(get: {
+            store.preferences[keyPath: manual] ? store.preferences[keyPath: metric] : -1
+        }, set: { choice in
+            var value = store.preferences
+            value[keyPath: manual] = choice >= 0
+            if choice >= 0 { value[keyPath: metric] = choice }
+            store.setPreferences(value)
+        })
+    }
+
+    // Keep the legacy booleans meaningful; automatic mode is a separate choice.
+    private func automatic(_ key: WritableKeyPath<MobilePreferences, Bool>,
+                           _ follows: WritableKeyPath<MobilePreferences, Bool?>) -> Binding<Int> {
+        Binding(get: {
+            if store.preferences[keyPath: key] { return 1 }
+            return store.preferences[keyPath: follows] == false ? 0 : -1
+        }, set: { mode in
+            var value = store.preferences
+            value[keyPath: key] = mode == 1
+            value[keyPath: follows] = mode == -1
+            if key == \.readerVerticalWriting && mode == 1 { value.readerFlowMode = 1 }
+            store.setPreferences(value)
+        })
+    }
+
     var body: some View {
         NavigationView {
             List {
-                Section(header: sectionHeader(L("西文与英文"))) {
-                    Button { latinFontPicker = true } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(L("英文字体"))
-                                    .font(NativeTheme.font(15))
-                                Text(L("为英文正文及混排字母单独指定西文字体"))
-                                    .font(NativeTheme.font(11, relativeTo: .caption2))
-                                    .foregroundStyle(NativeTheme.muted)
-                            }
-                            Spacer(minLength: 8)
-                            Text(currentLatinFontName)
-                                .font(NativeTheme.font(13))
-                                .foregroundStyle(NativeTheme.secondary)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(NativeTheme.muted)
-                        }
-                        .frame(minHeight: 48)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("typography.latinFontFamily")
-
-                    optionRow(
-                        title: L("对齐方式"),
-                        detail: L("长篇英文在窄屏上选择左对齐可避免词距过松")
-                    ) {
-                        Picker(L("对齐方式"), selection: preference(\.readerAlignLeft)) {
-                            Text(L("两端")).tag(false)
-                            Text(L("左对齐")).tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        .accessibilityIdentifier("typography.alignment")
-                    }
-
-                    optionRow(
-                        title: L("英文断词"),
-                        detail: L("按英文音节自动连字符换行，减少行尾留白")
-                    ) {
-                        Picker(L("英文断词"), selection: preference(\.readerHyphenation)) {
-                            Text(L("关")).tag(false)
-                            Text(L("开")).tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        .accessibilityIdentifier("typography.hyphenation")
-                    }
-                }
-
-                Section(header: sectionHeader(L("混排与分页"))) {
-                    optionRow(
-                        title: L("中西间距"),
-                        detail: L("在汉字与英文或数字之间自动留出呼吸空隙")
-                    ) {
-                        Picker(L("中西间距"), selection: preference(\.readerCjkLatinSpacing)) {
-                            Text(L("关")).tag(false)
-                            Text(L("开")).tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        .accessibilityIdentifier("typography.cjkLatinSpacing")
-                    }
-
-                    optionRow(
-                        title: L("孤行保护"),
-                        detail: L("避免段首或段尾单行孤悬在页面边缘")
-                    ) {
-                        Picker(L("孤行保护"), selection: preference(\.readerAvoidWidowsAndOrphans)) {
-                            Text(L("关")).tag(false)
-                            Text(L("开")).tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        .accessibilityIdentifier("typography.widowsOrphans")
-                    }
-                }
-
-                Section(header: sectionHeader(L("省电与续航"))) {
-                    optionRow(
-                        title: L("省电模式"),
-                        detail: L("关闭翻页动画与后台全书算页，减少写盘并启用 OLED 纯黑省电")
-                    ) {
-                        Picker(L("省电模式"), selection: preference(\.readerPowerSavingMode)) {
-                            Text(L("关")).tag(0)
-                            Text(L("跟随")).tag(1)
-                            Text(L("开")).tag(2)
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        .accessibilityIdentifier("typography.powerSaving")
-                    }
-                }
+                if isPdf { pdfOptions }
+                else if isManga { mangaOptions }
+                else { proseOptions }
+                displayOptions
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
             .accessibilityIdentifier("advancedTypography.list")
             .navigationTitle(L("高级排版"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L("完成"), action: close)
-                        .accessibilityIdentifier("advancedTypography.done")
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("完成"), action: close).accessibilityIdentifier("advancedTypography.done")
                 }
             }
         }
         .navigationViewStyle(.stack)
-        .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(NativeTheme.ink)
-        .sheet(isPresented: $latinFontPicker, onDismiss: { Task { await refreshFonts() } }) {
+        .font(NativeTheme.font()).foregroundStyle(NativeTheme.ink).tint(Color(uiColor: .systemBlue))
+        .sheet(isPresented: $latinFontPicker) {
             NativeReaderLatinFontPicker(store: store, close: { latinFontPicker = false })
         }
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(NativeTheme.font(12, relativeTo: .caption))
-            .foregroundStyle(NativeTheme.muted)
-    }
-
-    private func optionRow<Control: View>(
-        title: String,
-        detail: String,
-        @ViewBuilder control: () -> Control
-    ) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(NativeTheme.font(15))
-                Text(detail)
-                    .font(NativeTheme.font(11, relativeTo: .caption2))
-                    .foregroundStyle(NativeTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder private var proseOptions: some View {
+        Section(header: Text(L("段落与间距"))) {
+            row(L("排版模式")) {
+                Picker(L("排版模式"), selection: preference(\.readerTypographyMode)) {
+                    Text(L("智能")).tag(0); Text(L("原书")).tag(1)
+                }.accessibilityIdentifier("typography.mode")
             }
-            Spacer(minLength: 8)
-            control()
+            row(L("行距")) {
+                Picker(L("行距"), selection: spacing(\.readerLineHeight, manual: \.readerLineHeightManual)) {
+                    Text(L("跟随排版")).tag(-1.0)
+                    Text(L("紧凑")).tag(1.5); Text(L("标准")).tag(1.75); Text(L("宽松")).tag(2.1)
+                }.accessibilityIdentifier("typography.lineHeight")
+            }
+            row(L("段间距")) {
+                Picker(L("段间距"), selection: spacing(\.readerParagraphSpacing, manual: \.readerParagraphSpacingManual)) {
+                    Text(L("跟随排版")).tag(-1.0)
+                    Text(L("紧凑")).tag(0.0); Text(L("标准")).tag(0.5); Text(L("宽松")).tag(1.0)
+                }.disabled(original).accessibilityIdentifier("typography.paragraphSpacing")
+            }
+            row(L("页边距")) {
+                Picker(L("页边距"), selection: spacing(\.readerBodyPadding, manual: \.readerBodyPaddingManual)) {
+                    Text(L("跟随排版")).tag(-1.0)
+                    Text(L("窄")).tag(16.0); Text(L("标准")).tag(24.0); Text(L("宽")).tag(36.0)
+                }.accessibilityIdentifier("typography.bodyPadding")
+            }
+            row(L("首行缩进")) {
+                Picker(L("首行缩进"), selection: automatic(\.readerParagraphIndent, \.readerAutomaticIndent)) {
+                    Text(L("自动")).tag(-1); Text(L("关")).tag(0); Text(L("开")).tag(1)
+                }.disabled(original).accessibilityIdentifier("typography.indent")
+            }
+            row(L("对齐方式")) {
+                Picker(L("对齐方式"), selection: preference(\.readerAlignLeft)) {
+                    Text(L("两端")).tag(false); Text(L("左对齐")).tag(true)
+                }.disabled(original).accessibilityIdentifier("typography.alignment")
+            }
         }
-        .padding(.vertical, 4)
+        Section(header: Text(L("混排与分页"))) {
+            Button { latinFontPicker = true } label: {
+                HStack {
+                    Text(L("英文字体"))
+                    Spacer()
+                    Text(latinFontName).foregroundStyle(NativeTheme.secondary).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(NativeTheme.secondary)
+                }.frame(minHeight: 36).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("typography.latinFontFamily")
+            toggle(L("英文断词"), \.readerHyphenation, "hyphenation")
+            toggle(L("中西间距"), \.readerCjkLatinSpacing, "cjkLatinSpacing")
+            toggle(L("孤行保护"), \.readerAvoidWidowsAndOrphans, "widowsOrphans")
+        }
     }
 
-    private func refreshFonts() async {
-        if let list: ReaderFontList = try? await store.request("reader.fonts") {
-            loadedOptions = list.fonts
+    private var pdfOptions: some View {
+        Section(header: Text(L("显示设置"))) {
+            row(L("缩放")) {
+                Picker(L("缩放"), selection: preference(\.pdfZoom)) {
+                    Text(L("1 倍")).tag(1.0); Text(L("1.5 倍")).tag(1.5)
+                    Text(L("2 倍")).tag(2.0); Text(L("3 倍")).tag(3.0)
+                }.accessibilityIdentifier("typography.pdfZoom")
+            }
         }
+    }
+
+    private var mangaOptions: some View {
+        Section(header: Text(L("显示设置"))) {
+            mangaDisplaySettings
+        }
+    }
+
+    private var displayOptions: some View {
+        Section(header: Text(L("阅读与外观"))) {
+            if isPdf || isManga {
+                row(L("纸张")) {
+                    Picker(L("纸张"), selection: $paper) {
+                        Text(L("跟随")).tag(-1); Text(L("白")).tag(0); Text(L("米")).tag(1)
+                        Text(L("绿")).tag(2); Text(L("黑")).tag(5)
+                    }.accessibilityIdentifier("typography.paper")
+                }
+                row(L("翻页动画")) {
+                    NativePageAnimationPicker(selection: preference(\.readerPageAnimation))
+                }
+            }
+            if !isManga {
+                row(L("底部进度")) {
+                    Picker(L("底部进度"), selection: preference(\.readerProgressDisplay)) {
+                        Text(L("关")).tag(4); Text(L("页码")).tag(0); Text(L("章节")).tag(1); Text(L("剩余时间")).tag(3)
+                    }.accessibilityIdentifier("typography.progressDisplay")
+                }
+            }
+            if !isPdf && !isManga {
+                row(L("页边贴")) {
+                    Picker(L("页边贴"), selection: preference(\.readerPageTabMode)) {
+                        Text(L("智能")).tag(0); Text(L("展开")).tag(1); Text(L("色条")).tag(2); Text(L("隐藏")).tag(3)
+                    }.accessibilityIdentifier("typography.pageTabs")
+                }
+            }
+            row(L("省电模式")) {
+                Picker(L("省电模式"), selection: preference(\.readerPowerSavingMode)) {
+                    Text(L("关")).tag(0); Text(L("跟随")).tag(1); Text(L("开")).tag(2)
+                }.accessibilityIdentifier("typography.powerSaving")
+            }
+        }
+    }
+
+    func row<Content: View>(_ title: String, @ViewBuilder controls: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(NativeTheme.font(14, relativeTo: .subheadline))
+            controls().pickerStyle(.segmented).labelsHidden()
+        }.padding(.vertical, 4)
+    }
+
+    func toggle(_ title: String, _ key: WritableKeyPath<MobilePreferences, Bool>, _ identifier: String) -> some View {
+        settingToggle(title, identifier: "typography.\(identifier)", isOn: preference(key))
     }
 }

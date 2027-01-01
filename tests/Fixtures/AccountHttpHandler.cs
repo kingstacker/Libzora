@@ -8,6 +8,7 @@ namespace Libzora.TestFixtures;
 /// <summary>A deterministic account reply fixture for exercising UI controls.</summary>
 public sealed class AccountHttpHandler : HttpMessageHandler
 {
+    public const string TestUsername = "offline_fixture_reader";
     public const string TestPassword = "fictional-ui-password";
     private readonly Dictionary<AccountRegion, FixtureSession> _sessions = new()
     { [AccountRegion.China] = new(), [AccountRegion.International] = new() };
@@ -15,23 +16,31 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     public int CredentialRequests { get; private set; }
     public int ConfirmRequests { get; private set; }
     public int ResendRequests { get; private set; }
-    public const string RegistrationCode = "12345678";
+    public const string RegistrationCode = "123456";
+    public string? LastRequestLanguage { get; private set; }
     public string? NextRegistrationError { get; set; }
     public bool ReturnLegacyRegistrationSession { get; set; }
+    public Guid? LastReplacedRegistrationId { get; private set; }
     public string? LastRegistrationAction { get; private set; }
     public string? LastRegistrationHost { get; private set; }
     public Func<AccountSessionResponse, AccountSessionResponse>? TransformRegistrationSession { get; set; }
     public int RequestCount { get; private set; }
+    public int AuthenticatedReads { get; private set; }
     public bool Revoked { get; private set; }
     public AccountRegion LastRequestRegion { get; private set; }
     public IReadOnlyDictionary<string, string>? LastFeedbackFields { get; private set; }
     public int LastFeedbackImageCount { get; private set; }
     public string? LastFeedbackLog { get; private set; }
     public bool FailNextFeedback { get; set; }
+    public int OfficialCloudRequests { get; private set; }
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? OfficialCloudReply { get; set; }
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? RetentionExportReply { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         RequestCount++;
+        if (request.Method == HttpMethod.Get && request.Headers.Authorization is not null) AuthenticatedReads++;
+        LastRequestLanguage = request.Headers.AcceptLanguage.FirstOrDefault()?.Value;
         var region = request.Headers.GetValues("X-Libzora-Region").Single() == "international" ? AccountRegion.International : AccountRegion.China;
         LastRequestRegion = region;
         var session = _sessions[region];
@@ -78,6 +87,20 @@ public sealed class AccountHttpHandler : HttpMessageHandler
             };
         }
         var path = request.RequestUri.AbsolutePath;
+        if (RetentionExportReply is { } retained && path is ("/api/cloud-sync/retention/export" or "/api/cloud-sync/objects"))
+        {
+            if (request.Headers.Authorization?.Parameter != session.Token || session.Revoked)
+                return new(HttpStatusCode.Unauthorized);
+            return await retained(request, token);
+        }
+        if (path == "/api/cloud-sync/status")
+        {
+            OfficialCloudRequests++;
+            if (request.Headers.Authorization?.Parameter != session.Token || session.Revoked)
+                return new(HttpStatusCode.Unauthorized);
+            if (OfficialCloudReply is { } reply) return await reply(request, token);
+            return new(HttpStatusCode.NotFound);
+        }
         if (path is "/api/accounts/register/confirm" or "/api/accounts/register/resend")
         {
             LastRegistrationAction = path;
@@ -114,6 +137,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
                 return new(HttpStatusCode.Unauthorized);
             if (action == "register")
             {
+                LastReplacedRegistrationId = credentials.ReplacesRegistrationId;
                 LastRegistrationAction = path;
                 LastRegistrationHost = request.RequestUri.Host;
                 if (NextRegistrationError is { } error) { NextRegistrationError = null; return RegistrationError(error); }
@@ -139,7 +163,8 @@ public sealed class AccountHttpHandler : HttpMessageHandler
 
     private static HttpResponseMessage RegistrationError(string code)
     {
-        var response = new HttpResponseMessage(HttpStatusCode.BadRequest);
+        var response = new HttpResponseMessage(code is "beta_capacity_reached" or "beta_invitation_required" or "registration_not_allowed"
+            ? HttpStatusCode.Forbidden : HttpStatusCode.BadRequest);
         response.Headers.Add("X-Libzora-Error", code);
         return response;
     }
@@ -148,7 +173,7 @@ public sealed class AccountHttpHandler : HttpMessageHandler
     {
         public AccountRegistrationPending? Pending { get; set; }
         public string? PendingEmail { get; set; }
-        public AccountUser User { get; set; } = new(Guid.NewGuid(), "test_reader");
+        public AccountUser User { get; set; } = new(Guid.NewGuid(), TestUsername);
         public string Token { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         public bool Revoked { get; set; }
     }

@@ -149,9 +149,9 @@ public sealed partial class S3SyncIntegrationTests
         await using var connection = new SqliteConnection($"Data Source={a.Paths.Database}");
         await connection.OpenAsync();
         await using var transaction = connection.BeginTransaction();
-        var capture = typeof(S3SyncService).GetMethod("CaptureDatabaseSnapshotAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var snapshot = await (Task<S3SyncSnapshot>)capture.Invoke(null,
-            [connection, transaction, a.Id, Array.Empty<S3SyncTombstone>(), CancellationToken.None, DateTimeOffset.UtcNow])!;
+        var capture = typeof(S3SyncService).GetMethod("CaptureDatabaseSnapshotAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var snapshot = await (Task<S3SyncSnapshot>)capture.Invoke(a.Service,
+            [connection, transaction, a.Id, Array.Empty<S3SyncTombstone>(), CancellationToken.None, DateTimeOffset.UtcNow, null])!;
         Assert.Single(snapshot.Annotations);
         Assert.Equal(book.BookId, Assert.Single(snapshot.ReadingMaterialBooks).Id);
     }
@@ -272,6 +272,7 @@ public sealed partial class S3SyncIntegrationTests
             ChapterPath = "chapter.xhtml", SelectedText = "quote"
         });
         await a.Library.DeleteAsync(book.BookId);
+        await a.Library.PurgeTrashItemAsync(Assert.Single(await a.Library.GetTrashItemsAsync()).Id);
         await a.SyncAsync();
         var key = Assert.Single(bucket.Objects.Keys, k => k.Contains("/objects/", StringComparison.Ordinal));
         Assert.True(bucket.Objects.TryRemove(key, out var blob));

@@ -126,9 +126,10 @@ public sealed class TtsStartupBufferTests
         await Task.Delay(100);
         Assert.Equal(calls, fixture.Engine.TotalCalls);
         Assert.Empty(fixture.Player.Played);
+        // Call counters also include canceled startup attempts. Wait for live
+        // requests from this resume, not a particular historical call count.
         fixture.Service.PauseOrResume();
-        await fixture.Engine.WaitForCalls(0, 2);
-        await fixture.Engine.WaitForCalls(1, 2);
+        await Wait(() => fixture.Engine.HasPending(0) && fixture.Engine.HasPending(1));
         fixture.Engine.Complete(0);
         fixture.Engine.Complete(1);
         await fixture.Player.WaitForPlay(1);
@@ -405,6 +406,8 @@ public sealed class TtsStartupBufferTests
             return TtsResult.Success(path);
         }
         public int Calls(int i) => _calls.GetValueOrDefault(i);
+        public bool HasPending(int i) => _pending.TryGetValue(i, out var entries)
+            && entries.Any(entry => !entry.Done.Task.IsCompleted);
         public bool IsCompleted(int i) => _completed.GetValueOrDefault(i);
         public Task WaitForCalls(int i, int count) => Wait(() => Calls(i) >= count);
         public void Complete(int i) => Finish(i, true);

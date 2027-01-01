@@ -29,4 +29,11 @@ public sealed record AppServices(
     IPdfDocumentFactory? PdfDocumentFactory = null,
     ISyncService? SyncService = null,
     SyncProviderRegistry? SyncProviders = null,
-    IMcpProcessHost? McpProcessHost = null);
+    IMcpProcessHost? McpProcessHost = null,
+    Func<ISystemTrayTheme?>? CreateSystemTrayTheme = null,
+    IAppleSignInProvider? AppleSignInProvider = null,
+    string? OfficialCloudQaCacheRoot = null,
+    string? OfficialCloudCacheRoot = null,
+    bool UseOfficialCloudSandbox = false,
+    ILocalFileChangeStampSource? LocalFileChangeStamps = null,
+    Func<ITtsMediaControls>? CreateTtsMediaControls = null);

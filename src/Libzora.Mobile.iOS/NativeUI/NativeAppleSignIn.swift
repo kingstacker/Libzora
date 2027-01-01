@@ -1,9 +1,54 @@
 import AuthenticationServices
 import CryptoKit
 import Security
+import SwiftUI
 import UIKit
 
+/// Custom presentation only; the action still starts Apple's native authorization.
+/// AccountAppleLogo uses unmodified Apple artwork with its original padding.
+struct NativeAppleSignInButton: View {
+    let registerMode: Bool
+    let colorScheme: ColorScheme
+    var cornerRadius: CGFloat = 26
+    var action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.nativeUiFont) private var uiFont
+
+    private var title: String { registerMode ? L("通过 Apple 注册") : L("通过 Apple 登录") }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 2) {
+                Image("AccountAppleLogo")
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    // The supplied artwork is 24 × 44, including built-in padding.
+                    .frame(width: 52 * 24 / 44, height: 52)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(NativeAccountActionTypography.font(useSystem: uiFont == 1))
+                    .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(colorScheme == .dark ? Color.black : Color.white,
+                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(NativeAccountPressStyle())
+        .opacity(isEnabled ? 1 : 0.45)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("account.apple.signin")
+    }
+}
+
 struct NativeAppleSignInCredential {
+    /// Device-only identifier for Apple's credential-state checks; never sent to an account server.
+    let userIdentifier: String
     let identityToken: String
     let authorizationCode: String?
     let nonce: String
@@ -13,7 +58,9 @@ struct NativeAppleSignInCredential {
     var bridgeArguments: [String: Any] {
         var args: [String: Any] = [
             "identityToken": identityToken,
-            "nonce": nonce
+            "nonce": nonce,
+            // Same-process completion event only; the managed request DTO excludes this field.
+            "appleUserIdentifier": userIdentifier
         ]
         if let authorizationCode, !authorizationCode.isEmpty {
             args["authorizationCode"] = authorizationCode
@@ -38,14 +85,28 @@ final class NativeAppleSignInCoordinator: NSObject, ASAuthorizationControllerDel
     private var rawNonce = ""
     private var activeController: ASAuthorizationController?
 
-    static func authorize(in window: UIWindow?) async throws -> NativeAppleSignInCredential? {
-        let coordinator = NativeAppleSignInCoordinator()
-        return try await coordinator.run(in: window)
+    static var available: Bool {
+#if LIBZORA_ENABLE_APPLE_SIGNIN && !targetEnvironment(simulator)
+        // Device builds also verify the signed entitlement after codesign.
+        return Bundle.main.bundleIdentifier == "com.kingstacker.libzora"
+#else
+        return false
+#endif
     }
 
-    private func run(in window: UIWindow?) async throws -> NativeAppleSignInCredential? {
+    static func authorize(_ action: String, store: NativeStore, arguments: [String: Any]) async throws -> NativeAppleSignInCredential? {
+        guard available else { throw NativeFailure(message: L("Apple 登录失败，请重试。")) }
+        struct Challenge: Decodable { let nonce: String; let expiresAt: String }
+        var args = arguments
+        args["action"] = action
+        let challenge: Challenge = try await store.request("settings.account.apple.challenge", args)
+        try Task.checkCancellation()
+        let coordinator = NativeAppleSignInCoordinator()
+        return try await coordinator.run(in: store.navigationWindow, nonce: challenge.nonce)
+    }
+
+    private func run(in window: UIWindow?, nonce: String) async throws -> NativeAppleSignInCredential? {
         anchorWindow = window
-        let nonce = Self.generateNonce()
         rawNonce = nonce
 
         let request = ASAuthorizationAppleIDProvider().createRequest()
@@ -96,6 +157,7 @@ final class NativeAppleSignInCoordinator: NSObject, ASAuthorizationControllerDel
                 return text.isEmpty ? nil : text
             }
             let credential = NativeAppleSignInCredential(
+                userIdentifier: appleID.user,
                 identityToken: identityToken,
                 authorizationCode: authCode,
                 nonce: rawNonce,
@@ -124,16 +186,6 @@ final class NativeAppleSignInCoordinator: NSObject, ASAuthorizationControllerDel
         guard let continuation else { return }
         self.continuation = nil
         continuation.resume(with: result)
-    }
-
-    private static func generateNonce(length: Int = 32) -> String {
-        let charset = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
-        var bytes = [UInt8](repeating: 0, count: length)
-        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        if status != errSecSuccess {
-            return UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        }
-        return String(bytes.map { charset[Int($0) % charset.count] })
     }
 
     private static func sha256Hex(_ input: String) -> String {

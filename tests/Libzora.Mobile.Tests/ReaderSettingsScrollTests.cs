@@ -69,8 +69,8 @@ public sealed class ReaderSettingsScrollTests(MobileUiSession session)
             var nativeSwitch = window.GetVisualDescendants().OfType<TestSwitch>().Single();
             var before = nativeSegment.TranslatePoint(default, window)!.Value.Y;
             scroll.Offset = new Vector(0, 50);
-            await WaitUntil(() => nativeSegment.Updates > 0 && nativeSlider.Updates > 0 && nativeSwitch.Updates > 0);
-            Assert.True(nativeSegment.TranslatePoint(default, window)!.Value.Y < before);
+            await WaitUntil(() => nativeSegment.Updates > 0 && nativeSlider.Updates > 0 && nativeSwitch.Updates > 0
+                && nativeSegment.TranslatePoint(default, window)!.Value.Y < before);
         }
         finally
         {

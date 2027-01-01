@@ -17,7 +17,7 @@ final class WidgetHomeScreenTests: XCTestCase {
         home.swipeLeft()
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         print("WIDGET_PAGE: \(home.pageIndicators.firstMatch.value ?? "unknown")")
-        XCTAssertTrue(element(containing: "阅读之树", in: home).waitForExistence(timeout: 20), home.debugDescription)
+        XCTAssertTrue(element(containing: "阅读伙伴", in: home).waitForExistence(timeout: 20), home.debugDescription)
         let hasContinueBooks = element(containing: "继续阅读", in: home).exists
         let hasEmptyShelf = element(containing: "书架还空着", in: home).exists
         XCTAssertTrue(hasContinueBooks || hasEmptyShelf, "Continue widget must show either books or its empty shelf state: \(home.debugDescription)")
@@ -28,7 +28,7 @@ final class WidgetHomeScreenTests: XCTestCase {
 
         home.swipeLeft()
         RunLoop.current.run(until: Date().addingTimeInterval(3))
-        XCTAssertTrue(element(containing: "阅读之树", in: home).waitForExistence(timeout: 15), home.debugDescription)
+        XCTAssertTrue(element(containing: "阅读伙伴", in: home).waitForExistence(timeout: 15), home.debugDescription)
         XCTAssertTrue(element(containing: "阅读数据", in: home).exists, home.debugDescription)
         XCTAssertTrue(element(containing: "累计阅读", in: home).exists, home.debugDescription)
         capture("小组件-中号树与大号数据")
@@ -93,10 +93,7 @@ final class WidgetHomeScreenTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.排版"].waitForExistence(timeout: 10))
         app.buttons["reader.排版"].tap()
         let flow = app.segmentedControls["typography.flowMode"]
-        for _ in 0..<10 {
-            if flow.exists && flow.isHittable { break }
-            app.scrollViews["typography.scroll"].swipeUp()
-        }
+        XCTAssertTrue(flow.waitForExistence(timeout: 10))
         XCTAssertTrue(flow.exists && flow.isHittable)
         let originalMode = flow.buttons["翻页"].isSelected ? "翻页" : "滚动"
         flow.buttons["滚动"].tap()
@@ -115,14 +112,87 @@ final class WidgetHomeScreenTests: XCTestCase {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         XCTAssertTrue(app.buttons["reader.排版"].waitForExistence(timeout: 10))
         app.buttons["reader.排版"].tap()
-        for _ in 0..<10 {
-            if flow.exists && flow.isHittable { break }
-            app.scrollViews["typography.scroll"].swipeUp()
-        }
+        XCTAssertTrue(flow.waitForExistence(timeout: 10))
         flow.buttons[originalMode].tap()
         XCTAssertTrue(flow.buttons[originalMode].isSelected)
         app.buttons["typography.done"].tap()
         app.terminate()
+    }
+
+    /// Use the isolated scroll fixture with --with-page-tabs on a portrait iPhone.
+    func testPersistentPageTabsScrollJumpAndEdit() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone rail geometry") }
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.kingstacker.libzora.readerscrollcheck")
+        app.launchArguments = ["--libzora-disable-restore"]
+        app.launch()
+        defer { app.terminate() }
+        let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.' AND label CONTAINS '双向跨章'")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 40))
+        book.tap()
+        let first = app.staticTexts["第一章"]
+        XCTAssertTrue(first.waitForExistence(timeout: 40))
+        func tab(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'reader.pageTab.' AND label == %@", name)).firstMatch
+        }
+        let start = tab("贴01"), end = tab("贴18")
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        let window = app.windows.firstMatch
+        let x = start.frame.midX - window.frame.minX
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let position = app.staticTexts["reader.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        // Wait for smart mode to retract. Start on the strip, then in the small
+        // inset just inside the reading margin. Neither drag may go to the book.
+        XCTAssertTrue(waitUntil { start.identifier == "reader.pageTab.expand" })
+        let toolbar = app.otherElements["reader.topToolbar"]
+        let center = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
+        XCTAssertEqual(start.identifier, "reader.pageTab.expand", "Showing the toolbar must not expand the rail")
+        center.tap()
+        XCTAssertTrue(toolbar.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(start.identifier, "reader.pageTab.expand")
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        let initialPosition = position.label
+        let targetY = tab("贴05").frame.midY - window.frame.minY
+        for inset: CGFloat in [3, 26] {
+            let from = origin.withOffset(CGVector(dx: window.frame.width - inset, dy: targetY))
+            from.press(forDuration: 0.04, thenDragTo: from.withOffset(CGVector(dx: -165, dy: 0)),
+                       withVelocity: .fast, thenHoldForDuration: 0)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+            XCTAssertTrue(first.exists && position.exists)
+            XCTAssertEqual(position.label, initialPosition, "An edge drag must not turn pages or follow the tab.")
+            XCTAssertFalse(app.textFields["reader.pageTab.title"].exists)
+        }
+        for _ in 0..<5 where !end.exists || !end.isHittable {
+            origin.withOffset(CGVector(dx: x, dy: window.frame.height * 0.76))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: x, dy: window.frame.height * 0.26)))
+        }
+        XCTAssertTrue(end.exists && end.isHittable)
+        XCTAssertTrue(first.exists, "Sliding the rail must not move the reader")
+        XCTAssertEqual(end.identifier, "reader.pageTab.expand", "Scrolling must not expand the rail")
+        end.tap()
+        XCTAssertTrue(waitUntil { end.identifier == "reader.pageTab.jump" })
+        XCTAssertTrue(first.exists, "The first tap only reveals the titles")
+        XCTAssertEqual(position.label, initialPosition)
+        end.tap()
+        XCTAssertTrue(app.staticTexts["第二章"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["reader.pageTab.title"].exists)
+        XCTAssertTrue(end.isHittable, "A cross-chapter jump must retain the rail scroll position")
+        end.press(forDuration: 0.7)
+        let title = app.textFields["reader.pageTab.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "贴18")
+        capture("页边贴-编辑弹层背景满铺")
+        app.buttons["reader.pageTab.cancel"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["第二章"].exists)
+        // Gestures which start in the body still belong to the book.
+        let beforeTurn = position.label
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).press(
+            forDuration: 0.04, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.5)))
+        XCTAssertTrue(waitUntil { position.exists && position.label != beforeTurn })
     }
 
     /// Only the synthetic short chapters from prepare-reader-scroll-preview.py.

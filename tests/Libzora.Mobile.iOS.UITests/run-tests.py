@@ -62,6 +62,8 @@ def main() -> int:
         # Fish Audio is an opt-in live-service check with locally provisioned
         # Keychain credentials, not a default fixture or network dependency.
         command.append("-skip-testing:NativeFrontendUITests/NativeFishAudioTests")
+        # Offline model UI regression uses its own fishmodelpreview installation.
+        command.append("-skip-testing:NativeFrontendUITests/NativeFishAudioModelTests")
         # Media rotation uses a separate fixture bundle and must be selected
         # explicitly after prepare-reader-media-preview.py.
         command.append("-skip-testing:NativeFrontendUITests/ReaderMediaTests")
@@ -78,6 +80,8 @@ def main() -> int:
         command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsTests")
         command.append("-skip-testing:NativeFrontendUITests/NativeReadingStatsReimportTests")
         command.append("-skip-testing:NativeFrontendUITests/NativeDataSafetyUITests")
+        # Requires the isolated .nativepreview.history bundle, not the normal preview.
+        command.append("-skip-testing:NativeFrontendUITests/NativeSyncAccountProfileTests/testCloudHistoryRefreshSaveAndCancelRestore")
         # Series/glass captures require an isolated public-domain series fixture.
         command.append("-skip-testing:NativeFrontendUITests/NativeShelfPreviewTests")
         # Home-screen widgets require explicitly installed preview widgets and
@@ -90,11 +94,13 @@ def main() -> int:
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testLibraryHeaderReturnsWhenScrollingDown")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testLibraryBottomBounceDoesNotRevealHeader")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testColorfulBackgroundChangesPaletteWhileScrolling")
-        # The account scenario is selected explicitly with --only after both
-        # regional localhost servers have been started with disposable data.
+        # Legacy account visibility needs a pre-seeded root library with activeRegion 0.
+        command.append("-skip-testing:NativeFrontendUITests/NativeLegacyLibraryAccountTests")
+        # The account scenario is selected explicitly with --only after the
+        # international localhost server has been started with disposable data.
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testRegionalAccountRegistrationAndFreeSyncRestriction")
         command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testAccountMembershipDevicesAndRightsRefresh")
-        command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testTrialStaysUnclaimedUntilTheSwitchIsTurnedOn")
+        command.append("-skip-testing:NativeFrontendUITests/NativeFrontendTests/testNoTrialOfferForNewAccount")
     captures = []
     with (output / "xcodebuild.log").open("w") as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

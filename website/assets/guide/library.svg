@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#626055" opacity=".31"/>
+    </pattern>
+  </defs>
+  <path d="M0 0H640V360H0z" fill="#f2f1ec"/>
+  <path d="M25 26H615V333H25z" fill="url(#grid)"/>
+  <g fill="none" stroke="#a6a398">
+    <path d="M108 110V82h28m368 0h28v28M108 261v18h28m368 0h28v-18"/>
+    <path d="M146 291h348M163 302h314"/>
+  </g>
+  <rect x="149" y="112" width="342" height="160" rx="9" fill="#dfdcd1" stroke="#938f81" stroke-width="1.5"/>
+  <path d="M149 254h342v18H149z" fill="#cbc7b9" stroke="#938f81" stroke-width="1.3"/>
+  <g stroke="#23221e" stroke-width="1.7" stroke-linejoin="round">
+    <path d="M178 119h44v135h-44z" fill="#fbfaf6"/><path d="M222 100h56v154h-56z" fill="#bdb8a8"/>
+    <path d="M278 83h52v171h-52z" fill="#262520"/><path d="M330 105h41v149h-41z" fill="#f9f8f2"/>
+    <path d="m375 120 49-10 28 138-49 10z" fill="#8b8574"/>
+  </g>
+  <path d="M187 141h25m-25 90h25m44-98h-14m14 7h-14m14 81h-14m95-93h23m-23 99h23m38-83 28-6m-12 89 28-6" fill="none" stroke="#4f4a3c" stroke-width="1.5"/>
+  <path d="M291 118h26m-26 10h26m-26 92h26" stroke="#ddd8c9" stroke-width="1.6"/>
+  <circle cx="321" cy="302" r="4" fill="#24231f"/>
+</svg>

@@ -157,40 +157,7 @@ public partial class MainWindow
 
     private async void S3SyncNowButton_Click(object? sender, RoutedEventArgs e) => await RunS3SyncAsync(silent: false);
 
-    private async void S3DetailsButton_Click(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var summary = await _s3SyncService.GetStatusAsync(
-                _s3SyncStoredSettings.DeviceId,
-                _s3SyncStoredSettings.Settings,
-                _lifetimeCancellation.Token);
-            var lines = new List<string>
-            {
-                T("上次同步：{0}", summary.LastSyncAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? T("尚未同步")),
-                T("云端快照：{0} 本书 · {1} 个文件 · {2} 条批注",
-                    summary.SnapshotBookCount, summary.SnapshotFileCount, summary.SnapshotAnnotationCount),
-                T("已登记远端书籍：{0} 本", summary.RemoteBookCount),
-                T("待按需下载文件：{0} 个", summary.PendingFileDownloadCount),
-                T("删除墓碑：{0} 条", summary.TombstoneCount)
-            };
-            if (summary.SnapshotCreatedAt is { } created)
-                lines.Add(T("快照时间：{0}", created.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
-            if (_lastS3SyncResult is { } result)
-            {
-                lines.Add(string.Empty);
-                lines.Add(T("本次同步：新增 {0} 本，下载 {1} 个文件，应用 {2} 条批注，设置 {3} 项",
-                    result.BooksAdded, result.FilesDownloaded, result.AnnotationsApplied, result.SettingsApplied));
-                if (result.IsPartial) lines.Add(T("本次同步部分完成，稍后会自动重试。"));
-                if (!string.IsNullOrWhiteSpace(result.Warning)) lines.Add(result.Warning);
-            }
-            await ShowMessageAsync(T("同步详情"), string.Join("\n", lines));
-        }
-        catch (Exception exception)
-        {
-            await ShowMessageAsync(T("无法读取同步详情"), UiText.Localize(exception.Message));
-        }
-    }
+    private async void S3DetailsButton_Click(object? sender, RoutedEventArgs e) => await ShowSyncDetailsAsync();
 
     private void S3RemoteSettingsApplied(object? sender, EventArgs e) => _s3RemoteSettingsChanged = true;
 

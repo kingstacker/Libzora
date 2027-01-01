@@ -18,8 +18,52 @@ public sealed class ReaderAnnotation
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
-    public string DisplayQuote => string.IsNullOrWhiteSpace(SelectedText) ? UiText.Get("未命名批注") : SelectedText;
+    public ReaderAnnotation Copy() => (ReaderAnnotation)MemberwiseClone();
+
+    public string DisplayQuote => FormatDisplayQuote(SelectedText);
     public string DisplayNote => string.IsNullOrWhiteSpace(Note) ? UiText.Get("仅划线") : Note;
+
+    /// <summary>
+    /// Formats a stored quote for card/list display by trimming per-line HTML
+    /// source indentation and collapsing internal runs of tabs/spaces without
+    /// altering raw <see cref="SelectedText"/> used for body offset matching.
+    /// </summary>
+    public static string FormatDisplayQuote(string? selectedText)
+    {
+        if (string.IsNullOrWhiteSpace(selectedText))
+            return UiText.Get("未命名批注");
+
+        var lines = selectedText.ReplaceLineEndings("\n").Split('\n');
+        var formatted = new List<string>(lines.Length);
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0) continue;
+
+            var sb = new System.Text.StringBuilder(trimmed.Length);
+            var inHorizontalSpace = false;
+            foreach (var ch in trimmed)
+            {
+                if (ch is ' ' or '\t' or '\f' or '\u00A0')
+                {
+                    if (!inHorizontalSpace)
+                    {
+                        sb.Append(' ');
+                        inHorizontalSpace = true;
+                    }
+                }
+                else
+                {
+                    sb.Append(ch);
+                    inHorizontalSpace = false;
+                }
+            }
+            if (sb.Length > 0)
+                formatted.Add(sb.ToString());
+        }
+
+        return formatted.Count == 0 ? UiText.Get("未命名批注") : string.Join('\n', formatted);
+    }
 }
 
 /// <summary>
@@ -107,6 +151,12 @@ public sealed record ReaderSyncedPositionMarker(
     DateTimeOffset SyncedAt)
 {
     public ReaderContentPosition? ContentPosition { get; init; }
+    /// <summary>
+    /// Present when this device's prior reading position was further ahead
+    /// than the synced remote position, so the reader should ask the user
+    /// which position to keep before jumping.
+    /// </summary>
+    public ReaderProgressRow? PreviousLocalProgress { get; init; }
 }
 
 public sealed class ReaderBookmark
@@ -163,6 +213,13 @@ public static class ReaderFontDefaults
     }
 }
 
+public enum ReaderTypographyMode
+{
+    Smart = 0,
+    Original = 1,
+    // Value 2 was Clean. Leave it unassigned so older books fall back to Smart.
+}
+
 public sealed record ReaderLayoutSettings(
     double FontScale = ReaderLayoutDefaults.DefaultFontScale,
     double LineHeight = 1.8,
@@ -171,10 +228,13 @@ public sealed record ReaderLayoutSettings(
     string FontFamily = ReaderFontDefaults.DefaultFamily,
     int FlowMode = 1,
     bool VerticalWriting = false,
-    bool TwoPageMode = false)
+    bool TwoPageMode = false) : System.Text.Json.Serialization.IJsonOnDeserializing
 {
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? ExtensionData { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ReaderTypographyMode TypographyMode { get; init; }
 
     // Keep this as an initialized property instead of a new positional
     // constructor parameter. Older JSON settings do not contain the field;
@@ -219,6 +279,44 @@ public sealed record ReaderLayoutSettings(
     /// <summary>Right-to-left page order for manga two-page spreads and navigation.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool MangaRightToLeft { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaCoverAlone { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaSmartSpread { get; init; } = true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MangaSpreadOffset { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaFitMode { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaImageGap { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaContrast { get; init; } = 100;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaSharpness { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MangaAutoScrollSpeed { get; init; } = 40;
+
+    // v7 authenticates the serialized layout. A missing speed and an explicit
+    // reset to 40 read identically, but must retain different wire bytes.
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonPropertyName(nameof(AutoScrollSpeed))]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    private int? StoredAutoScrollSpeed { get; set; } = DefaultAutoScrollSpeed;
+
+    // Fresh layouts keep emitting the current default. For existing JSON only
+    // restore the field if the writer actually supplied it.
+    void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing() => StoredAutoScrollSpeed = null;
+
+    private const int DefaultAutoScrollSpeed = 40;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int AutoScrollSpeed
+    {
+        get => StoredAutoScrollSpeed ?? DefaultAutoScrollSpeed;
+        init => StoredAutoScrollSpeed = value;
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double MangaZoom { get; init; } = 1;
 }
 
 /// <summary>Reading direction when reading comic/manga books.</summary>
@@ -240,6 +338,15 @@ public sealed record MangaBookSettings
     public bool AutoCrop { get; init; }
     public bool BlackBackground { get; init; }
     public bool TwoPageSpread { get; init; }
+    public bool CoverAlone { get; init; }
+    public bool SmartSpread { get; init; } = true;
+    public bool SpreadOffset { get; init; }
+    public int FitMode { get; init; }
+    public int ImageGap { get; init; }
+    public int Contrast { get; init; } = 100;
+    public int Sharpness { get; init; }
+    public int AutoScrollSpeed { get; init; } = 40;
+    public double Zoom { get; init; } = 1;
     public MangaReadingDirection? LastPaginatedDirection { get; init; }
 
     public static MangaBookSettings Normalize(MangaBookSettings? settings)
@@ -257,7 +364,13 @@ public sealed record MangaBookSettings
         return settings with
         {
             Direction = direction,
-            LastPaginatedDirection = lastPaginated
+            LastPaginatedDirection = lastPaginated,
+            FitMode = settings.FitMode is 1 or 2 ? settings.FitMode : 0,
+            ImageGap = Math.Clamp(settings.ImageGap, 0, 40),
+            Contrast = Math.Clamp(settings.Contrast, 50, 150),
+            Sharpness = Math.Clamp(settings.Sharpness, 0, 100),
+            AutoScrollSpeed = Math.Clamp(settings.AutoScrollSpeed, 10, 200),
+            Zoom = double.IsFinite(settings.Zoom) ? Math.Clamp(settings.Zoom, 1, 4) : 1
         };
     }
 }
@@ -325,6 +438,9 @@ public static class ReaderLayoutDefaults
         bool useBookOverride) =>
         Normalize(useBookOverride ? bookLayout : globalLayout);
 
+    public static ReaderTypographyMode NormalizeTypographyMode(ReaderTypographyMode mode) =>
+        mode == ReaderTypographyMode.Original ? ReaderTypographyMode.Original : ReaderTypographyMode.Smart;
+
     public static ReaderLayoutSettings Normalize(ReaderLayoutSettings settings)
     {
         var fontScale = double.IsFinite(settings.FontScale)
@@ -352,8 +468,11 @@ public static class ReaderLayoutDefaults
             ? null
             : settings.LatinFontFamily.Trim();
         var verticalWriting = !settings.MangaMode && settings.VerticalWriting;
+        if (settings.AutoScrollSpeed is < 10 or > 200)
+            settings = settings with { AutoScrollSpeed = Math.Clamp(settings.AutoScrollSpeed, 10, 200) };
         return settings with
         {
+            TypographyMode = NormalizeTypographyMode(settings.TypographyMode),
             FontScale = fontScale,
             LineHeight = lineHeight,
             MaxWidth = maxWidth,

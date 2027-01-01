@@ -138,6 +138,7 @@ public partial class MainWindow
         _readerFootnotePlacementPoint = null;
         _readerFootnoteAnchorScreenPoint = null;
         HideReaderFootnotePopup();
+        ClearReaderFootnoteMediaCache();
     }
 
     private async void ReaderFootnoteHoverTimer_Tick(object? sender, EventArgs e)
@@ -285,15 +286,22 @@ public partial class MainWindow
             """;
     }
 
-    private void ShowReaderFootnotePopup(string text, Point? placementPoint = null)
+    private void ShowReaderFootnotePopup(
+        string text,
+        Point? placementPoint = null,
+        Bitmap? mediaBitmap = null,
+        double mediaScale = 1.0,
+        bool isTable = false)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        var hasText = !string.IsNullOrWhiteSpace(text);
+        if (!hasText && mediaBitmap is null)
         {
             HideReaderFootnotePopup();
             return;
         }
 
-        ReaderFootnoteText.Text = text;
+        ReaderFootnoteText.Text = hasText ? text : string.Empty;
+        ReaderFootnoteText.IsVisible = hasText;
         _readerFootnoteHoverMissCount = 0;
         ReaderFootnotePopup.IsVisible = true;
         if (placementPoint is { } point)
@@ -301,7 +309,7 @@ public partial class MainWindow
         var placementTarget = IsLinuxReaderTextFallbackActive()
             ? ReaderWebViewHost
             : CurrentReaderHost?.View as Control;
-        FitReaderFootnotePopupToView(placementTarget);
+        FitReaderFootnotePopupToView(placementTarget, mediaBitmap, mediaScale, isTable, hasText);
         if (placementTarget is { } view
             && _readerFootnotePlacementPoint is { } anchor)
         {
@@ -333,13 +341,77 @@ public partial class MainWindow
     /// its fixed 360x260 size. Size the card to the note, clamped only to the
     /// visible host so the whole note is readable in one glance.
     /// </summary>
-    private void FitReaderFootnotePopupToView(Control? view)
+    private void FitReaderFootnotePopupToView(
+        Control? view,
+        Bitmap? mediaBitmap = null,
+        double mediaScale = 1.0,
+        bool isTable = false,
+        bool hasCaption = true)
     {
         const double preferredWidth = 360;
         const double maxWidth = 420;
         const double minWidth = 220;
         const double horizontalMargin = 24;
         const double verticalMargin = 16;
+
+        if (mediaBitmap is not null)
+        {
+            var vw = view is { Bounds.Width: > 0 } ? view.Bounds.Width : 900d;
+            var vh = view is { Bounds.Height: > 0 } ? view.Bounds.Height : 700d;
+            var maxPopupWidth = Math.Clamp(vw * 0.62, 320, Math.Min(560, Math.Max(320, vw - 48)));
+            var maxPopupHeight = Math.Clamp(vh * 0.68, 220, Math.Max(220, vh - 48));
+            var captionReserve = hasCaption ? 74d : 28d;
+            var maxImageWidth = Math.Max(160, maxPopupWidth - 30);
+            var maxImageHeight = Math.Max(120, maxPopupHeight - captionReserve);
+            var logicalW = Math.Max(1d, mediaBitmap.PixelSize.Width / Math.Max(1.0, mediaScale));
+            var logicalH = Math.Max(1d, mediaBitmap.PixelSize.Height / Math.Max(1.0, mediaScale));
+
+            double imgW;
+            double imgH;
+            if (!isTable)
+            {
+                var scale = Math.Min(1.0, Math.Min(maxImageWidth / logicalW, maxImageHeight / logicalH));
+                imgW = Math.Max(1d, Math.Round(logicalW * scale));
+                imgH = Math.Max(1d, Math.Round(logicalH * scale));
+                ReaderFootnoteImage.VerticalAlignment = VerticalAlignment.Center;
+                ReaderFootnoteImage.Stretch = Stretch.Uniform;
+                ReaderFootnoteMediaBorder.BorderThickness = new Thickness(1);
+                ReaderFootnoteMediaBorder.MaxHeight = double.PositiveInfinity;
+                ReaderFootnoteMediaScroll.MaxHeight = double.PositiveInfinity;
+            }
+            else
+            {
+                var scale = Math.Min(1.0, maxImageWidth / logicalW);
+                imgW = Math.Max(1d, Math.Round(logicalW * scale));
+                imgH = Math.Max(1d, Math.Round(logicalH * scale));
+                ReaderFootnoteImage.VerticalAlignment = VerticalAlignment.Top;
+                ReaderFootnoteImage.Stretch = Stretch.Uniform;
+                ReaderFootnoteMediaBorder.BorderThickness = new Thickness(0);
+                var clipHeight = imgH > maxImageHeight ? maxImageHeight : double.PositiveInfinity;
+                ReaderFootnoteMediaBorder.MaxHeight = clipHeight;
+                ReaderFootnoteMediaScroll.MaxHeight = clipHeight;
+            }
+
+            ReaderFootnoteImage.Width = imgW;
+            ReaderFootnoteImage.Height = imgH;
+            ReaderFootnoteImage.Source = mediaBitmap;
+            ReaderFootnoteMediaBorder.IsVisible = true;
+            ReaderFootnotePopup.Width = Math.Clamp(
+                Math.Max(imgW + 30, hasCaption ? Math.Min(360, maxPopupWidth) : 220),
+                Math.Min(260, maxPopupWidth),
+                maxPopupWidth);
+            ReaderFootnotePopup.MaxHeight = maxPopupHeight;
+            ReaderFootnoteScroll.MaxHeight = Math.Max(120, maxPopupHeight - 26);
+            return;
+        }
+
+        ReaderFootnoteImage.Source = null;
+        ReaderFootnoteImage.Width = double.NaN;
+        ReaderFootnoteImage.Height = double.NaN;
+        ReaderFootnoteMediaBorder.IsVisible = false;
+        ReaderFootnoteMediaBorder.MaxHeight = double.PositiveInfinity;
+        ReaderFootnoteMediaScroll.MaxHeight = double.PositiveInfinity;
+        ReaderFootnoteText.IsVisible = true;
 
         if (view is null || view.Bounds.Width <= 0 || view.Bounds.Height <= 0)
         {
@@ -487,9 +559,17 @@ public partial class MainWindow
         // Invalidate a resolver that is still awaiting the note text. This
         // prevents a popup from reappearing after the pointer has left.
         _readerFootnoteHoverSequence++;
+        CancelReaderFootnotePreview();
         ReaderFootnoteHostPopup.IsOpen = false;
         ReaderFootnotePopup.IsVisible = false;
+        ReaderFootnoteImage.Source = null;
+        ReaderFootnoteImage.Width = double.NaN;
+        ReaderFootnoteImage.Height = double.NaN;
+        ReaderFootnoteMediaBorder.IsVisible = false;
+        ReaderFootnoteMediaBorder.MaxHeight = double.PositiveInfinity;
+        ReaderFootnoteMediaScroll.MaxHeight = double.PositiveInfinity;
         ReaderFootnoteText.Text = string.Empty;
+        ReaderFootnoteText.IsVisible = true;
         _readerFootnotePlacementPoint = null;
         _readerFootnoteHref = null;
         _readerFootnoteAnchorScreenPoint = null;

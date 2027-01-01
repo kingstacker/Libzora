@@ -47,14 +47,13 @@ public partial class ReaderPage
                 return;
             }
 
-            if (_readerHost is not NativeReaderHost host || _epubDocument is not { } document) return;
+            if (_readerHost is not NativeReaderHost host || _epubDocument is not { } document
+                || !TryResolveChapterHref(href, out var target) || !target.IsFile) return;
+            var chapter = FindEpubChapter(document, Path.GetFullPath(target.LocalPath));
+            if (chapter < 0) return;
             var generation = BeginReaderNavigation();
             var originChapter = _chapterIndex;
             _tts?.NotifyManualNavigation();
-            var target = new Uri(new Uri(document.Chapters[originChapter]), href);
-            var path = Path.GetFullPath(target.LocalPath);
-            var chapter = FindEpubChapter(document, path);
-            if (chapter < 0) return;
             target = new Uri(new Uri(document.Chapters[chapter]).AbsoluteUri + target.Fragment);
             var fragment = string.IsNullOrWhiteSpace(target.Fragment)
                 ? null
@@ -117,14 +116,15 @@ public partial class ReaderPage
     private void ShowSelection(ReaderSelection selection)
     {
         var chapterPath = CurrentChapterPath;
-        var overlaps = _annotations.Any(item => item.ChapterPath == chapterPath
-            && selection.Start < item.EndOffset && selection.End > item.StartOffset);
         _selection = selection;
         if (_usesNativeFrontend)
         {
+            _handles = (_readerHost as IReaderTouchSelectionHost)?.TouchHandles();
             NotifyNativeState();
             return;
         }
+        var overlaps = _annotations.Any(item => ChapterPathsMatch(item.ChapterPath, chapterPath)
+            && selection.Start < item.EndOffset && selection.End > item.StartOffset);
         SelectionHighlightButton.IsVisible = !overlaps;
         SelectionNoteButton.IsVisible = !overlaps;
         SelectionLayer.IsVisible = true;
@@ -133,6 +133,8 @@ public partial class ReaderPage
 
     private void HideSelectionBar()
     {
+        _selectionDrag = null;
+        _handles = null;
         _selection = null;
         SelectionLayer.IsVisible = false;
         NotifyNativeState();
@@ -226,25 +228,28 @@ public partial class ReaderPage
         }, initialText: annotation.Note, placeholder: UiText.Get("写下你的想法")), ThemeScope.RequestedThemeVariant);
     }
 
-    private async Task SaveAnnotationAsync(ReaderAnnotation annotation)
+    private Task SaveAnnotationAsync(ReaderAnnotation annotation) => SaveAnnotationBatchAsync([annotation]);
+
+    private async Task SaveAnnotationBatchAsync(ReaderAnnotation[] batch)
     {
-        using var operation = MobileDataCoordinator.TryBeginOperation();
-        if (operation is null) return;
         try
         {
-            annotation.UpdatedAt = DateTimeOffset.UtcNow;
-            await _modules.Reader.Data.SaveAnnotationAsync(annotation, _lifetime.Token);
+            using var operation = MobileDataCoordinator.TryBeginOperation()
+                ?? throw new InvalidOperationException(UiText.Get("操作失败"));
+            var now = DateTimeOffset.UtcNow;
+            foreach (var annotation in batch) annotation.UpdatedAt = now;
+            await _modules.Reader.Data.SaveAnnotationsAsync(batch, _lifetime.Token);
+            if (_disposed) return;
             ++_annotationRefreshRevision;
-            _annotations.RemoveAll(item => item.Id == annotation.Id);
-            _annotations.Add(annotation);
-            (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            var ids = batch.Select(a => a.Id).ToHashSet();
+            _annotations.RemoveAll(item => ids.Contains(item.Id));
+            _annotations.AddRange(batch);
+            ApplyHostAnnotations();
             if (_usesNativeFrontend) _ = NativeRefreshAnnotationsAsync();
             ClearSelection();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
+        catch (OperationCanceledException) when (!_usesNativeFrontend && _lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (!_usesNativeFrontend)
         {
             _shell.ShowToast(UiText.Get("保存失败：{0}", UiText.Localize(exception.Message)));
         }
@@ -255,7 +260,10 @@ public partial class ReaderPage
         if (_annotations.Find(item => item.Id == id) is not { } annotation) return;
         if (_usesNativeFrontend)
         {
-            NativeDialogRequested?.Invoke(new NativeReaderDialog("annotation", UiText.Get("批注"), annotation.DisplayQuote,
+            var pdfNote = _isPdf && ReaderPdfPointAnchor.TryParse(annotation.Fragment, out _, out _);
+            var pageNote = pdfNote || IsMangaMode && MangaPointAnchor.TryParse(annotation.Fragment, out _);
+            NativeDialogRequested?.Invoke(new NativeReaderDialog(pageNote ? "editPageNote" : "annotation", UiText.Get("批注"),
+                pdfNote ? FormatPdfPageTitle(PdfMarkup.Page(annotation.ChapterPath)) : annotation.DisplayQuote,
                 annotation.Id, annotation.Note, annotation.UnderlineStyle, annotation.Color));
             return;
         }
@@ -271,12 +279,18 @@ public partial class ReaderPage
             {
                 if (choice.Tag is true)
                 {
-                    PromptNote(annotation);
+                    PromptNote(annotation.Copy());
                     return;
                 }
                 _shell.HideSheet();
-                _ = DeleteAnnotationAsync(annotation);
+                _ = ConfirmAnnotationDeleteAsync(annotation);
             }), ThemeScope.RequestedThemeVariant);
+    }
+
+    private async Task ConfirmAnnotationDeleteAsync(ReaderAnnotation annotation)
+    {
+        if (await _shell.ConfirmAsync(UiText.Get("删除"), UiText.Get("删除后无法恢复，确定删除这条阅读资料吗？"), UiText.Get("删除")))
+            await DeleteAnnotationAsync(annotation);
     }
 
     private int _annotationRefreshRevision;
@@ -304,7 +318,7 @@ public partial class ReaderPage
             if (_disposed || revision != _annotationRefreshRevision) return;
             _annotations.Clear();
             _annotations.AddRange(annotations);
-            (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            ApplyHostAnnotations();
         }
         catch (OperationCanceledException) when (_disposed) { }
         catch (Exception)
@@ -327,7 +341,7 @@ public partial class ReaderPage
             await _modules.Reader.Data.DeleteAnnotationAsync(annotation.Id, _lifetime.Token);
             ++_annotationRefreshRevision;
             _annotations.RemoveAll(item => item.Id == annotation.Id);
-            (_readerHost as IReaderAnnotationHost)?.SetAnnotations(_annotations.ToList());
+            ApplyHostAnnotations();
             if (_usesNativeFrontend) _ = NativeRefreshAnnotationsAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested && !propagateFailure)
@@ -336,6 +350,42 @@ public partial class ReaderPage
         catch (Exception exception) when (!propagateFailure)
         {
             _shell.ShowToast(UiText.Get("删除失败：{0}", UiText.Localize(exception.Message)));
+        }
+    }
+
+    internal static bool ChapterPathsMatch(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        var a = left.Trim().Replace('\\', '/').TrimStart('/');
+        var b = right.Trim().Replace('\\', '/').TrimStart('/');
+        return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static IReadOnlyList<ReaderAnnotation> FilterAnnotationsForChapter(
+        IEnumerable<ReaderAnnotation> annotations,
+        string? chapterPath,
+        bool isPdf)
+    {
+        if (isPdf) return annotations.ToList();
+        if (string.IsNullOrWhiteSpace(chapterPath)) return [];
+        return annotations
+            .Where(item => ChapterPathsMatch(item.ChapterPath, chapterPath)
+                && !string.IsNullOrWhiteSpace(item.SelectedText))
+            .ToList();
+    }
+
+    private void ApplyHostAnnotations(IReaderAnnotationHost? host = null)
+    {
+        host ??= _readerHost as IReaderAnnotationHost;
+        if (host is null) return;
+        var isPdf = _isPdf || host is IPdfAnnotationsHost;
+        host.SetAnnotations(FilterAnnotationsForChapter(_annotations, CurrentChapterPath, isPdf));
+        if (!isPdf && host is NativeReaderHost epubHost)
+        {
+            epubHost.SetPreviewAnnotations(_annotations
+                .Where(item => !string.IsNullOrWhiteSpace(item.ChapterPath)
+                    && !string.IsNullOrWhiteSpace(item.SelectedText))
+                .ToList());
         }
     }
 }

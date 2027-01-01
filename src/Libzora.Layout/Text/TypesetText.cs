@@ -204,8 +204,7 @@ public static class TypesetText
             return true;
         }
 
-        return (IsNumericPrefix(left) && IsNumericLike(right))
-            || (IsClosingPunctuation(left) && IsNumericLike(right));
+        return IsNumericPrefix(left) && IsNumericLike(right);
     }
 
     public static bool IsNumericLike(string text)

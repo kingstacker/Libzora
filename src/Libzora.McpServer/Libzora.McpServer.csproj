@@ -5,15 +5,39 @@
     <RootNamespace>Libzora.McpServer</RootNamespace>
     <AssemblyName>Libzora.McpServer</AssemblyName>
   </PropertyGroup>
+  <!-- MCP is a separate entry assembly. Core reads the desktop channel from it. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="Libzora.Desktop.Accounts" Value="full-beta"
+                      Condition="'$(LibzoraProductionAccounts)' != 'true' And '$(LibzoraDesktopFixture)' != 'true'" />
+    <AssemblyMetadata Include="Libzora.Desktop.Accounts" Value="production" Condition="'$(LibzoraProductionAccounts)' == 'true'" />
+    <AssemblyMetadata Include="Libzora.Desktop.Accounts" Value="local-fixture" Condition="'$(LibzoraDesktopFixture)' == 'true'" />
+  </ItemGroup>
+  <Target Name="ValidateMcpAccountChannel" BeforeTargets="CoreCompile">
+    <Error Condition="'$(LibzoraDesktopFixture)' == 'true' And ('$(Configuration)' != 'Debug' Or '$(LibzoraProductionAccounts)' == 'true')"
+           Text="MCP local fixtures require a non-production Debug build." />
+    <Error Condition="'$(LibzoraProductionAccounts)' != '' And '$(LibzoraProductionAccounts)' != 'true' And '$(LibzoraProductionAccounts)' != 'false'"
+           Text="LibzoraProductionAccounts must be true or false." />
+  </Target>
   <ItemGroup>
     <ProjectReference Include="..\Libzora.Core\Libzora.Core.csproj" />
     <ProjectReference Include="..\Libzora.Infrastructure\Libzora.Infrastructure.csproj" />
     <ProjectReference Include="..\Libzora.Platform.Common\Libzora.Platform.Common.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.10" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
+  <!-- ASP.NET's self-contained runtime pack also contains Pkcs 10.0.16,
+       but its ReadyToRun DLL differs from the desktop's NuGet DLL. Prefer
+       the shared pinned package so payload deduplication keeps one assembly.
+       The SDK computes this list in ResolveTargetingPackAssets. -->
+  <Target Name="PreferSharedPkcsPackage" AfterTargets="ResolveTargetingPackAssets"
+          Condition="'$(SelfContained)' == 'true'">
+    <PropertyGroup>
+      <PackageConflictPreferredPackages>System.Security.Cryptography.Pkcs;$(PackageConflictPreferredPackages)</PackageConflictPreferredPackages>
+    </PropertyGroup>
+  </Target>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
     <ProjectReference Include="..\Libzora.Platform.Windows\Libzora.Platform.Windows.csproj" />
   </ItemGroup>

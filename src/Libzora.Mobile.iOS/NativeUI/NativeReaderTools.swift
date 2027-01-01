@@ -219,7 +219,7 @@ struct NativeDictionary: View {
                     if !localStatus.isEmpty {
                         Text(localStatus)
                             .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                     }
                 }
             }
@@ -271,10 +271,10 @@ struct NativeDictionary: View {
                     Text(L("支持 MDX（可同时选择配套 CSS）、TXT、TSV、CSV 等词典格式。"))
                 }
                 .font(NativeTheme.font(12, relativeTo: .caption))
-                .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
             .disabled(managementBusy)
-        }.navigationTitle(L("本地词典")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
+        }.nativePageBar(title: L("本地词典"))
             .task {
                 do { dictionaries = try await store.request("dictionary.get") }
                 catch { if !Task.isCancelled { localStatus = error.localizedDescription } }
@@ -350,7 +350,7 @@ struct NativeFloatingDictionaryCard: View {
     @State private var aiQueriedTerm = ""
     @State private var localBusy = false
     @State private var aiBusy = false
-    @State private var wikipediaBusy = false
+    @State private var wikipediaConsent = NativeWikipediaConsent()
     @State private var localStatus = ""
     @State private var aiStatus = ""
     @State private var wikipediaStatus = ""
@@ -366,7 +366,11 @@ struct NativeFloatingDictionaryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Picker("", selection: $activeTab) {
+                Picker("", selection: Binding(get: { activeTab }, set: { tab in
+                    guard tab != activeTab else { return }
+                    activeTab = tab
+                    wikipediaConsent.selectTab(term: term, showingWikipedia: tab == 2, hasArticle: wikipedia != nil)
+                })) {
                     Text(L("本地词典")).tag(0)
                     Text(L("AI 查词")).tag(1)
                     Text(L("维基百科")).tag(2)
@@ -393,7 +397,15 @@ struct NativeFloatingDictionaryCard: View {
                         backgroundColor: dictionaryWebBackground(colorScheme: colorScheme, isCard: true)
                     ) { linkedTerm in
                         term = linkedTerm
-                        lookup()
+                        wikipediaConsent.cancel()
+                        wikipedia = nil
+                        wikipediaStatus = ""
+                        aiRevision += 1
+                        aiText = ""
+                        aiQueriedTerm = ""
+                        aiStatus = ""
+                        aiBusy = false
+                        lookupLocal()
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
@@ -421,16 +433,13 @@ struct NativeFloatingDictionaryCard: View {
         .modifier(NativeFloatingSurface())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.dictionary.card")
-        .task {
-            if !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lookup() }
-        }
+        .task { lookupLocal() }
+        .onDisappear { wikipediaConsent.cancel() }
         .onChange(of: activeTab) { tab in
             if tab == 1 { lookupAiIfNeeded() }
         }
         .onChange(of: colorScheme) { _ in
-            if renderedHtml != nil && !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lookup()
-            }
+            if renderedHtml != nil || localBusy { lookupLocal() }
         }
     }
 
@@ -489,13 +498,14 @@ struct NativeFloatingDictionaryCard: View {
     }
 
     @ViewBuilder private var wikipediaContent: some View {
-        if wikipediaBusy {
+        if let request = wikipediaConsent.pending {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(L("正在查询维基百科…"))
                     .font(NativeTheme.font(13, relativeTo: .footnote))
                     .foregroundStyle(NativeTheme.secondary)
             }
+            .task(id: request) { await loadWikipedia(request) }
         } else if let wikipedia {
             VStack(alignment: .leading, spacing: 10) {
                 Text(wikipedia.title)
@@ -527,31 +537,32 @@ struct NativeFloatingDictionaryCard: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("reader.dictionary.wikipedia.result")
-        } else if !wikipediaStatus.isEmpty {
-            Text(wikipediaStatus)
-                .font(NativeTheme.font(13, relativeTo: .footnote))
-                .foregroundStyle(NativeTheme.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text(verbatim: term)
+                .font(NativeTheme.font(16, relativeTo: .body))
+                .foregroundStyle(NativeTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if !wikipediaStatus.isEmpty {
+                Text(wikipediaStatus)
+                    .font(NativeTheme.font(13, relativeTo: .footnote))
+                    .foregroundStyle(NativeTheme.secondary)
+                Button(L("重试")) {
+                    wikipediaConsent.selectTab(term: term, showingWikipedia: activeTab == 2)
+                }
+                .accessibilityIdentifier("reader.dictionary.wikipedia.retry")
+            }
         }
     }
 
-    private func lookup() {
+    private func lookupLocal() {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         lookupRevision += 1
         let revision = lookupRevision
         entries = []
         renderedHtml = nil
-        wikipedia = nil
-        aiText = ""
-        aiQueriedTerm = ""
-        aiStatus = ""
-        aiBusy = false
         localBusy = true
-        wikipediaBusy = true
         localStatus = L("正在查本地词典…")
-        wikipediaStatus = L("正在查询维基百科…")
-        if activeTab == 1 { lookupAiIfNeeded(force: true) }
         let palette = dictionaryHtmlPalette(colorScheme: colorScheme, isCard: true)
         Task { @MainActor in
             do {
@@ -570,18 +581,23 @@ struct NativeFloatingDictionaryCard: View {
             }
             if revision == lookupRevision { localBusy = false }
         }
-        Task { @MainActor in
-            do {
-                let value: [WikipediaArticle] = try await store.request("dictionary.wikipedia", ["term": query])
-                guard revision == lookupRevision else { return }
-                wikipedia = value.first
-                wikipediaStatus = value.isEmpty ? L("没有找到同名维基百科条目。普通词义请查本地词典。") : ""
-            } catch {
-                guard !Task.isCancelled, revision == lookupRevision else { return }
-                wikipediaStatus = L("维基百科查询失败：{0}", error.localizedDescription)
-            }
-            if revision == lookupRevision { wikipediaBusy = false }
+    }
+
+    @MainActor private func loadWikipedia(_ request: NativeWikipediaConsent.Request) async {
+        func current() -> Bool {
+            !Task.isCancelled && wikipediaConsent.accepts(request, term: term, showingWikipedia: activeTab == 2)
         }
+        guard current() else { return }
+        do {
+            let value: [WikipediaArticle] = try await store.request("dictionary.wikipedia", ["term": request.term])
+            guard current() else { return }
+            wikipedia = value.first
+            wikipediaStatus = value.isEmpty ? L("没有找到同名维基百科条目。普通词义请查本地词典。") : ""
+        } catch {
+            guard current() else { return }
+            wikipediaStatus = L("维基百科查询失败：{0}", error.localizedDescription)
+        }
+        wikipediaConsent.cancel()
     }
 
     private func lookupAiIfNeeded(force: Bool = false) {

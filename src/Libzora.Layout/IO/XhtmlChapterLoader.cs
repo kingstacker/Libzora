@@ -126,7 +126,7 @@ public sealed partial class XhtmlChapterLoader
             // Publisher styles often set line-height or text-align on body;
             // treat it as the outermost container so those inherit.
             var rootContext = FlowContext.Root(_paragraphIndent)
-                .WithContainerHints(ResolveHints(body));
+                .WithContainerHints(ResolveHints(body), root: true);
             WalkFlow(body, rootContext);
             FlushParagraph(rootContext);
             ApplyPlainFootnoteReferences();

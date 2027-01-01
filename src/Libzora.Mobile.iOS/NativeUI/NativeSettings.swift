@@ -1,30 +1,46 @@
 import SwiftUI
 import UIKit
 
-struct NativeKeyboardDone: ViewModifier {
-    func body(content: Content) -> some View {
-        content.toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button(L("完成")) { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-            }
-        }
-    }
-}
-
 struct NativeProfilePage: View {
     @ObservedObject var store: NativeStore
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var summary: ProfileSummary?
-    @State private var membership: AccountMembership?
+    @State private var showingAiSettings = false
+    @State private var membershipForeground = NativeMembershipForeground(
+        uiKitIsBackground: UIApplication.shared.applicationState == .background)
+    @ObservedObject private var membershipReads: NativeAccountMembershipReads
 
-    private var account: AccountStatus? { store.account ?? summary?.account }
-    private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
-    private var secondaryColor: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
-    private var detailColor: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    init(store: NativeStore) {
+        self.store = store
+        self.membershipReads = store.membershipReads
+    }
+
+    private var account: AccountStatus? { store.account }
+    private var membership: AccountMembership? { membershipReads.summaryObservation(for: membershipKey) }
+    private var membershipKey: NativeMembershipReadKey {
+        let scope = account.flatMap { value in
+            !value.requiresDataRestart && store.isAccountAvailable(for: value.region) ? value.scope : nil
+        }
+        return membershipReads.request(scope: scope,
+                                       foreground: membershipForeground.isForeground,
+                                       automatic: store.canRefreshAutomatically)
+    }
+    private var cloudMembership: NativeOfficialCloudStorageObservation? {
+        membershipReads.officialObservation(for: membershipKey)
+    }
+    private var fullBeta: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "LibzoraAccountDeployment") as? String == "full-beta"
+    }
+
+    private var cardOuterInset: CGFloat {
+        NativeAdaptiveLayout.cardInset(isTablet: UIDevice.current.userInterfaceIdiom == .pad,
+                                       isRegularWidth: sizeClass == .regular)
+    }
+    private var secondaryColor: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
+    private var detailColor: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private var cardDividerColor: Color {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             return scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
         }
         return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
@@ -45,19 +61,44 @@ struct NativeProfilePage: View {
         .background { profileBackground }
         .navigationBarHidden(true)
         .overlay(alignment: .top) { NativeStatusBarGlass() }
+        .onAppear {
+            let state = UIApplication.shared.applicationState
+            if state != .inactive { membershipForeground.observe(.snapshot(background: state == .background)) }
+            if showAccountEntry, store.account?.isLoggedIn == true, store.canRefreshAutomatically {
+                Task { try? await store.reloadAccount(validate: true) }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            membershipForeground.observe(.didBecomeActive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            membershipForeground.observe(.didEnterBackground)
+        }
+        .task(id: membershipKey) {
+            if showAccountEntry { await membershipReads.readAccount(membershipKey, store: store) }
+        }
+        .task(id: membershipReads.nextRead(for: membershipKey)) {
+            let key = membershipKey
+            if showAccountEntry, let deadline = membershipReads.nextRead(for: key) {
+                await membershipReads.readWhenDue(key, at: deadline, store: store)
+            }
+        }
+        .task(id: store.accountAvatarScope) {
+            if let scope = store.accountAvatarScope { try? await store.loadAccountAvatar(for: scope) }
+        }
         .task(id: store.uiLanguage) {
             do {
+                let revision = store.accountRevision
                 let result: ProfileSummary = try await store.request("settings.profile")
                 guard !Task.isCancelled else { return }
-                summary = result; store.account = result.account
+                summary = result; store.acceptSnapshot(result.account, revision: revision)
             }
             catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
-            if !Task.isCancelled { await loadMembership() }
         }
     }
 
     @ViewBuilder private var profileBackground: some View {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             NativeAmbientBackground()
         } else {
             Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
@@ -79,25 +120,47 @@ struct NativeProfilePage: View {
                 NavigationLink { NativeLibrarySettings(store: store) } label: {
                     profileRow(title: L("书库设置"))
                 }.accessibilityIdentifier("profile.librarySettings")
-                cardDivider()
-                NavigationLink { NativeSpeechSettingsPage(store: store) } label: {
-                    profileRow(title: L("朗读设置"))
-                }.accessibilityIdentifier("profile.speech")
-                cardDivider()
-                NavigationLink { NativeDictionary(store: store, initialTerm: "").nativeBackButton() } label: {
-                    profileRow(title: L("本地词典"))
-                }.accessibilityIdentifier("profile.dictionary")
             }
 
             groupLabel(L("服务与扩展"))
             profileCard {
-                NavigationLink { NativeAiSettings(store: store) } label: {
+                Button {
+                    store.perform {
+                        let allowed: Bool = try await store.request("settings.ai.enter")
+                        if allowed && !Task.isCancelled { showingAiSettings = true }
+                    }
+                } label: {
                     profileRow(title: L("AI 助手"), value: summary?.ai ?? "")
-                }.accessibilityIdentifier("profile.ai")
+                }
+                .buttonStyle(NativeProfileCardRowButtonStyle())
+                .accessibilityIdentifier("profile.ai")
+                .background {
+                    NavigationLink(isActive: $showingAiSettings) {
+                        NativeAiSettings(store: store)
+                    } label: { EmptyView() }.hidden()
+                }
                 cardDivider()
                 NavigationLink { NativeEmailSettings(store: store) } label: {
                     profileRow(title: L("发送到 Kindle"), value: summary?.kindle ?? "")
                 }.accessibilityIdentifier("profile.kindle")
+                if #available(iOS 17.0, *), NativeCompanionSettings.isInstalled {
+                    cardDivider()
+                    NavigationLink { NativeCompanionSettings(store: store) } label: {
+                        profileRow(title: WidgetLocalization.companionSettingsTitle(NativeCompanionSettings.language))
+                    }.accessibilityIdentifier("profile.companion")
+                }
+                cardDivider()
+                NavigationLink { NativeSpeechSettingsPage(store: store) } label: {
+                    profileRow(title: NativeLocalization.compact("speech", fallback: L("朗读设置")))
+                }.accessibilityLabel(L("朗读设置")).accessibilityIdentifier("profile.speech")
+                cardDivider()
+                NavigationLink { NativeDictionary(store: store, initialTerm: "") } label: {
+                    profileRow(title: L("本地词典"))
+                }.accessibilityIdentifier("profile.dictionary")
+                cardDivider()
+                NavigationLink { NativePrivacySettings(store: store) } label: {
+                    profileRow(title: L("隐私授权"))
+                }.accessibilityIdentifier("profile.privacy")
             }
 
             groupLabel(L("数据与存储"))
@@ -132,40 +195,65 @@ struct NativeProfilePage: View {
         .buttonStyle(NativeProfileCardRowButtonStyle())
     }
 
+    private var showAccountEntry: Bool {
+#if LIBZORA_ENABLE_ACCOUNT_UI
+        true
+#else
+        false
+#endif
+    }
+
     /// Account identity and cloud sync share the lead card, mirroring iOS Settings'
     /// Apple Account + iCloud grouping.
     @ViewBuilder private var accountSection: some View {
-        let signedIn = account?.isLoggedIn == true
-        let name = signedIn ? (account?.user?.username ?? L("已登录")) : L("登录 / 注册")
         profileCard {
-            NavigationLink { NativeAccountPage(store: store) } label: {
-                HStack(spacing: 14) {
-                    avatar(signedIn: signedIn, name: name)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 8) {
-                            Text(name).font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
-                                .foregroundStyle(NativeTheme.ink)
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                            if signedIn, let membership, membership.plan != "free" {
-                                NativePlanBadge(text: membership.planName,
-                                                accent: NativeTheme.planAccent(membership.plan))
+            if showAccountEntry, let current = account, store.isAccountAvailable(for: current.region) {
+                let signedIn = account?.isLoggedIn == true
+                let name = signedIn ? (account?.user?.username ?? L("已登录")) : L("登录 / 注册")
+                NavigationLink { NativeAccountPage(store: store) } label: {
+                    TimelineView(.explicit(profileRedrawDates)) { clock in
+                        let now = max(.now, clock.date)
+                        HStack(spacing: 14) {
+                            avatar(signedIn: signedIn, name: name)
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(alignment: .center, spacing: 8) {
+                                    Text(name)
+                                        .font(NativeTheme.font(20, relativeTo: .title3).weight(.semibold))
+                                        .foregroundStyle(NativeTheme.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                        .truncationMode(.tail)
+                                    if signedIn, let badge = profileBadge(at: now) {
+                                        NativePlanBadge(text: badge.text, accent: badge.accent)
+                                            .fixedSize()
+                                    }
+                                }
+                                if let subtitle = accountSubtitle(at: now) {
+                                    Text(subtitle)
+                                        .font(NativeTheme.font(12, relativeTo: .caption))
+                                        .foregroundStyle(detailColor).lineLimit(2)
+                                        .accessibilityIdentifier("profile.account.type")
+                                }
                             }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(detailColor.opacity(0.85))
                         }
-                        if let subtitle = accountSubtitle {
-                            Text(subtitle)
-                                .font(NativeTheme.font(12, relativeTo: .caption))
-                                .foregroundStyle(detailColor).lineLimit(2)
-                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 16)
+                        .contentShape(Rectangle())
                     }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(detailColor.opacity(0.85))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 16)
-                .contentShape(Rectangle())
-            }.accessibilityIdentifier("profile.account")
-            cardDivider()
+                }.accessibilityIdentifier("profile.account")
+                    .accessibilityValue(store.accountAvatarName)
+                cardDivider()
+            } else if showAccountEntry, account != nil {
+                Text(L("当前书库暂不支持账号服务，仍可在本地阅读。"))
+                    .font(NativeTheme.font(14, relativeTo: .subheadline))
+                    .foregroundStyle(secondaryColor)
+                    .padding(16)
+                    .accessibilityIdentifier("profile.account.localOnly")
+                cardDivider()
+            }
             NavigationLink { NativeSyncSettings(store: store) } label: {
                 profileRow(title: L("云同步"), value: summary?.sync ?? "")
             }.accessibilityIdentifier("profile.sync")
@@ -188,7 +276,8 @@ struct NativeProfilePage: View {
                     let systemLabel = isZh ? L("跟随系统") : L("系统")
                     return [(0, systemLabel), (1, L("浅色")), (2, L("深色"))]
                 },
-                apply: { $0.themeMode = $1 }
+                apply: { $0.themeMode = $1 },
+                additionalSection: NativeColorfulModeSection(store: store)
             )
         } label: {
             profileRow(title: L("外观"), value: current)
@@ -209,10 +298,11 @@ struct NativeProfilePage: View {
                 options: { _ in [(0, L("京华老宋体（默认）")), (1, L("系统默认"))] },
                 optionFont: { id in NativeTheme.font(useSystem: id == 1) },
                 footer: { L("书库、导航栏与设置的显示字体；阅读正文可在阅读器排版设置中单独调整。") },
-                apply: { $0.uiFont = $1 }
+                apply: { $0.uiFont = $1 },
+                additionalSection: EmptyView()
             )
         } label: {
-            profileRow(title: L("界面字体"), value: current)
+            profileRow(title: NativeLocalization.compact("appFont", fallback: L("界面字体")), value: current)
         }
         .accessibilityLabel(L("界面字体"))
         .accessibilityValue(current)
@@ -229,7 +319,8 @@ struct NativeProfilePage: View {
                 identifierPrefix: "profile.language",
                 current: { $0.uiLanguage },
                 options: { _ in [("auto", L("跟随系统"))] + NativeLocalization.supportedLanguages },
-                apply: { $0.uiLanguage = $1 }
+                apply: { $0.uiLanguage = $1 },
+                additionalSection: EmptyView()
             )
         } label: {
             profileRow(title: L("语言"), value: current)
@@ -253,7 +344,7 @@ struct NativeProfilePage: View {
         return VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity)
             .background {
-                if store.preferences.colorfulMode {
+                if store.isColorfulModeActive {
                     shape.fill(.regularMaterial)
                 } else {
                     shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
@@ -262,7 +353,7 @@ struct NativeProfilePage: View {
             .clipShape(shape)
             .overlay {
                 shape.stroke(
-                    store.preferences.colorfulMode
+                    store.isColorfulModeActive
                         ? Color.white.opacity(scheme == .dark ? 0.12 : 0.45)
                         : (scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03)),
                     lineWidth: 0.5
@@ -283,6 +374,7 @@ struct NativeProfilePage: View {
     private func profileRow(title: String, value: String = "", chevron: Bool = true) -> some View {
         NativeSettingsRow(title: title, value: value, chevron: chevron, detailColor: detailColor)
             .padding(.horizontal, 16)
+            .contentShape(Rectangle())
     }
 
     private func avatar(signedIn: Bool, name: String) -> some View {
@@ -291,34 +383,87 @@ struct NativeProfilePage: View {
                 .fill(NativeTheme.strong)
             Circle()
                 .stroke(Color.primary.opacity(scheme == .dark ? 0.12 : 0.06), lineWidth: 0.5)
-            if signedIn {
+            if signedIn, let artwork = store.accountAvatarArtwork {
+                Image(uiImage: artwork).resizable().scaledToFit().clipShape(Circle())
+            } else if signedIn {
                 Text(String(name.prefix(1)))
-                    .font(NativeTheme.font(21, relativeTo: .headline).weight(.semibold))
+                    .font(NativeTheme.font(18, relativeTo: .headline).weight(.semibold))
                     .foregroundStyle(NativeTheme.secondary)
             } else {
                 Image(systemName: "person")
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(NativeTheme.secondary)
             }
-        }.frame(width: 52, height: 52).accessibilityHidden(true)
+        }.frame(width: 44, height: 44).accessibilityHidden(true)
     }
 
-    private var accountSubtitle: String? {
-        guard account?.isLoggedIn == true else { return nil }
-        let region = account?.regionName ?? L("国际区")
-        guard let membership else { return region }
-        switch membership.plan {
-        case "trial": return region + L(" · 试用订阅 · ") + membership.planExpiryText
-        case "lifetime": return region + L(" · 买断订阅 · 永久有效")
-        default: return membership.isTrialExpired ? region + L(" · 试用订阅已到期") : region + L(" · 免费账户")
+    private var profileRedrawDates: [Date] {
+        Set((cloudMembership?.accountRedrawDates ?? [Date()]) + [membership?.featureExpiresAtDate].compactMap { $0 }).sorted()
+    }
+
+    private func activeProfileCloudPlan(at now: Date) -> NativeOfficialCloudStorage.PaidPlan? {
+        cloudMembership.flatMap { $0.value.paidPlan(at: now, checkedAt: $0.receivedAt, fullBeta: fullBeta, accountPresentation: true) }
+    }
+
+    private func profileBadge(at now: Date) -> (text: String, accent: Color)? {
+        if let paid = activeProfileCloudPlan(at: now) {
+            let plan: NativeMembershipPlan = paid == .cloudPlus ? .cloudPlus : .cloud
+            return (plan.title(locale: NativeLocalization.locale), NativeTheme.planAccent(plan.rawValue))
+        }
+        if let obs = cloudMembership,
+           case .capacity = obs.value.display(at: now, checkedAt: obs.receivedAt, accountPresentation: true) {
+            switch obs.value.plan {
+            case "cloud":
+                return (NativeMembershipPlan.cloud.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud"))
+            case "cloud_plus":
+                return (NativeMembershipPlan.cloudPlus.title(locale: NativeLocalization.locale), NativeTheme.planAccent("cloud_plus"))
+            default: break
+            }
+        }
+        guard let membership else { return nil }
+        switch membership.plan(at: now) {
+        case "lifetime": return (L("永久会员"), NativeTheme.planAccent("lifetime"))
+        case "trial": return (L("免费试用"), NativeTheme.planAccent("trial"))
+        case "pro": return ("Pro", NativeTheme.planAccent("lifetime"))
+        default: return nil
         }
     }
 
-    private func loadMembership() async {
-        guard store.account?.isLoggedIn == true else { membership = nil; return }
-        let value: DeviceFeatureStatus? = try? await store.request("settings.membership.get")
-        if !Task.isCancelled { membership = value?.membership }
+    private func accountSubtitle(at now: Date) -> String? {
+        guard let account, account.supportsAccountUI, account.isLoggedIn,
+              !account.requiresDataRestart else { return nil }
+        let region = account.regionName
+        if let obs = cloudMembership,
+           case .capacity = obs.value.display(at: now, checkedAt: obs.receivedAt, accountPresentation: true),
+           let plan = obs.value.plan, ["cloud", "cloud_plus"].contains(plan) {
+            if obs.value.neverExpires == true { return region }
+            if let ms = obs.value.expiresAtMs, ms > 0 {
+                let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+                if date > now {
+                    return region + " · " + L("有效至 {0}", NativeOfficialCloudStorage.formatExpiry(date, locale: NativeLocalization.locale))
+                }
+            }
+            return region
+        }
+        guard let membership else { return region }
+        let currentPlan = membership.plan(at: now)
+        if currentPlan == "free" {
+            if membershipKey.identity?.scope.region == NativeOfficialCloudStorage.internationalRegion {
+                guard let cloud = cloudMembership,
+                      cloud.value.knowsSubscriptionState(at: now, checkedAt: cloud.receivedAt, accountPresentation: true)
+                else { return region }
+            }
+        }
+        switch currentPlan {
+        case "trial": return region + " · " + membership.planExpiryText
+        case "lifetime": return region
+        case "pro":
+            return membership.featureExpiresAtDate != nil ? region + " · " + membership.planExpiryText : region
+        default: return membership.isTrialExpired ? region + " · " + L("试用已到期") : region + " · " + L("免费版")
+        }
     }
+
+
 }
 
 private struct NativeProfileCardRowButtonStyle: ButtonStyle {
@@ -333,7 +478,7 @@ private struct NativeProfileCardRowButtonStyle: ButtonStyle {
     }
 }
 
-private struct NativePreferenceOptionPage<Selection: Hashable>: View {
+private struct NativePreferenceOptionPage<Selection: Hashable, AdditionalSection: View>: View {
     @ObservedObject var store: NativeStore
     let title: () -> String
     let identifierPrefix: String
@@ -342,6 +487,7 @@ private struct NativePreferenceOptionPage<Selection: Hashable>: View {
     var optionFont: ((Selection) -> Font)? = nil
     var footer: (() -> String)? = nil
     let apply: (inout MobilePreferences, Selection) -> Void
+    let additionalSection: AdditionalSection
 
     var body: some View {
         let selectedValue = current(store.preferences)
@@ -381,12 +527,43 @@ private struct NativePreferenceOptionPage<Selection: Hashable>: View {
                         .foregroundStyle(NativeTheme.muted)
                 }
             }
+            additionalSection
         }
-        .navigationTitle(title())
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: title())
     }
+}
+
+private struct NativeColorfulModeSection: View {
+    @ObservedObject var store: NativeStore
+
+    var body: some View {
+        Section {
+            if store.memberPerksUnlocked {
+                settingToggle(L("炫彩模式"), identifier: "profile.theme.colorful", isOn: Binding(
+                    get: { store.isColorfulModeActive }, set: { store.setColorfulMode($0) }))
+            } else {
+                HStack(spacing: 8) {
+                    Text(L("炫彩模式")).font(NativeTheme.font())
+                    Spacer(minLength: 12)
+                    Label(L("会员专享"), systemImage: "lock")
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(NativeTheme.secondary)
+                }
+                .frame(minHeight: 28)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("profile.theme.colorful.locked")
+            }
+        }
+    }
+}
+
+@MainActor
+func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
+    HStack(spacing: 12) {
+        Text(title).font(NativeTheme.font()).accessibilityHidden(true)
+        Spacer(minLength: 12)
+        NativeSwitch(title: title, isOn: isOn, identifier: identifier).fixedSize()
+    }.frame(minHeight: 28).accessibilityElement(children: .contain)
 }
 
 /// Rare, consequential actions live one level down so the profile page stays a
@@ -395,8 +572,24 @@ struct NativeBackupPage: View {
     @ObservedObject var store: NativeStore
     @State private var busy = false
 
+    @State private var showingCloudReset = false
+    @State private var resetFeedback: (scope: NativeAccountScope, message: String)?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var keyFormID = UUID()
+
+    private var cloudResetScope: NativeAccountScope? {
+        guard let account = store.account,
+              !account.requiresDataRestart,
+              account.region == NativeOfficialCloudStorage.internationalRegion,
+              store.isAccountAvailable(for: account.region),
+              let scope = account.scope else { return nil }
+        return scope
+    }
+
     var body: some View {
         NativeForm {
+            NativeOfflineBackupKey(store: store, busy: $busy, showingCloudReset: showingCloudReset)
+                .id(keyFormID)
             Section {
                 Button { run(false) } label: {
                     HStack {
@@ -412,25 +605,54 @@ struct NativeBackupPage: View {
                 }.disabled(busy).accessibilityIdentifier("profile.backup.restore")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    if busy {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(L("正在处理…"))
-                        }
-                        .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
-                    }
                     Text(L("备份包含书库、阅读进度、书签与批注。导出与恢复都需要同步密钥；密钥不会写入备份。"))
                         .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                }
+            }
+            if cloudResetScope != nil {
+                Section {
+                    Button(L("重置云端同步数据"), role: .destructive) { showingCloudReset = true }
+                        .disabled(busy || store.syncRun?.running == true)
+                        .accessibilityIdentifier("sync.reset.open")
+                } header: {
+                    Text(L("官方云同步"))
+                } footer: {
+                    Text(L("此操作无法撤回。本地书库不会删除，但云端独有的数据将无法恢复。"))
+                        .font(NativeTheme.font(12, relativeTo: .caption))
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }
             }
         }
-        .navigationTitle(L("备份与恢复")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
+        .nativePageBar(title: L("备份与恢复"))
+        .onChange(of: store.account?.scope) { _ in
+            resetFeedback = nil
+            keyFormID = UUID()
+            showingCloudReset = false
+        }
+        .onChange(of: scenePhase) { if $0 == .active { showResetFeedback() } }
+        .sheet(isPresented: $showingCloudReset, onDismiss: showResetFeedback) {
+            if let scope = cloudResetScope {
+                NativeCloudSyncResetSheet(store: store, isPresented: $showingCloudReset, scope: scope) { message in
+                    resetFeedback = (scope, message)
+                    // Recreate the local form only after a verified reset, clearing any key draft.
+                    keyFormID = UUID()
+                    store.syncSettingsCache = nil
+                    store.syncAccessRevision += 1
+                }
+            }
+        }
+    }
+
+    private func showResetFeedback() {
+        guard !showingCloudReset, scenePhase == .active, let feedback = resetFeedback else { return }
+        resetFeedback = nil
+        guard feedback.scope == cloudResetScope else { return }
+        store.showToast(feedback.message, success: true)
     }
 
     private func run(_ restore: Bool) {
+        guard !busy, !store.dataBusy, !store.restartRequired else { return }
         busy = true
         store.perform { defer { busy = false }; try await store.command(restore ? "backup.restore" : "backup.export") }
     }
@@ -439,9 +661,6 @@ struct NativeBackupPage: View {
 struct NativeAboutPage: View {
     @ObservedObject var store: NativeStore
     let version: String
-    @State private var developer = false
-    @State private var versionTaps = 0
-    @State private var firstVersionTap = Date.distantPast
 
     var body: some View {
         NativeForm {
@@ -465,28 +684,17 @@ struct NativeAboutPage: View {
                 }.accessibilityIdentifier("profile.about.privacy")
             }
             Section {
-                Button { tapVersion() } label: {
-                    NativeSettingsRow(title: L("版本"), value: version, chevron: false, verticalPadding: 2)
-                }.buttonStyle(.plain).accessibilityIdentifier("profile.about.version")
+                NativeSettingsRow(title: L("版本"), value: version, chevron: false, verticalPadding: 2)
+                    .accessibilityIdentifier("profile.about.version")
+#if DEBUG
+                Button(L("开发者模式")) {
+                    store.perform { try await store.command("settings.developer.toggle") }
+                }
+#endif
                 NativeSettingsRow(title: L("开发者"), value: "kingstacker", chevron: false, verticalPadding: 2)
             }
         }
-        .navigationTitle(L("关于")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
-        .sheet(isPresented: $developer) {
-            NativeNameSheet(store: store, title: L("开发者模式"), initial: "", button: L("进入"), isSecure: true) { password in
-                try await store.command("settings.developer.toggle", ["password": password])
-            }
-        }
-    }
-
-    private func tapVersion() {
-        let now = Date()
-        if versionTaps == 0 || now.timeIntervalSince(firstVersionTap) > 3 { versionTaps = 0; firstVersionTap = now }
-        versionTaps += 1
-        guard versionTaps >= 5 else { return }; versionTaps = 0
-        if store.developerMode { store.perform { try await store.command("settings.developer.toggle") } }
-        else { developer = true }
+        .nativePageBar(title: L("关于"))
     }
 }
 
@@ -500,10 +708,6 @@ struct NativeLibrarySettings: View {
                     var value = store.preferences; value.galleryMode = enabled
                     store.setPreferences(value)
                 }))
-                settingToggle(L("炫彩模式"), identifier: "library.settings.colorful", isOn: Binding(get: { store.preferences.colorfulMode }, set: { enabled in
-                    var value = store.preferences; value.colorfulMode = enabled
-                    store.setPreferences(value)
-                }))
             }
             Section {
                 settingToggle(L("按系列叠放"), identifier: "library.settings.stackBookSeries", isOn: Binding(get: { store.preferences.stackBookSeries }, set: { enabled in
@@ -513,7 +717,7 @@ struct NativeLibrarySettings: View {
             } footer: {
                 Text(L("同一系列的多本书在书架中叠放显示；关闭后每本书单独显示。"))
                     .font(NativeTheme.font(12, relativeTo: .caption))
-                    .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                    .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
             }
             Section {
                 settingToggle(L("导入后预缓存"), identifier: "library.settings.precacheOnImport", isOn: Binding(
@@ -538,27 +742,17 @@ struct NativeLibrarySettings: View {
                 }))
             }
         }
-        .navigationTitle(L("书库设置")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
-    }
-
-    private func settingToggle(_ title: String, identifier: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(NativeTheme.font()).accessibilityHidden(true)
-            Spacer(minLength: 12)
-            NativeSwitch(title: title, isOn: isOn, identifier: identifier).fixedSize()
-        }.frame(minHeight: 28).accessibilityElement(children: .contain)
+        .nativePageBar(title: L("书库设置"))
     }
 }
 
 struct NativeAiSettings: View {
-    private static let aiConsentKey = "libzora.ai.consent.destination.v1"
     @ObservedObject var store: NativeStore
     @State private var form = AiForm()
     @State private var busy = false
     @State private var loading = true
     @State private var status = ""
-    @State private var authorizedDestination = ""
+    @AppStorage("libzora.privacy.assistant.v2") private var assistantConsent = false
     @State private var fetchedModels: [String] = []
     @State private var showModelPicker = false
     @State private var providerTask: Task<Void, Never>?
@@ -607,39 +801,25 @@ struct NativeAiSettings: View {
                     if !status.isEmpty {
                         Text(status)
                             .font(NativeTheme.font(12, relativeTo: .caption))
-                            .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                             .textSelection(.enabled)
                             .accessibilityIdentifier("ai.status")
                     }
-                }
-            }
-            if !authorizedDestination.isEmpty {
-                Section {
-                    Button(role: .destructive) {
-                        UserDefaults.standard.removeObject(forKey: Self.aiConsentKey)
-                        authorizedDestination = ""
-                        status = L("已撤销 AI 授权，下次使用 AI 功能时会重新确认。")
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text(L("撤销 AI 授权"))
-                            Spacer()
-                        }.frame(minHeight: 26).contentShape(Rectangle())
-                    }.accessibilityIdentifier("ai.revokeConsent")
-                } footer: {
-                    Text(L("已授权向 {0} 发送阅读问题与相关片段。", authorizedDestination))
-                        .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                    if assistantConsent {
+                        Text(L("已授权提问时将问题、对话上下文和相关片段发送给你指定的 AI 供应商。更改服务并保存后，后续请求会发给新供应商。"))
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                    }
                 }
             }
         }.disabled(loading || busy)
-            .navigationTitle(L("AI 接口")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
-            .nativeBackButton()
-            .toolbar { Button(L("保存")) { run(test: false) }.disabled(busy || loading) }
+            .nativePageBar(
+                title: L("AI 接口"),
+                trailing: .title(L("保存"), disabled: busy || loading) { run(test: false) }
+            )
             .task {
                 loading = true
                 defer { loading = false }
-                authorizedDestination = UserDefaults.standard.string(forKey: Self.aiConsentKey) ?? ""
                 do { form = try await store.request("settings.ai.get") }
                 catch { if !Task.isCancelled { status = error.localizedDescription } }
             }
@@ -774,6 +954,7 @@ struct NativeEmailSettings: View {
                     TextField("587", value: $form.smtpPort, formatter: NumberFormatter())
                         .font(NativeTheme.font())
                         .keyboardType(.numberPad)
+                        .accessibilityIdentifier("kindle.smtpPort")
                         .multilineTextAlignment(.trailing)
                 }
                 .frame(minHeight: 26)
@@ -786,16 +967,18 @@ struct NativeEmailSettings: View {
                 if !status.isEmpty {
                     Text(status)
                         .font(NativeTheme.font(12, relativeTo: .caption))
-                        .foregroundStyle(store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
+                        .foregroundStyle(store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary)
                 }
             }
         }.textInputAutocapitalization(.never).disableAutocorrection(true).disabled(loading || busy)
-            .navigationTitle(L("发送到 Kindle")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false).modifier(NativeKeyboardDone())
-            .nativeBackButton()
-            .toolbar { Button(L("保存")) {
-                busy = true
-                store.perform { defer { busy = false }; try await store.command("settings.kindle.save", ["settings": try requestObject(form)]); status = L("已保存") }
-            }.disabled(loading || busy) }
+            .modifier(NativeScrollDismissesKeyboard())
+            .nativePageBar(
+                title: L("发送到 Kindle"),
+                trailing: .title(L("保存"), disabled: loading || busy) {
+                    busy = true
+                    store.perform { defer { busy = false }; try await store.command("settings.kindle.save", ["settings": try requestObject(form)]); status = L("已保存") }
+                }
+            )
             .task {
                 defer { loading = false }
                 do { form = try await store.request("settings.kindle.get") }

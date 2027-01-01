@@ -44,29 +44,33 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         canvas.Clear(SKColors.Transparent);
         canvas.Save();
         canvas.Scale((float)scaling);
-        if (_mangaZoom > 1.01)
-        {
-            canvas.Translate(-(float)_mangaPan.X, -(float)_mangaPan.Y);
-            canvas.Scale((float)_mangaZoom);
-        }
+        if (_settings.MangaMode) ApplyMangaViewport(canvas, pageIndex);
 
         switch (_presentation)
         {
             case ReaderPresentation.Spread:
             {
+                if (SingleMangaTransform(pageIndex) is { } single)
+                {
+                    canvas.Translate(single.X, single.Y);
+                    canvas.Scale(single.Scale);
+                    PaintPage(canvas, pageIndex, 0, 0);
+                    break;
+                }
                 // Two half-width composed pages fill the viewport side by side.
                 // Right-to-left manga places the earlier page on the right half.
                 var half = (float)(Math.Max(1, Bounds.Width) / 2);
-                var firstOffset = _settings.MangaMode && _settings.MangaRightToLeft ? half : 0f;
-                var secondOffset = _settings.MangaMode && _settings.MangaRightToLeft ? 0f : half;
+                var firstOffset = MangaPrimaryOnRight ? half : 0f;
+                var secondOffset = MangaPrimaryOnRight ? 0f : half;
                 PaintPage(canvas, pageIndex, firstOffset, 0f);
-                if (pageIndex + 1 < (_layout?.Pages.Count ?? 0))
+                if (HasSecondPage(pageIndex))
                 {
                     PaintPage(canvas, pageIndex + 1, secondOffset, 0f);
                 }
                 else if (IsShowingCompanionSpread && _spreadCompanionLayout is { Pages.Count: > 0 } companion)
                 {
-                    PaintLayoutPage(canvas, companion.Pages[0], secondOffset, 0f, includeTextOverlays: false);
+                    PaintLayoutPage(canvas, companion.Pages[0], secondOffset, 0f, includeTextOverlays: false,
+                        previewPath: _spread?.CompanionPath);
                 }
                 break;
             }
@@ -93,41 +97,66 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var last = (int)Math.Floor((contentTop + visibleHeight) / pageHeight);
         // Include the preceding page: content can straddle a composed slice.
         var from = Math.Max(0, first - 1);
-        var to = Math.Min(_layout.Pages.Count - 1, Math.Max(first + 1, last));
+        // Preserve ink overhang at a slice boundary without visiting a full
+        // additional page for every 128-DIP tile inside a tall slice.
+        var nearBoundary = (first + 1) * pageHeight - (contentTop + visibleHeight) < 64;
+        var to = Math.Min(_layout.Pages.Count - 1, UseScrollPaintOptimizations && !nearBoundary
+            ? last : Math.Max(first + 1, last));
         if (to - from > 64) to = from + 64;
         for (var p = from; p <= to; p++)
             PaintPage(canvas, p, 0f, (float)(p * pageHeight - contentTop));
         if (HasPreviousContinuousPreview && _scrollPreviousChapterPreview is { } previousChapter)
         {
-            var origin = ContinuousPreviousChapterStartY - contentTop;
-            var bottom = origin + previousChapter.Layout.Pages.Count * pageHeight;
-            if (double.IsFinite(origin) && bottom > 0 && origin < visibleHeight)
+            var topCursor = ContinuousPreviousChapterStartY;
+            PaintScrollPreviewPages(canvas, previousChapter.Content, previousChapter.Layout, topCursor - contentTop, visibleHeight, pageHeight);
+            foreach (var leading in _scrollLeadingChapterPreviews)
             {
-                var firstPage = Math.Max(0, (int)Math.Floor(-origin / pageHeight) - 1);
-                var lastPage = Math.Min(previousChapter.Layout.Pages.Count - 1, firstPage + 64);
-                for (var p = firstPage; p <= lastPage; p++)
-                {
-                    var y = origin + p * pageHeight;
-                    if (y >= visibleHeight) break;
-                    PaintLayoutPage(canvas, previousChapter.Layout.Pages[p], 0f, (float)y, includeTextOverlays: false);
-                }
+                topCursor -= ComputeContinuousContentHeight(leading.Layout) + ContinuousChapterGap;
+                var origin = topCursor - contentTop;
+                if (origin + leading.Layout.Pages.Count * pageHeight <= 0) break;
+                PaintScrollPreviewPages(canvas, leading.Content, leading.Layout, origin, visibleHeight, pageHeight);
             }
         }
         if (HasNextContinuousPreview && _scrollNextChapterLayout is { } nextChapter)
         {
-            var origin = ContinuousNextChapterStartY - contentTop;
-            var bottom = origin + nextChapter.Pages.Count * pageHeight;
-            if (double.IsFinite(origin) && bottom > 0 && origin < visibleHeight)
+            var bottomCursor = ContinuousNextChapterStartY;
+            PaintScrollPreviewPages(canvas, _scrollNextChapterPreview?.Content, nextChapter, bottomCursor - contentTop, visibleHeight, pageHeight);
+            bottomCursor += ComputeContinuousContentHeight(nextChapter) + ContinuousChapterGap;
+            foreach (var trailing in _scrollTrailingChapterPreviews)
             {
-                var firstPage = Math.Max(0, (int)Math.Floor(-origin / pageHeight) - 1);
-                var lastPage = Math.Min(nextChapter.Pages.Count - 1, firstPage + 64);
-                for (var p = firstPage; p <= lastPage; p++)
-                {
-                    var y = origin + p * pageHeight;
-                    if (y >= visibleHeight) break;
-                    PaintLayoutPage(canvas, nextChapter.Pages[p], 0f, (float)y, includeTextOverlays: false);
-                }
+                var origin = bottomCursor - contentTop;
+                if (origin >= visibleHeight) break;
+                PaintScrollPreviewPages(canvas, trailing.Content, trailing.Layout, origin, visibleHeight, pageHeight);
+                bottomCursor += ComputeContinuousContentHeight(trailing.Layout) + ContinuousChapterGap;
             }
+        }
+    }
+
+    private void PaintScrollPreviewPages(
+        SKCanvas canvas,
+        ChapterContent? content,
+        ChapterLayout layout,
+        double origin,
+        double visibleHeight,
+        float pageHeight)
+    {
+        var bottom = origin + layout.Pages.Count * pageHeight;
+        if (!double.IsFinite(origin) || bottom <= 0 || origin >= visibleHeight) return;
+        var firstPage = Math.Max(0, (int)Math.Floor(-origin / pageHeight) - 1);
+        var lastPage = Math.Min(layout.Pages.Count - 1, firstPage + 64);
+        for (var p = firstPage; p <= lastPage; p++)
+        {
+            var y = origin + p * pageHeight;
+            if (y >= visibleHeight) break;
+            var previewPage = layout.Pages[p];
+            PaintLayoutPage(
+                canvas,
+                previewPage,
+                0f,
+                (float)y,
+                includeTextOverlays: false,
+                previewAnnotationOverlays: PreviewAnnotationOverlaysFor(previewPage, content, layout),
+                previewPath: content?.ChapterPath);
         }
     }
 
@@ -153,15 +182,16 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             clamped);
         MarkReaderPixelsDirty();
         InvalidateVisual();
-        Emit(new { type = "mangaZoom", zoom = _mangaZoom });
+        PublishMangaZoom();
     }
 
     public void PanMangaBy(Vector delta)
     {
-        if (_mangaZoom <= 1.01) return;
+        if (!CanPanManga) return;
         var next = ClampMangaPan(_mangaPan.X + delta.X, _mangaPan.Y + delta.Y, _mangaZoom);
         if (Math.Abs(next.X - _mangaPan.X) < 0.1 && Math.Abs(next.Y - _mangaPan.Y) < 0.1) return;
         _mangaPan = next;
+        RememberMangaPan();
         MarkReaderPixelsDirty();
         InvalidateVisual();
     }
@@ -173,14 +203,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _mangaPan = default;
         MarkReaderPixelsDirty();
         InvalidateVisual();
-        Emit(new { type = "mangaZoom", zoom = _mangaZoom });
-    }
-
-    private Point ClampMangaPan(double x, double y, double zoom)
-    {
-        var maxX = Math.Max(0, Bounds.Width * (zoom - 1.0));
-        var maxY = Math.Max(0, Bounds.Height * (zoom - 1.0));
-        return new Point(Math.Clamp(x, 0, maxX), Math.Clamp(y, 0, maxY));
+        PublishMangaZoom();
     }
 
     private void PaintPage(SKCanvas canvas, int pageIndex, float offsetX, float offsetY)
@@ -196,20 +219,42 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         PaintLayoutPage(canvas, _layout.Pages[pageIndex], offsetX, offsetY, includeTextOverlays: true);
     }
 
-    private void PaintLayoutPage(SKCanvas canvas, LayoutPage page, float offsetX, float offsetY, bool includeTextOverlays)
+    private void PaintLayoutPage(
+        SKCanvas canvas,
+        LayoutPage page,
+        float offsetX,
+        float offsetY,
+        bool includeTextOverlays,
+        IReadOnlyList<TypesetAnnotationOverlay>? previewAnnotationOverlays = null,
+        string? previewPath = null)
     {
-        using var imagePins = PinImages(page.Images.Select(image => image.Path));
         canvas.Save();
         canvas.Translate(offsetX, offsetY);
+        var manga = _settings.MangaMode;
+        var cullImages = manga || UseScrollPaintOptimizations;
+        Dictionary<string, int>? requests = null;
+        if (!manga && page.Images.Count > 0)
+        {
+            var scale = canvas.TotalMatrix.ScaleX; // includes device scale and manga zoom
+            requests = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var image in page.Images)
+            {
+                if (cullImages && canvas.QuickReject(image.Rect)) continue;
+                requests[image.Path] = Math.Max(requests.GetValueOrDefault(image.Path), ImageDimension(image, scale));
+            }
+        }
+        using var imagePins = requests is null ? null : PinImages(requests.Keys);
         var selectionBands = includeTextOverlays ? SelectionBandsFor(page) : null;
-        var annotationOverlays = includeTextOverlays ? AnnotationOverlaysFor(page) : null;
+        var annotationOverlays = includeTextOverlays ? AnnotationOverlaysFor(page) : previewAnnotationOverlays;
         var searchBands = includeTextOverlays ? SearchBandsFor(page) : null;
         var focusedSearchBands = includeTextOverlays ? FocusedSearchBandsFor(page) : null;
         var highlightBands = includeTextOverlays ? SpeechBandsFor(page) : null;
         var resumeMarker = includeTextOverlays ? ResumeMarkerFor(page) : null;
         lock (_engineGate)
         {
-            var painter = new TypesetPainter(Engine.Fonts, _paintTheme, ResolveImage);
+            var painter = manga
+                ? new TypesetPainter(Engine.Fonts, _paintTheme, imagePainter: DrawMangaImage)
+                : new TypesetPainter(Engine.Fonts, _paintTheme, requests is null ? null : ResolvePlacedImage);
             painter.Paint(
                 canvas,
                 page,
@@ -220,118 +265,40 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 showVerticalDebugBoxes: _showVerticalDebugBoxes,
                 focusedSearchBands: focusedSearchBands,
                 paintBackground: false,
-                resumeMarker: resumeMarker);
+                resumeMarker: resumeMarker,
+                cullOffscreenImages: cullImages);
         }
 
+        if (manga && (includeTextOverlays || previewPath is not null))
+            PaintMangaNotes(canvas, page, previewPath);
         canvas.Restore();
+
+        SKImage? ResolvePlacedImage(string path)
+        {
+            if (!requests!.TryGetValue(path, out var dimension)) return null;
+            var image = ResolveDecodedImage(path, dimension, DecodedImageBudget, cachedOnly: _paintingSpeculativeTile);
+            if (image is null && _paintingSpeculativeTile) _missingSpeculativeImage = true;
+            return image;
+        }
+    }
+
+    private bool DrawMangaImage(SKCanvas canvas, PlacedImage image, SKPaint paint)
+    {
+        // Never wait for a prefetch worker, open a file, or decode on the UI
+        // thread. Completion invalidates both the page and cached scroll tiles.
+        ApplyMangaImageEffects(paint);
+        var crop = image.SourceCrop ?? new SKRect(0, 0, 1, 1);
+        var drawn = false;
+        foreach (var (band, rect) in MangaBands(image, visible: true))
+        {
+            if (canvas.QuickReject(rect)) continue;
+            if (_mangaImages.Draw(canvas, band, rect, crop, paint)) drawn = true;
+            else if (CanUseCachedScroll) _missingSpeculativeImage = true;
+        }
+        return drawn;
     }
 
     private TypesetFontLibrary FontsForPainting => Engine.Fonts;
-
-    private static SKImage? ResolveImage(string path)
-    {
-        lock (ImageCacheLock)
-        {
-            if (ImageCache.TryGetValue(path, out var cached))
-            {
-                ImageCache[path] = (cached.Image, ++_imageCacheTick);
-                return cached.Image;
-            }
-        }
-
-        SKImage? image;
-        try
-        {
-            image = DecodeImageScaled(path);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            Console.WriteLine($"[Libzora] image decode failed {path}: {exception.Message}");
-            return null;
-        }
-        if (image is null) return null;
-
-        lock (ImageCacheLock)
-        {
-            if (ImageCache.TryGetValue(path, out var raced))
-            {
-                // Another reader finished the same decode while we were busy.
-                image.Dispose();
-                ImageCache[path] = (raced.Image, ++_imageCacheTick);
-                return raced.Image;
-            }
-
-            ImageCache[path] = (image, ++_imageCacheTick);
-            TrimImageCacheLocked();
-        }
-        return image;
-    }
-
-    private static IDisposable PinImages(IEnumerable<string> paths)
-    {
-        var pinned = paths
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        if (pinned.Length == 0) return EmptyImagePin.Instance;
-
-        lock (ImageCacheLock)
-        {
-            foreach (var path in pinned)
-            {
-                ImagePins.TryGetValue(path, out var count);
-                ImagePins[path] = count + 1;
-            }
-        }
-        return new ImagePin(pinned);
-    }
-
-    private static void TrimImageCacheLocked()
-    {
-        while (ImageCache.Count > ImageCacheCapacity)
-        {
-            string? oldestKey = null;
-            var oldestUse = long.MaxValue;
-            foreach (var entry in ImageCache)
-            {
-                if (ImagePins.ContainsKey(entry.Key) || entry.Value.UsedAt >= oldestUse) continue;
-                oldestUse = entry.Value.UsedAt;
-                oldestKey = entry.Key;
-            }
-            if (oldestKey is null || !ImageCache.Remove(oldestKey, out var stale)) break;
-            stale.Image.Dispose();
-        }
-    }
-
-    private sealed class ImagePin(string[] paths) : IDisposable
-    {
-        private string[]? _paths = paths;
-
-        public void Dispose()
-        {
-            var released = Interlocked.Exchange(ref _paths, null);
-            if (released is null) return;
-            lock (ImageCacheLock)
-            {
-                foreach (var path in released)
-                {
-                    if (!ImagePins.TryGetValue(path, out var count)) continue;
-                    if (count <= 1) ImagePins.Remove(path);
-                    else ImagePins[path] = count - 1;
-                }
-                TrimImageCacheLocked();
-            }
-        }
-    }
-
-    private sealed class EmptyImagePin : IDisposable
-    {
-        public static readonly EmptyImagePin Instance = new();
-
-        public void Dispose()
-        {
-        }
-    }
 
     /// <summary>
     /// Decodes an illustration into an Avalonia <see cref="WriteableBitmap"/>
@@ -340,6 +307,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     public static WriteableBitmap? DecodePreviewBitmap(string path, int maxDimension = 4096)
     {
         using var bitmap = DecodeSkBitmap(path, maxDimension);
+        return CreateWriteableBitmap(bitmap);
+    }
+
+    private static WriteableBitmap? CreateWriteableBitmap(SKBitmap? bitmap)
+    {
         if (bitmap is null || bitmap.Width <= 0 || bitmap.Height <= 0) return null;
 
         var info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -358,102 +330,107 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         return output;
     }
 
-    /// <summary>
-    /// Decode at the size the page can actually show. A 4000px scan used to be
-    /// decoded in full on the UI thread and then scaled down per frame.
-    /// </summary>
-    private static SKImage? DecodeImageScaled(string path)
+    // Lightboxes and popovers decode independently of a thumbnail already
+    // cached for the page. Always honour their explicit maximum dimension.
+    private static SKBitmap? DecodeSkBitmap(string path, int maxDimension) =>
+        DecodeBitmap(path, maxDimension, (OperatingSystem.IsIOS() ? 32L : 64L) * MiB, false, out _);
+
+    internal static SKImageInfo FitImageInfo(SKSizeI source, int maxDimension, long maxBytes)
     {
-        using var bitmap = DecodeSkBitmap(path, ImageDecodeMaxDimension);
-        return bitmap is null
-            ? null
-            : SKImage.FromPixelCopy(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes);
+        var pixels = Math.Max(1L, maxBytes / 4);
+        var edge = Math.Clamp(maxDimension, 1L, pixels);
+        var scale = Math.Min(1d, Math.Min(edge / (double)Math.Max(source.Width, source.Height),
+            Math.Sqrt(pixels / ((double)source.Width * source.Height))));
+        return new SKImageInfo(Math.Max(1, (int)Math.Floor(source.Width * scale)),
+            Math.Max(1, (int)Math.Floor(source.Height * scale)), SKColorType.Bgra8888, SKAlphaType.Premul);
     }
 
-    private static SKBitmap? DecodeSkBitmap(string path, int maxDimension)
+    private static SKBitmap? DecodeBitmap(string path, int dimension, long maxBytes, bool neighbour, out SKSizeI source)
     {
-        SKCodecResult scaledResult = default;
+        source = default;
         try
         {
             using var stream = File.OpenRead(path);
             using var codec = SKCodec.Create(stream);
-            if (codec is null) return null;
-            var source = codec.Info;
-            if (source.Width <= 0 || source.Height <= 0) return null;
+            if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0) return null;
+            source = new SKSizeI(codec.Info.Width, codec.Info.Height);
+            var target = FitImageInfo(source, dimension, maxBytes);
+            if (neighbour && (long)target.Width * target.Height * 4 > maxBytes / 2) return null;
 
-            var target = ScaledImageInfo(codec, source, maxDimension);
-            var bitmap = new SKBitmap(target);
-            scaledResult = codec.GetPixels(target, bitmap.GetPixels());
-            if (scaledResult is SKCodecResult.Success or SKCodecResult.IncompleteInput)
-                return bitmap;
-            bitmap.Dispose();
+            var scale = Math.Max(target.Width, target.Height) / (float)Math.Max(source.Width, source.Height);
+            // JPEG subsampling is discrete. Ask for the next step up, not the
+            // nearest smaller raster, so a zoomed page is never upscaled twice.
+            if (codec.EncodedFormat == SKEncodedImageFormat.Jpeg) scale = MathF.Ceiling(scale * 8) / 8;
+            var supported = codec.GetScaledDimensions(scale);
+            if (supported.Width <= 0 || supported.Height <= 0) return null;
+            var native = new SKImageInfo(supported.Width, supported.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            var full = new SKImageInfo(source.Width, source.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            // Guard both allocations, including the first decode: PNG and some
+            // other codecs report the full source even for thumbnail requests.
+            var scratchBytes = neighbour ? Math.Min(maxBytes, 16L * MiB) : (OperatingSystem.IsIOS() ? 64L : 128L) * MiB;
+            if ((long)native.Width * native.Height > scratchBytes / 4)
+                return neighbour ? null : DecodeScanlineBands(codec, native, target);
+            var bitmap = DecodeRaster(codec, native);
+            if (bitmap is null && supported != source)
+            {
+                if ((long)full.Width * full.Height > scratchBytes / 4)
+                    return neighbour ? null : DecodeScanlineBands(codec, full, target);
+                bitmap = DecodeRaster(codec, full);
+            }
+            if (bitmap is null || bitmap.Width == target.Width && bitmap.Height == target.Height) return bitmap;
+            using (bitmap)
+                return bitmap.Resize(target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Console.WriteLine($"[Libzora] scaled image decode failed {path}: {exception.Message}");
             return null;
         }
+    }
 
-        // Progressive JPEGs (and several other codecs) only support a limited
-        // set of subsampled sizes. Decode at full size as a fallback, then scale
-        // once in Skia rather than leaving a blank frame.
+    // A codec that cannot subsample may still offer sequential access. Never
+    // fall back to an unbounded full raster if neither operation is supported.
+    internal static SKBitmap? DecodeScanlineBands(SKCodec codec, SKImageInfo native, SKImageInfo target)
+    {
+        if (native.Width > 262144 || (long)native.Width * native.Height > 128L * MiB
+            || codec.StartScanlineDecode(native) != SKCodecResult.Success) return null;
+        var rows = Math.Min(native.Height, 4 * MiB / native.RowBytes);
+        using var buffer = new SKBitmap(native.WithSize(native.Width, rows));
+        using var input = buffer.PeekPixels();
+        SKBitmap? bitmap = new(target);
         try
         {
-            using var stream = File.OpenRead(path);
-            using var codec = SKCodec.Create(stream);
-            if (codec is null) return null;
-            var source = codec.Info;
-            if (source.Width <= 0 || source.Height <= 0) return null;
-            if ((long)source.Width * source.Height > 80_000_000)
+            using var output = bitmap.PeekPixels();
+            var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
+            for (var y = 0; y < native.Height; y += rows)
             {
-                Console.WriteLine($"[Libzora] image too large to decode {path}: {source.Width}x{source.Height} ({scaledResult})");
-                return null;
+                var count = Math.Min(rows, native.Height - y);
+                if (codec.GetScanlines(buffer.GetPixels(), count, buffer.RowBytes) != count) return null;
+                var top = codec.ScanlineOrder == SKCodecScanlineOrder.BottomUp ? native.Height - y - count : y;
+                var start = (int)((long)top * target.Height / native.Height);
+                var end = (int)((long)(top + count) * target.Height / native.Height);
+                if (end <= start) continue;
+                using var from = input.ExtractSubset(new SKRectI(0, 0, native.Width, count));
+                using var to = output.ExtractSubset(new SKRectI(0, start, target.Width, end));
+                if (from is null || to is null || !from.ScalePixels(to, sampling)) return null;
             }
-
-            var sourceInfo = new SKImageInfo(
-                source.Width,
-                source.Height,
-                SKColorType.Bgra8888,
-                SKAlphaType.Premul);
-            using var bitmap = new SKBitmap(sourceInfo);
-            var result = codec.GetPixels(sourceInfo, bitmap.GetPixels());
-            if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
-            {
-                Console.WriteLine($"[Libzora] image decode failed {path}: {result} (scaled: {scaledResult})");
-                return null;
-            }
-
-            var target = FitImageInfo(source, maxDimension);
-            return bitmap.Resize(
-                target,
-                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            var decoded = bitmap;
+            bitmap = null;
+            return decoded;
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        finally { bitmap?.Dispose(); }
+    }
+
+    private static SKBitmap? DecodeRaster(SKCodec codec, SKImageInfo info)
+    {
+        SKBitmap? bitmap = new(info);
+        try
         {
-            Console.WriteLine($"[Libzora] image decode failed {path}: {exception.Message}");
-            return null;
+            var result = codec.GetPixels(info, bitmap.GetPixels());
+            if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
+            var decoded = bitmap;
+            bitmap = null;
+            return decoded;
         }
-    }
-
-    private static SKImageInfo ScaledImageInfo(SKCodec codec, SKImageInfo source, int maxDimension)
-    {
-        var requested = FitImageInfo(source, maxDimension);
-        var supported = codec.GetScaledDimensions(
-            Math.Min(requested.Width / (float)source.Width, requested.Height / (float)source.Height));
-        return new SKImageInfo(
-            Math.Max(1, supported.Width),
-            Math.Max(1, supported.Height),
-            SKColorType.Bgra8888,
-            SKAlphaType.Premul);
-    }
-
-    private static SKImageInfo FitImageInfo(SKImageInfo source, int maxDimension)
-    {
-        var scale = Math.Min(1d, maxDimension / (double)Math.Max(source.Width, source.Height));
-        return new SKImageInfo(
-            Math.Max(1, (int)Math.Round(source.Width * scale)),
-            Math.Max(1, (int)Math.Round(source.Height * scale)),
-            SKColorType.Bgra8888,
-            SKAlphaType.Premul);
+        finally { bitmap?.Dispose(); }
     }
 }

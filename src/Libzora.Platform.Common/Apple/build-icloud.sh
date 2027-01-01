@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Shared Foundation bridge; no Swift runtime or separate storage implementation.
+# Shared Foundation / private CloudKit bridge; no Swift runtime.
 native_rid="$1"
 native_output="$2"
 native_configuration="$3"
@@ -23,19 +23,30 @@ if [[ "$native_configuration" == Debug ]]; then
   native_flags=(-O0 -g)
 fi
 
-xcrun --sdk "$native_sdk" clang \
-  -isysroot "$native_sdk_path" -target "$native_target" \
-  -fobjc-arc -fblocks -fvisibility=hidden -Wall -Wextra \
-  "${native_flags[@]}" -c "$native_source_dir/LibzoraICloud.m" \
-  -o "$native_output/LibzoraICloud.o"
+case "${4:-standard}" in
+  standard) ;;
+  full-beta)
+    [[ ( "$native_rid" == ios-arm64 || "$native_rid" == osx-* ) &&
+       ( "$native_configuration" == Release || "$native_configuration" == Debug ) ]] || exit 2
+    native_flags+=(-DLIBZORA_FULL_BETA=1) ;;
+  *) print -u2 "Unknown iCloud bridge policy."; exit 2 ;;
+esac
+
+for unit in LibzoraICloud LibzoraCloudKit; do
+  xcrun --sdk "$native_sdk" clang \
+    -isysroot "$native_sdk_path" -target "$native_target" \
+    -fobjc-arc -fblocks -fvisibility=hidden -Wall -Wextra \
+    "${native_flags[@]}" -c "$native_source_dir/$unit.m" \
+    -o "$native_output/$unit.o"
+done
 
 if [[ "$native_kind" == dynamic ]]; then
   xcrun --sdk "$native_sdk" clang \
     -isysroot "$native_sdk_path" -target "$native_target" \
-    -dynamiclib -framework Foundation \
+    -dynamiclib -framework Foundation -framework CloudKit \
     -Wl,-install_name,@rpath/libLibzoraICloud.dylib \
-    "$native_output/LibzoraICloud.o" -o "$native_output/libLibzoraICloud.dylib"
+    "$native_output/LibzoraICloud.o" "$native_output/LibzoraCloudKit.o" -o "$native_output/libLibzoraICloud.dylib"
 else
   xcrun --sdk "$native_sdk" libtool -static \
-    -o "$native_output/libLibzoraICloud.a" "$native_output/LibzoraICloud.o"
+    -o "$native_output/libLibzoraICloud.a" "$native_output/LibzoraICloud.o" "$native_output/LibzoraCloudKit.o"
 fi

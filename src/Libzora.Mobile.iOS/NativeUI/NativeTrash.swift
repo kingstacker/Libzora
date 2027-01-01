@@ -1,8 +1,23 @@
 import SwiftUI
 
 struct NativeTrash: View {
+    private struct TrashStatus: Decodable {
+        let pendingCloudPurgeCount: Int
+        let retainsCloudFiles: Bool
+        let canReclaimCloudFiles: Bool
+
+        var message: String? {
+            guard pendingCloudPurgeCount > 0 else { return nil }
+            if retainsCloudFiles {
+                return L("当前云存储不支持安全回收，已保留远端文件；清空回收站不会释放这部分云端空间。")
+            }
+            guard canReclaimCloudFiles else { return nil }
+            return L("有 {0} 项已永久删除，将在下次同步时释放云端文件。", pendingCloudPurgeCount)
+        }
+    }
     @ObservedObject var store: NativeStore
     @State private var items: [TrashRecord] = []
+    @State private var trashStatus: TrashStatus?
     @State private var loading = true
     @State private var busy = false
     @State private var openedItemId: String?
@@ -17,6 +32,15 @@ struct NativeTrash: View {
                             .foregroundStyle(NativeTheme.secondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 36)
                     }
+                    if !loading, let message = trashStatus?.message {
+                        Text(message)
+                            .font(NativeTheme.font(12, relativeTo: .caption))
+                            .foregroundStyle(NativeTheme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .padding(.bottom, 4)
+                            .accessibilityIdentifier("trash.pendingCloudPurge")
+                    }
                     ForEach(items) { item in
                         NativeSwipeDeleteCard(itemId: item.id, openedEntryId: $openedItemId, disabled: busy,
                             cardIdentifier: "trash.item.\(item.id)", deleteIdentifier: "trash.delete.\(item.id)",
@@ -29,7 +53,7 @@ struct NativeTrash: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.trailing, 80).padding(16)
-                            .background(NativeTheme.surface.opacity(store.preferences.colorfulMode ? 0.85 : 1),
+                            .background(NativeTheme.surface.opacity(store.isColorfulModeActive ? 0.85 : 1),
                                 in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         // This sibling overlay is above, not inside, the card's UIKit touch layer.
@@ -66,22 +90,28 @@ struct NativeTrash: View {
             .refreshable { openedItemId = nil; await load() }
         }
         .font(NativeTheme.font()).modifier(NativeGroupedListBackground()).disabled(busy)
-        .navigationTitle(L("回收站")).navigationBarTitleDisplayMode(.inline).navigationBarHidden(false)
-        .nativeBackButton()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(L("清空"), role: .destructive) {
-                    openedItemId = nil
-                    store.perform { await performCommand("trash.empty", [:]) }
-                }.disabled(busy || items.isEmpty).accessibilityLabel(L("清空回收站"))
-                    .accessibilityIdentifier("trash.empty")
+        .nativePageBar(
+            title: L("回收站"),
+            trailing: .title(
+                L("清空"),
+                destructive: true,
+                disabled: busy || items.isEmpty,
+                accessibilityLabel: L("清空回收站"),
+                identifier: "trash.empty"
+            ) {
+                openedItemId = nil
+                store.perform { await performCommand("trash.empty", [:]) }
             }
-        }
+        )
         .task { await load() }
+        .onChange(of: store.syncDataRevision) { _ in Task { await load() } }
     }
     private func load() async {
         defer { loading = false }
-        do { items = try await store.request("trash.get") }
+        do {
+            items = try await store.request("trash.get")
+            trashStatus = try? await store.request("trash.status")
+        }
         catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
     }
     @MainActor private func performCommand(_ command: String, _ args: [String: Any]) async {
@@ -91,6 +121,7 @@ struct NativeTrash: View {
         do {
             try await store.command(command, args)
             items = try await store.request("trash.get")
+            trashStatus = try? await store.request("trash.status")
             try await store.refreshLibrary()
         } catch { if !Task.isCancelled { store.failure = error.localizedDescription } }
     }

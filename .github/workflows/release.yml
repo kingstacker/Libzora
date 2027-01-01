@@ -1,171 +1,109 @@
 name: Release
+run-name: "${{ inputs.mode }} ${{ inputs.deployment }} ${{ inputs.version }} @ ${{ github.ref_name }}"
 
 on:
-  push:
-    branches:
-      - master
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "留空根据所选分支的开发版本发布稳定版，也可填写已有标签"
-        required: false
+      deployment:
+        description: "dev: beta；master: stable-beta（桌面稳定版 + Beta 账号）或 production（正式账号）"
+        required: true
+        type: choice
+        options: [beta, stable-beta, production]
+        default: beta
+      version:
+        description: "beta 填 X.Y.Z-dev.N；两种稳定版填 X.Y.Z，不带 v"
+        required: true
         type: string
+      mode:
+        description: "预检 / 仅打包（含 macOS 签名公证）/ 打包并发布桌面版"
+        required: true
+        type: choice
+        options: [dry-run, package, publish]
+        default: dry-run
+      ios_build:
+        description: "可选 iOS 构建号，仅生成同一提交的本机打包命令"
+        type: string
+        default: ""
+      confirmation:
+        description: "稳定版填 PACKAGE 或 PUBLISH 加版本号；stable-beta 在版本号前加 BETA-ACCOUNTS；预检留空"
+        type: string
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  group: client-release-${{ inputs.mode == 'dry-run' && github.run_id || (inputs.deployment == 'beta' && 'beta' || 'stable') }}
   cancel-in-progress: false
 
 jobs:
   prepare:
-    name: Resolve stable release version
+    name: Validate dispatch and check availability
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       source_sha: ${{ steps.version.outputs.source_sha }}
+      build: ${{ steps.version.outputs.build }}
       publish: ${{ steps.version.outputs.publish }}
+      channel: ${{ steps.version.outputs.channel }}
+      rollback: ${{ steps.gate.outputs.rollback }}
     steps:
-      - name: Resolve release tag
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate release inputs and pinned configuration
         id: version
-        uses: actions/github-script@v7
         env:
-          REQUESTED_TAG: ${{ inputs.tag }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release-preflight.py --actions --deployment "$DEPLOYMENT" --version "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check branch, version and rollback release
+        id: gate
+        uses: actions/github-script@v7
         with:
           script: |
-            let tag = process.env.REQUESTED_TAG?.trim();
-            let sourceRef = tag ? `refs/tags/${tag}` : context.sha;
-            const masterPush = context.eventName === 'push' && context.ref === 'refs/heads/master';
-            if (context.ref.startsWith('refs/tags/')) {
-              tag = context.ref.replace('refs/tags/', '');
-              sourceRef = context.ref;
-            } else if (!tag) {
-              const { data: file } = await github.rest.repos.getContent({
-                owner: context.repo.owner, repo: context.repo.repo,
-                path: 'Directory.Build.props', ref: context.sha
-              });
-              const props = Buffer.from(file.content, 'base64').toString('utf8');
-              const match = props.match(/<Version>(\d+\.\d+\.\d+)-dev\.\d+(?:\.\d+)?<\/Version>/);
-              if (!match) throw new Error('Selected branch must contain an X.Y.Z-dev.N version');
-              tag = `v${match[1]}`;
-              if (masterPush) {
-                const releases = await github.paginate(github.rest.repos.listReleases, {
-                  owner: context.repo.owner, repo: context.repo.repo, per_page: 100
-                });
-                const candidates = releases.filter(r => !r.draft && /^v?\d+\.\d+\.\d+-dev\.\d+(?:\.\d+)?$/.test(r.tag_name));
-                candidates.sort((a, b) => b.tag_name.replace(/^v/, '').localeCompare(a.tag_name.replace(/^v/, ''), 'en', { numeric: true }));
-                for (const candidate of candidates) {
-                  const candidateTag = `v${candidate.tag_name.replace(/^v/, '').split('-dev.')[0]}`;
-                  if (candidateTag.localeCompare(tag, 'en', { numeric: true }) < 0) continue;
-                  const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
-                    owner: context.repo.owner, repo: context.repo.repo,
-                    basehead: `${candidate.tag_name}...${context.sha}`
-                  });
-                  if (comparison.status === 'ahead' || comparison.status === 'identical') {
-                    tag = candidateTag;
-                    break;
-                  }
-                }
-              }
-              try {
-                await github.rest.git.getRef({owner: context.repo.owner, repo: context.repo.repo, ref: `tags/${tag}`});
-                if (masterPush) {
-                  core.info(`Stable tag ${tag} already exists; skipping duplicate release`);
-                  core.setOutput('publish', 'false');
-                  return;
-                }
-                throw new Error(`Stable tag ${tag} already exists; specify it explicitly to rebuild`);
-              } catch (error) {
-                if (error.status !== 404) throw error;
-              }
-            }
-            if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag || '')) throw new Error('Invalid release tag');
-            const { data: source } = await github.rest.repos.getCommit({
-              owner: context.repo.owner, repo: context.repo.repo, ref: sourceRef
-            });
-            core.setOutput('tag', tag);
-            core.setOutput('source_sha', source.sha);
-            core.setOutput('publish', 'true');
-            core.info(`Release tag: ${tag}; immutable build source: ${source.sha}`);
+            await require('./scripts/release-gate.cjs')({github, context, core});
+      - name: Require macOS signing configuration before building
+        if: steps.version.outputs.build == 'true'
+        env:
+          HAS_CERT: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          HAS_NOTARY: ${{ secrets.APPLE_NOTARY_KEY_BASE64 != '' && secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_ISSUER != '' }}
+          HAS_PROFILE: ${{ secrets[inputs.deployment == 'production' && 'APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64' || 'APPLE_BETA_ICLOUD_PROVISIONING_PROFILE_BASE64'] != '' }}
+        run: |
+          if [[ "$HAS_CERT:$HAS_NOTARY:$HAS_PROFILE" != true:true:true ]]; then
+            echo 'Missing Developer ID, notarization or channel-specific iCloud profile configuration.' >&2
+            exit 1
+          fi
+
   windows:
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true'
-    name: Build and publish Avalonia Windows release
-    runs-on: windows-2022
-    timeout-minutes: 90
-    env:
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-      RELEASE_DIR: ${{ github.workspace }}\artifacts\github-release
-
-    steps:
-      - name: Check out immutable release sources
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.source_sha }}
-
-      - name: Set up repository .NET SDK
-        uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-          check-latest: false
-          skip-lts-prepass: true
-      - name: Cache NuGet packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.nuget/packages
-          key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-v1-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Resolve and validate version
-        id: version
-        shell: pwsh
-        run: |
-          if ($env:RELEASE_TAG -notmatch '^v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
-            throw "版本标签必须符合 vX.Y.Z 或 vX.Y.Z-prerelease：$env:RELEASE_TAG"
-          }
-          "version=$($Matches.version)" >> $env:GITHUB_OUTPUT
-          "prerelease=$($Matches.version.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-
-      - name: Install release toolchain
-        shell: pwsh
-        run: |
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "Chocolatey 安装发布工具失败：$LASTEXITCODE" }
-
-      - name: Build installer and portable package
-        shell: pwsh
-        run: |
-          .\scripts\Build-Release.ps1 `
-            -Version '${{ steps.version.outputs.version }}' `
-            -OutputRoot $env:RELEASE_DIR
-
-      - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: Libzora-${{ steps.version.outputs.version }}-win-x64
-          path: |
-            ${{ env.RELEASE_DIR }}/*.exe
-            ${{ env.RELEASE_DIR }}/*.zip
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
+    if: needs.prepare.outputs.build == 'true'
+    uses: ./.github/workflows/windows-release.yml
+    with:
+      version: ${{ inputs.version }}
+      account_channel: ${{ needs.prepare.outputs.channel }}
 
   linux:
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true'
+    if: needs.prepare.outputs.build == 'true'
     name: Build Linux packages
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      EXPECTED_CHANNEL: ${{ needs.prepare.outputs.channel }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -178,6 +116,13 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache pinned Calibre assets
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/libzora-calibre
+          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Resolve version
         id: version
         shell: bash
@@ -185,9 +130,9 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?)$ ]] || exit 1
           echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
       - name: Build amd64 packages
-        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-x64
+        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-x64 "$EXPECTED_CHANNEL"
       - name: Build arm64 packages
-        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-arm64
+        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-arm64 "$EXPECTED_CHANNEL"
       - name: Smoke-test Linux amd64 package
         shell: bash
         run: |
@@ -214,10 +159,10 @@ jobs:
 
   macos:
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true'
+    if: needs.prepare.outputs.build == 'true'
     name: Build macOS package (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -233,11 +178,13 @@ jobs:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       # Pin the same Xcode 26 Icon Composer toolchain on both native images.
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      EXPECTED_CHANNEL: ${{ needs.prepare.outputs.channel }}
       LIBZORA_DMG_STYLE: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -250,6 +197,13 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache pinned Calibre assets
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/libzora-calibre
+          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Resolve version
         id: version
         shell: bash
@@ -275,84 +229,43 @@ jobs:
           key: macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-${{ steps.xcode.outputs.cache-key }}-${{ hashFiles('scripts/build-macos-mtp-deps.sh', 'docs/macos-mtp-corresponding-source.md') }}
           restore-keys: |
             macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-
+      - name: Check out signing helpers from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-macos-signing
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/macos/ci-signing.py
+            scripts/macos/actions-build.py
       - name: Configure Apple signing and notarization
+        id: signing
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
           APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
-          APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets[inputs.deployment == 'production' && 'APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64' || 'APPLE_BETA_ICLOUD_PROVISIONING_PROFILE_BASE64'] }}
         shell: bash
-        run: |
-          set -euo pipefail
-          has_certificate=false
-          [[ -n "${APPLE_CERTIFICATE_P12_BASE64:-}" ]] && has_certificate=true
-          has_notary=false
-          [[ -n "${APPLE_NOTARY_KEY_BASE64:-}${APPLE_NOTARY_KEY_ID:-}${APPLE_NOTARY_ISSUER:-}" ]] && has_notary=true
-
-          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && "$has_certificate" == false ]]; then
-            echo "APPLE_SIGNING_IDENTITY requires APPLE_CERTIFICATE_P12_BASE64." >&2
-            exit 1
-          fi
-          if [[ "$has_certificate" == false && "$has_notary" == false ]]; then
-            echo "No Apple distribution credentials configured; the package will be ad-hoc signed."
-            exit 0
-          fi
-          if [[ "$has_certificate" == false || "$has_notary" == false || -z "${APPLE_CERTIFICATE_PASSWORD:-}" || -z "${APPLE_NOTARY_KEY_BASE64:-}" || -z "${APPLE_NOTARY_KEY_ID:-}" || -z "${APPLE_NOTARY_ISSUER:-}" ]]; then
-            echo "Configure APPLE_CERTIFICATE_P12_BASE64, APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY_BASE64, APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER together, or leave all of them unset for an ad-hoc build." >&2
-            exit 1
-          fi
-
-          if [[ -z "${APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64:-}" ]]; then
-            echo "Configure APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64 with a Developer ID profile authorizing iCloud.com.kingstacker.libzora." >&2
-            exit 1
-          fi
-          icloud_profile="$RUNNER_TEMP/libzora-icloud.provisionprofile"
-          printf '%s' "$APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64" | base64 -D > "$icloud_profile"
-          chmod 600 "$icloud_profile"
-
-          keychain="$RUNNER_TEMP/libzora-signing.keychain-db"
-          keychain_password="${APPLE_KEYCHAIN_PASSWORD:-$(openssl rand -hex 24)}"
-          echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$RUNNER_TEMP/libzora-certificate.p12"
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/libzora-certificate.p12" \
-            -k "$keychain" -P "${APPLE_CERTIFICATE_PASSWORD:-}" \
-            -T /usr/bin/codesign -T /usr/bin/security
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k "$keychain_password" "$keychain" >/dev/null
-
-          identity="${APPLE_SIGNING_IDENTITY:-}"
-          if [[ -z "$identity" ]]; then
-            identity="$(security find-identity -v -p codesigning "$keychain" |
-              sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
-          fi
-          if [[ -z "$identity" ]]; then
-            echo "No Developer ID Application identity was found in the imported certificate." >&2
-            exit 1
-          fi
-
-          notary_key="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
-          echo "$APPLE_NOTARY_KEY_BASE64" | base64 -D > "$notary_key"
-          chmod 600 "$notary_key"
-          {
-            echo "APPLE_SIGNING_IDENTITY=$identity"
-            echo "APPLE_NOTARY_KEY_PATH=$notary_key"
-            echo "APPLE_NOTARY_KEY_ID=$APPLE_NOTARY_KEY_ID"
-            echo "APPLE_NOTARY_ISSUER=$APPLE_NOTARY_ISSUER"
-            echo "APPLE_REQUIRE_NOTARIZATION=1"
-            echo "APPLE_ICLOUD_PROVISIONING_PROFILE=$icloud_profile"
-            echo "APPLE_REQUIRE_ICLOUD=1"
-          } >> "$GITHUB_ENV"
-          echo "Configured Developer ID signing and notarization."
+        run: python3 -I .ci-macos-signing/scripts/macos/ci-signing.py
       - name: Build macOS package
         shell: bash
-        run: bash scripts/build-macos-release.sh '${{ steps.version.outputs.version }}' artifacts/macos '${{ matrix.rid }}'
+        run: bash scripts/build-macos-release.sh '${{ steps.version.outputs.version }}' artifacts/macos '${{ matrix.rid }}' "$EXPECTED_CHANNEL"
+      - name: Remove Apple signing credentials
+        if: always()
+        shell: bash
+        run: python3 -I .ci-macos-signing/scripts/macos/ci-signing.py cleanup
+      - name: Preserve Apple notarization submission results
+        if: ${{ always() && env.APPLE_NOTARY_RESULTS_DIR != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Apple-notarization-${{ github.run_id }}-${{ matrix.rid }}
+          path: ${{ runner.temp }}/libzora-notary-results/*.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Verify and smoke-test macOS bundle
         shell: bash
         run: |
@@ -376,7 +289,10 @@ jobs:
             --install-to "$work/Libzora.app" --no-launch --no-eject
           hdiutil detach "$mountpoint" >/dev/null
           trap - EXIT
-          plutil -lint "$work/Libzora.app/Contents/Info.plist"
+          info="$work/Libzora.app/Contents/Info.plist"
+          plutil -lint "$info"
+          test "$(plutil -extract LibzoraAccountDeployment raw "$info")" = "$EXPECTED_CHANNEL"
+          test "$(plutil -extract CFBundleIdentifier raw "$info")" = io.github.kingstacker.libzora
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$work/Libzora.app/Contents/Info.plist")" = Libzora
           test -s "$work/Libzora.app/Contents/Resources/Assets.car"
           test -s "$work/Libzora.app/Contents/Resources/Libzora.icns"
@@ -412,95 +328,105 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-  github-release:
-    name: Publish Windows, Linux, and macOS release
+  review:
     needs: [prepare, windows, linux, macos]
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.inventory.outputs.digest }}
+      plan: ${{ steps.plan.outputs.plan }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-      RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
-      GH_TOKEN: ${{ github.token }}
+      ROLLBACK: ${{ needs.prepare.outputs.rollback }}
+      DEPLOYMENT: ${{ inputs.deployment }}
     steps:
-      # Checkout must run BEFORE the artifact download: it cleans the
-      # workspace and would otherwise delete the downloaded release files.
-      - name: Check out sources for changelog
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
-          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: Libzora-*
           path: artifacts
           merge-multiple: true
-      - name: Create checksums
+      - name: Review exact desktop assets
+        id: inventory
         run: |
-          cd artifacts
-          sha256sum * > SHA256SUMS.txt
+          set -euo pipefail
+          python3 -I scripts/release-preflight.py --deployment "$DEPLOYMENT" --ref "$GITHUB_REF" \
+            --version "${RELEASE_TAG#v}" --packages artifacts > "$RUNNER_TEMP/checksums"
+          echo "digest=$(sha256sum < "$RUNNER_TEMP/checksums" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $RELEASE_TAG @ $GITHUB_SHA"
+            echo '```'
+            cat "$RUNNER_TEMP/checksums"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # The 45-minute review window starts after notarization, not at dispatch.
+      - name: Prepare immutable stable plan for owner approval
+        id: plan
+        if: inputs.deployment != 'beta' && needs.prepare.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          plan="$RUNNER_TEMP/desktop-plan.json"
+          python3 -I scripts/client-release.py plan --environment "$DEPLOYMENT" --version "${RELEASE_TAG#v}" \
+            --build "$GITHUB_RUN_NUMBER" --channel desktop-stable --rollback "$ROLLBACK" --out "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "plan=$(cat "$plan")" >> "$GITHUB_OUTPUT"
+          echo "plan_sha256=$(sha256sum < "$plan" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  github-release:
+    permissions:
+      contents: write
+      actions: read
+    name: Publish reviewed desktop packages
+    needs: [prepare, review]
+    if: needs.prepare.outputs.publish == 'true' && inputs.mode == 'publish'
+    environment: ${{ inputs.deployment == 'beta' && 'client-beta' || 'client-production' }}
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+      REVIEWED_ROLLBACK: ${{ needs.prepare.outputs.rollback }}
+      DEPLOYMENT: ${{ inputs.deployment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Libzora-*
+          path: artifacts
+          merge-multiple: true
+      - name: Recheck reviewed inventory
+        env:
+          REVIEWED_DIGEST: ${{ needs.review.outputs.digest }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release-preflight.py --deployment "$DEPLOYMENT" --ref "$GITHUB_REF" \
+            --version "${RELEASE_TAG#v}" --packages artifacts > "$RUNNER_TEMP/checksums"
+          test "$(sha256sum < "$RUNNER_TEMP/checksums" | cut -d' ' -f1)" = "$REVIEWED_DIGEST"
+          mv "$RUNNER_TEMP/checksums" artifacts/SHA256SUMS.txt
       - name: Generate detailed changelog
+        if: inputs.deployment != 'beta'
         shell: bash
         run: |
           set -euo pipefail
-          tag="${RELEASE_TAG#v}"
-          changelog="$RUNNER_TEMP/libzora-release-notes.md"
-          changelog_en="$RUNNER_TEMP/libzora-release-notes.en.md"
-
-          extract_release_section() {
-            local source="$1"
-            local output="$2"
-            : > "$output"
-            if [[ -f "$source" ]]; then
-              # Only a level-2 heading ends the section so "###" subsections survive.
-              awk -v ver="$tag" '
-                BEGIN { pattern = "^## +\\[?v?" ver "\\]?([) .:-]|$)" }
-                $0 ~ pattern { found = 1; next }
-                found && /^## / { exit }
-                found { print }
-              ' "$source" > "$output" || true
-              sed -i '/./,$!d' "$output"
-            fi
-          }
-
-          # A matching section in either language is the curated release catalogue.
-          extract_release_section CHANGELOG.md "$changelog"
-          extract_release_section CHANGELOG.en.md "$changelog_en"
-
-          # 2) Fall back to a detailed commit log since the previous tag.
-          if [[ ! -s "$changelog" ]]; then
-            prev_tag="$(git describe --tags --abbrev=0 "HEAD^" 2>/dev/null || true)"
-            range="${prev_tag:+${prev_tag}..}HEAD"
-            {
-              echo "## 更新内容"
-              echo
-              if [[ -n "$prev_tag" ]]; then
-                echo "范围：\`${prev_tag} → ${RELEASE_TAG}\`"
-              else
-                echo "首个发布版本。"
-              fi
-              echo
-              git log --no-merges --date=short \
-                --pretty=format:"- %ad %s ([%h](https://github.com/${GITHUB_REPOSITORY}/commit/%H))" \
-                "$range"
-              echo
-            } > "$changelog"
-          fi
-
+          notes="$RUNNER_TEMP/libzora-release-notes.md"
+          english="$RUNNER_TEMP/libzora-release-notes.en.md"
+          args=(--deployment "$DEPLOYMENT" --ref "$GITHUB_REF" --version "${RELEASE_TAG#v}")
+          python3 -I scripts/release-preflight.py "${args[@]}" --notes zh-CN > "$notes"
+          python3 -I scripts/release-preflight.py "${args[@]}" --notes en-US > "$english"
           {
             echo '<!-- libzora-release-notes:zh-CN -->'
             echo '## 中文'
-            cat "$changelog"
-            if [[ -s "$changelog_en" ]]; then
-              echo
-              echo '<!-- libzora-release-notes:en-US -->'
-              echo '## English'
-              cat "$changelog_en"
-            fi
-          } > "$RUNNER_TEMP/libzora-release-notes.combined.md"
-          mv "$RUNNER_TEMP/libzora-release-notes.combined.md" "$changelog"
-
-          test -s "$changelog"
-          echo "----- release notes -----"
-          cat "$changelog"
+            cat "$notes"
+            echo
+            echo '<!-- libzora-release-notes:en-US -->'
+            echo '## English'
+            cat "$english"
+          } > "$RUNNER_TEMP/combined.md"
+          mv "$RUNNER_TEMP/combined.md" "$notes"
       - name: Create update manifest
         shell: bash
         run: |
@@ -515,7 +441,12 @@ jobs:
           test -f "artifacts/${mac_x64_name}"
           test -f "artifacts/${checksum_name}"
           prerelease=false
-          [[ "$version" == *-* ]] && prerelease=true
+          notes_args=(--arg body "" --arg body_en "")
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          else
+            notes_args=(--rawfile body "$RUNNER_TEMP/libzora-release-notes.md" --rawfile body_en "$RUNNER_TEMP/libzora-release-notes.en.md")
+          fi
           download_base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
           assets_json="$(
             for file in artifacts/*; do
@@ -531,8 +462,7 @@ jobs:
           jq -n \
             --arg tag_name "$RELEASE_TAG" \
             --arg html_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" \
-            --rawfile body "$RUNNER_TEMP/libzora-release-notes.md" \
-            --rawfile body_en "$RUNNER_TEMP/libzora-release-notes.en.md" \
+            "${notes_args[@]}" \
             --argjson assets "$assets_json" \
             --argjson prerelease "$prerelease" \
             '{
@@ -544,57 +474,47 @@ jobs:
               prerelease: $prerelease,
               assets: $assets
             }' > artifacts/update-manifest.json
-      # Do not consume a stable version if a build, smoke test, or artifact
-      # preparation failed. Existing tags are verified, never moved.
-      - name: Create or verify release tag after successful builds
+      - name: Verify immutable desktop release plan
+        if: inputs.deployment != 'beta'
+        env:
+          RELEASE_PLAN: ${{ needs.review.outputs.plan }}
+          RELEASE_PLAN_SHA256: ${{ needs.review.outputs.plan_sha256 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RELEASE_PLAN" | python3 -I scripts/client-release.py verify-ci --environment "$DEPLOYMENT" \
+            --digest "$RELEASE_PLAN_SHA256" --sha "$RELEASE_SOURCE_SHA" --tag "$RELEASE_TAG" --channel desktop-stable
+      - name: Recheck protection and reserve a new tag
         uses: actions/github-script@v7
         with:
           script: |
-            const tag = process.env.RELEASE_TAG;
-            const source = process.env.RELEASE_SOURCE_SHA;
-            if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag || '') || !/^[a-f0-9]{40}$/.test(source || '')) {
-              throw new Error('Invalid release tag or immutable build SHA');
-            }
-            try {
-              await github.rest.git.getRef({
-                owner: context.repo.owner, repo: context.repo.repo, ref: `tags/${tag}`
-              });
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              try {
-                await github.rest.git.createRef({
-                  owner: context.repo.owner, repo: context.repo.repo,
-                  ref: `refs/tags/${tag}`, sha: source
-                });
-              } catch (creationError) {
-                // A concurrent run may have created it; still verify its SHA.
-                if (creationError.status !== 422) throw creationError;
-              }
-            }
-            const { data: commit } = await github.rest.repos.getCommit({
-              owner: context.repo.owner, repo: context.repo.repo, ref: `refs/tags/${tag}`
-            });
-            if (commit.sha !== source) {
-              throw new Error(`Refusing to move ${tag}: it does not match built commit ${source}`);
-            }
-            core.info(`Verified release tag ${tag} at ${source}`);
-      - name: Create or update GitHub Release
+            await require('./scripts/release-gate.cjs')({github, context, core}, true);
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          prerelease=()
-          [[ "$version" == *-* ]] && prerelease=(--prerelease)
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" artifacts/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$RELEASE_TAG" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "Libzora $RELEASE_TAG" \
-              --notes-file "$RUNNER_TEMP/libzora-release-notes.md"
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            args=(--prerelease --notes "开发测试版 / Development build. 请从下方 Assets 下载对应平台安装包，并使用 SHA256SUMS.txt 校验。Download the package for your platform from Assets below and verify it with SHA256SUMS.txt.")
           else
-            gh release create "$RELEASE_TAG" artifacts/* \
-              --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "Libzora $RELEASE_TAG" \
-              --notes-file "$RUNNER_TEMP/libzora-release-notes.md" \
-              "${prerelease[@]}"
+            args=(--notes-file "$RUNNER_TEMP/libzora-release-notes.md")
           fi
+          gh release create "$RELEASE_TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Libzora $RELEASE_TAG" "${args[@]}"
+      - name: Mirror published desktop packages
+        id: downloads
+        if: github.repository == 'kingstacker/Libzora' && vars.DOWNLOAD_R2_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 35
+        env:
+          DOWNLOAD_R2_ACCOUNT_ID: ${{ secrets.DOWNLOAD_R2_ACCOUNT_ID }}
+          DOWNLOAD_R2_BUCKET: ${{ secrets.DOWNLOAD_R2_BUCKET }}
+          DOWNLOAD_R2_BUCKET_SHA256: ${{ vars.DOWNLOAD_R2_BUCKET_SHA256 }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DOWNLOAD_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DOWNLOAD_R2_SECRET_ACCESS_KEY }}
+        run: python3 -I scripts/download-mirror.py publish --tag "$RELEASE_TAG" --packages artifacts --prune
+      - name: Report mirror failure separately from publication
+        if: always() && steps.downloads.outcome == 'failure'
+        run: |
+          echo '::warning::GitHub Release already published. Retry only the download mirror; do not republish the tag.'
+          echo 'Download mirror incomplete. Check public metadata and retry the mirror only (docs/client-release.md).' >> "$GITHUB_STEP_SUMMARY"

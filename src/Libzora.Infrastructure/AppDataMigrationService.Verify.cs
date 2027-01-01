@@ -24,16 +24,13 @@ public sealed partial class AppDataMigrationService
         }
 
         var requiredLibraries = copiedDatabases
-            .Where(path => path.EndsWith("/libzora.db", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(path, "libzora.db", StringComparison.OrdinalIgnoreCase))
+            .Where(path => Path.GetFileName(path) == "libzora.db")
             .ToArray();
         if (requiredLibraries.Length == 0)
             throw new InvalidDataException("迁移数据中缺少书库数据库。");
 
         var activeDatabase = Path.Combine(
-            root,
-            activeDataRelativePath.Replace('/', Path.DirectorySeparatorChar),
-            "libzora.db");
+            root, activeDataRelativePath.Replace('/', Path.DirectorySeparatorChar), "libzora.db");
         if (!File.Exists(activeDatabase))
             throw new InvalidDataException("迁移后的主书库数据库缺失。");
 

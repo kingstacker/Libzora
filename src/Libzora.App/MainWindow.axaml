@@ -117,6 +117,18 @@
                             <TranslateTransform Y="-2" />
                         </Path.RenderTransform>
                     </Path>
+                    <Ellipse Width="19"
+                             Height="19"
+                             Stroke="{DynamicResource InkBrush}"
+                             StrokeThickness="1"
+                             Opacity="0.32"
+                             IsVisible="{Binding HasSyncTransferProgress}"
+                             IsHitTestVisible="False" />
+                    <Path Data="{Binding SyncTransferPieGeometry}"
+                          Fill="{DynamicResource InkBrush}"
+                          Opacity="0.36"
+                          IsVisible="{Binding HasSyncTransferProgress}"
+                          IsHitTestVisible="False" />
                 </Grid>
             </Border>
         </DataTemplate>
@@ -2575,36 +2587,50 @@
                 <ScrollViewer x:Name="ReadingDashboardScrollViewer" Classes="dashboardScroll"
                               Grid.Row="1" Margin="0,20,0,0" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="16">
-                        <Grid x:Name="DashboardMetricsGrid" ColumnDefinitions="*,*,*,*,*" ColumnSpacing="12">
-                            <Border Classes="flatMetric" Padding="14,12">
-                                <StackPanel Spacing="3">
-                                    <TextBlock Text="{DynamicResource Ui.Auto.3CCEA88494F876E9}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DashboardTotalTimeText" Text="0" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DashboardDailyAverageText" Text="{DynamicResource Ui.Auto.E1FD8BC385380027}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DashboardListeningHintText" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" IsVisible="False" />
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="1" Classes="flatMetric" Padding="14,12">
+                        <Grid x:Name="DashboardMetricsGrid" RowDefinitions="Auto,Auto" ColumnDefinitions="*,*,*,*" RowSpacing="12" ColumnSpacing="12">
+                            <Grid Grid.ColumnSpan="4" ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                                <Border Classes="flatMetric" Padding="14,12">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="{DynamicResource Ui.Auto.3CCEA88494F876E9}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardTotalTimeText" Text="0" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardDailyAverageText" Text="{DynamicResource Ui.Auto.E1FD8BC385380027}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardListeningHintText" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" IsVisible="False" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Classes="flatMetric" Padding="14,12">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="{DynamicResource Ui.Reading.TotalWords}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardTotalWordsText" Text="—" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="2" Classes="flatMetric" Padding="14,12">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="{DynamicResource Ui.Reading.AverageSpeed}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="DashboardAverageSpeedText" Text="—" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                            <Border Grid.Row="1" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.A4D3E9ED3C64AE28}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardStreakText" Text="{DynamicResource Ui.Auto.2E878CA6410E7711}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{DynamicResource Ui.Auto.FBD5755F75159075}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="2" Classes="flatMetric" Padding="14,12">
+                            <Border Grid.Row="1" Grid.Column="1" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.39198D42F3794824}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardBooksStartedText" Text="{DynamicResource Ui.Auto.106392390AAB29EF}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardAverageProgressText" Text="{DynamicResource Ui.Auto.4CDF93F7A6D263FC}" FontSize="10" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="3" Classes="flatMetric" Padding="14,12">
+                            <Border Grid.Row="1" Grid.Column="2" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.8F8C2CA5EC429922}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardBooksFinishedText" Text="{DynamicResource Ui.Auto.106392390AAB29EF}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="4" Classes="flatMetric" Padding="14,12">
+                            <Border Grid.Row="1" Grid.Column="3" Classes="flatMetric" Padding="14,12">
                                 <StackPanel Spacing="3">
                                     <TextBlock Text="{DynamicResource Ui.Auto.7B77D050A183CB98}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DashboardBookmarksText" Text="0 / 0" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -2665,7 +2691,7 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="local:Stage3DashboardBarViewModel">
-                                                <Grid Classes="dashboardBarRow" Background="Transparent" ColumnDefinitions="120,*,Auto" ColumnSpacing="8" Margin="0,4" ToolTip.Tip="{Binding ValueLabel}">
+                                                <Grid Classes="dashboardBarRow" Background="Transparent" ColumnDefinitions="120,*,Auto" ColumnSpacing="8" Margin="0,4" ToolTip.Tip="{Binding ToolTipLabel}">
                                                     <TextBlock Text="{Binding Label}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Label}" />
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
                                                         <Border Classes="dashboardBar" Width="{Binding VisualBarWidth}" Height="7" VerticalAlignment="Center" IsVisible="{Binding HasVisual}" />
@@ -2719,7 +2745,8 @@
                                                             Padding="4,4"
                                                             Background="Transparent"
                                                             Click="DashboardRecentBook_Click"
-                                                            BorderThickness="0">
+                                                            BorderThickness="0"
+                                                            ToolTip.Tip="{Binding DetailLabel}">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                                                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                                                 <TextBlock Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
@@ -2765,7 +2792,7 @@
 
             <!-- One settings destination; inactive categories and collapsed forms leave the focus tree. -->
             <Grid x:Name="SettingsPage" Classes="settingsPage" Grid.Column="1" Margin="30,36,30,18" IsVisible="False">
-                <Grid RowDefinitions="Auto,Auto,*,Auto" MaxWidth="1120" HorizontalAlignment="Left" Width="{Binding Bounds.Width, ElementName=SettingsPage}">
+                <Grid RowDefinitions="Auto,Auto,*,Auto">
                     <StackPanel Spacing="0" Margin="8,0,20,0">
                         <StackPanel MinHeight="48" Spacing="3">
                         <TextBlock Text="{DynamicResource Ui.Auto.DF3D58C7D84B85F2}" Classes="pageTitle" TextWrapping="Wrap"
@@ -2836,7 +2863,6 @@
                         <Button x:Name="SettingsAboutButton" Content="{DynamicResource Ui.Settings.Category.About}" Classes="settingsCategory" Tag="About" Click="SettingsCategoryButton_Click" />
                     </WrapPanel>
                     <ScrollViewer x:Name="SettingsScrollViewer" Classes="settingsScroll" Grid.Row="2"
-                                  HorizontalAlignment="Left" Width="{Binding Bounds.Width, ElementName=SettingsPage}" MaxWidth="740"
                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="0,0,12,20">
                         <StackPanel Spacing="16">
                             <StackPanel Spacing="0" x:Name="SettingsGeneralSection" IsVisible="False">
@@ -2902,6 +2928,49 @@
                                         </local:LocalizedComboBox>
                                     </Grid>
                                 </Border>
+                                <Expander x:Name="ReadingCompanionExpander" Classes="settingsExpander" IsVisible="False"
+                                          Header="{DynamicResource Ui.Settings.ReadingCompanion}"
+                                          AutomationProperties.Name="{DynamicResource Ui.Settings.ReadingCompanion}"
+                                          Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+                                            <local:ReadingCompanionArtworkView x:Name="ReadingCompanionCurrentArtwork"
+                                                                               Width="88" Height="88"
+                                                                               ShowGrowthDetails="True"
+                                                                               VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock x:Name="ReadingCompanionCurrentName" VerticalAlignment="Center"
+                                                               FontSize="15" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                                                    <Button x:Name="ReadingCompanionRenameButton" Classes="quiet"
+                                                            Click="ReadingCompanionRename_Click" />
+                                                </StackPanel>
+                                                <TextBlock x:Name="ReadingCompanionStageTitle" FontSize="13"
+                                                           Foreground="{DynamicResource MutedInkBrush}" />
+                                                <TextBlock x:Name="ReadingCompanionStageHint" FontSize="12"
+                                                           Foreground="{DynamicResource MutedInkBrush}"
+                                                           Opacity="0.82" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <StackPanel x:Name="ReadingCompanionRenamePanel" Spacing="6" IsVisible="False">
+                                            <TextBox x:Name="ReadingCompanionNameBox" HorizontalAlignment="Stretch" />
+                                            <TextBlock x:Name="ReadingCompanionRenameHint" TextWrapping="Wrap" />
+                                            <WrapPanel ItemSpacing="8" LineSpacing="6">
+                                                <Button x:Name="ReadingCompanionSaveNameButton" Click="ReadingCompanionSaveName_Click" />
+                                                <Button x:Name="ReadingCompanionResetNameButton" Classes="quiet" Click="ReadingCompanionResetName_Click" />
+                                                <Button x:Name="ReadingCompanionCancelNameButton" Classes="quiet" Click="ReadingCompanionCancelName_Click" />
+                                            </WrapPanel>
+                                            <TextBlock x:Name="ReadingCompanionNameError" TextWrapping="Wrap"
+                                                       IsVisible="False" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="ReadingCompanionAppearancePanel" IsVisible="False" Spacing="6">
+                                            <TextBlock x:Name="ReadingCompanionAppearanceTitle" FontSize="12" />
+                                            <WrapPanel x:Name="ReadingCompanionAppearances" ItemSpacing="6" LineSpacing="6" />
+                                        </StackPanel>
+                                        <WrapPanel x:Name="ReadingCompanionOptionsPanel" Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
+                                    </StackPanel>
+                                </Expander>
                                 <TextBlock Text="{DynamicResource Ui.Settings.Group.Network}" Classes="settingsSectionTitle" Margin="8,28,8,8" TextWrapping="Wrap" />
                                 <ToggleSwitch x:Name="NetworkEnabledCheck" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource Ui.Auto.D7842A57D154C697}" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.098925F827B88E7A}" AutomationProperties.Name="{DynamicResource Ui.Auto.098925F827B88E7A}" />
                                 <Border Classes="settingsRow">
@@ -2973,29 +3042,53 @@
                                 <ToggleSwitch x:Name="ReadingMaterialsCollapsedByDefaultCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.737AC585CF7AD245}" AutomationProperties.Name="{DynamicResource Ui.Auto.737AC585CF7AD245}" IsVisible="False" />
                                 <Expander x:Name="SettingsTtsExpander" Classes="settingsExpander"
                                           Header="{DynamicResource Ui.Tts.Settings}"
-                                          Tag="Fish Audio"
                                           AutomationProperties.Name="{DynamicResource Ui.Tts.Settings}"
                                           Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <StackPanel Spacing="14">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="Fish Audio API Key" FontSize="12" />
-                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                                <TextBox x:Name="ReaderFishAudioKeyBox" PasswordChar="●"
-                                                         PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}"
-                                                         AutomationProperties.Name="Fish Audio API Key"
-                                                         TextChanged="ReaderFishAudioKeyBox_TextChanged" />
-                                                <Button x:Name="SettingsFishAudioSaveButton" Grid.Column="1"
-                                                        Classes="settingsActionSave"
-                                                        Content="{DynamicResource Ui.Auto.A3030BF8F16DC63C}"
-                                                        Click="SettingsFishAudioSaveButton_Click" />
-                                                <Button x:Name="SettingsFishAudioClearKeyButton" Grid.Column="2"
-                                                        Classes="quiet"
-                                                        Content="{DynamicResource Ui.Tts.ClearKey}"
-                                                        AutomationProperties.Name="{DynamicResource Ui.Tts.ClearKey}"
-                                                        IsVisible="False"
-                                                        Click="SettingsFishAudioClearKeyButton_Click" />
+                                        <Border Classes="settingsRow">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Text="{DynamicResource Ui.Tts.Engine}" FontSize="14"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                <local:LocalizedComboBox x:Name="SettingsTtsEngineBox" Grid.Column="1"
+                                                    Width="220" VerticalAlignment="Center" FontSize="14"
+                                                    AutomationProperties.Name="{DynamicResource Ui.Tts.Engine}"
+                                                    SelectionChanged="ReaderTtsEngineBox_SelectionChanged" />
                                             </Grid>
-                                        </StackPanel>
+                                        </Border>
+                                        <StackPanel x:Name="SettingsFishAudioSettingsPanel" Spacing="14" IsVisible="False">
+                                        <Border x:Name="SettingsFishAudioModelPanel" Classes="settingsRow" IsVisible="False">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Text="{DynamicResource Ui.Tts.FishModel}" FontSize="14"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                <local:LocalizedComboBox x:Name="SettingsFishAudioModelBox" Grid.Column="1"
+                                                    Width="420" VerticalAlignment="Center" FontSize="14"
+                                                    AutomationProperties.Name="{DynamicResource Ui.Tts.FishModel}"
+                                                    SelectionChanged="SettingsFishAudioModelBox_SelectionChanged" />
+                                            </Grid>
+                                        </Border>
+                                        <Border Classes="settingsRow">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Text="Fish Audio API Key" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                <Grid Grid.Column="1" Width="420" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBox x:Name="ReaderFishAudioKeyBox" PasswordChar="●"
+                                                             PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}"
+                                                             AutomationProperties.Name="Fish Audio API Key"
+                                                             TextChanged="ReaderFishAudioKeyBox_TextChanged" />
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                                        <Button x:Name="SettingsFishAudioClearKeyButton"
+                                                                Classes="quiet"
+                                                                Content="{DynamicResource Ui.Tts.ClearKey}"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Tts.ClearKey}"
+                                                                IsVisible="False"
+                                                                Click="SettingsFishAudioClearKeyButton_Click" />
+                                                        <Button x:Name="SettingsFishAudioSaveButton"
+                                                                Classes="settingsActionSave"
+                                                                Content="{DynamicResource Ui.Auto.A3030BF8F16DC63C}"
+                                                                Click="SettingsFishAudioSaveButton_Click" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Grid>
+                                        </Border>
                                         <TextBlock Text="{DynamicResource Ui.Tts.CloudNotice}"
                                                    FontSize="11"
                                                    Foreground="{DynamicResource MutedInkBrush}"
@@ -3006,17 +3099,18 @@
                                             <ItemsControl x:Name="SettingsFishCustomVoiceList" IsVisible="False">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="core:TtsVoiceInfo">
-                                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,2">
-                                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1" Text="{Binding Id}" FontSize="11"
-                                                                       Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis"
-                                                                       VerticalAlignment="Center" />
-                                                            <Button Grid.Column="2" Classes="quiet" Padding="10,3"
-                                                                    MinHeight="0" FontSize="11"
-                                                                    Content="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
-                                                                    AutomationProperties.Name="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
-                                                                    Click="SettingsFishVoiceDeleteButton_Click" />
-                                                        </Grid>
+                                                        <Border Margin="0,0,0,8" Padding="14,12" BorderThickness="1" BorderBrush="{DynamicResource HairlineBrush}" Background="{DynamicResource SidebarBrush}" CornerRadius="4">
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                                <StackPanel Spacing="5" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                                                                    <TextBlock Text="{Binding Id}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis" />
+                                                                </StackPanel>
+                                                                <Button Grid.Column="1" Classes="icon" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource Ui.Auto.2F9DAA828907B93F}"
+                                                                        AutomationProperties.Name="{DynamicResource Ui.Auto.2F9DAA828907B93F}" Click="SettingsFishVoiceDeleteButton_Click">
+                                                                    <Path Width="18" Height="18" Stretch="Uniform" Stroke="{DynamicResource InkBrush}" StrokeThickness="1.5" Data="M 4,6 H 20 M 9,6 V 3 H 15 V 6 M 6,6 L 7,21 H 17 L 18,6 M 10,10 V 17 M 14,10 V 17" />
+                                                                </Button>
+                                                            </Grid>
+                                                        </Border>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
@@ -3032,14 +3126,14 @@
                                                         Click="ReaderFishAudioCustomSave_Click" />
                                             </Grid>
                                         </StackPanel>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Expander>
                                 <Expander x:Name="SettingsLocalResourcesExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.CB3794787648BF83}" Tag="{DynamicResource Ui.Auto.ECFAB6DAC176937A}" AutomationProperties.Name="{DynamicResource Ui.Auto.CB3794787648BF83}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <StackPanel Spacing="16">
                                         <Border x:Name="LocalResourcesSettingsSection" Padding="0">
                                             <StackPanel Spacing="10">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.DB96383CD775A45D}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Text="{DynamicResource Ui.Auto.8ACD464842C7EACB}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{DynamicResource Ui.Auto.DB96383CD775A45D}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" ToolTip.Tip="{DynamicResource Ui.Auto.8ACD464842C7EACB}" />
                                                 <ListBox x:Name="ManagedFontList" ItemsSource="{Binding ManagedFonts}" MaxHeight="150" SelectionMode="Single" AutomationProperties.Name="{DynamicResource Ui.Auto.DB96383CD775A45D}" FontSize="14">
                                                     <ListBox.ItemTemplate>
                                                         <DataTemplate x:DataType="core:ManagedFont">
@@ -3048,7 +3142,10 @@
                                                     </ListBox.ItemTemplate>
                                                 </ListBox>
                                                 <StackPanel Orientation="Horizontal" Spacing="12">
-                                                    <Button Content="{DynamicResource Ui.Auto.50751AA95894C7DB}" Classes="localResourceImport" Click="ImportFontButton_Click" />
+                                                    <Button Content="{DynamicResource Ui.Auto.50751AA95894C7DB}" Classes="localResourceImport" ToolTip.Tip="{DynamicResource Ui.Auto.8ACD464842C7EACB}" Click="ImportFontButton_Click" />
+                                                    <Button x:Name="SettingsMoreFontsButton" Classes="quiet" IsVisible="False"
+                                                            Content="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}" Click="MoreFontsButton_Click" />
                                                     <Button Content="{DynamicResource Ui.Auto.AEE88743413144A2}" Classes="quiet" IsVisible="False" Click="RefreshLocalResourcesButton_Click" />
                                                     <TextBlock x:Name="FontManagementStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                 </StackPanel>
@@ -3056,10 +3153,9 @@
                                         </Border>
                                         <Border x:Name="DictionaryManagementSection" Padding="0" DragDrop.AllowDrop="True">
                                             <StackPanel Spacing="10">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.F0486713A9BABBE5}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Text="{DynamicResource Ui.Auto.7C456B8E16853FCF}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{DynamicResource Ui.Auto.F0486713A9BABBE5}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" ToolTip.Tip="{DynamicResource Ui.Auto.7C456B8E16853FCF}" />
                                                 <StackPanel Orientation="Horizontal" Spacing="12">
-                                                    <Button x:Name="ImportDictionaryButton" Content="{DynamicResource Ui.Auto.48C0179637D1C190}" Classes="localResourceImport" Click="ImportDictionaryButton_Click" />
+                                                    <Button x:Name="ImportDictionaryButton" Content="{DynamicResource Ui.Auto.48C0179637D1C190}" Classes="localResourceImport" ToolTip.Tip="{DynamicResource Ui.Auto.7C456B8E16853FCF}" Click="ImportDictionaryButton_Click" />
                                                 </StackPanel>
 
                                                 <ItemsControl x:Name="ManagedDictionaryList" ItemsSource="{Binding ManagedDictionaries}">
@@ -3105,39 +3201,42 @@
                                 <Expander x:Name="SettingsAiExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.4E8CAA39D9545027}" Tag="{DynamicResource Ui.Auto.C2DB62BA340B2D27}" AutomationProperties.Name="{DynamicResource Ui.Auto.4E8CAA39D9545027}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <Border x:Name="ReaderAiSettingsPane" Padding="0" SizeChanged="ReaderAiSettingsPane_SizeChanged">
                                         <StackPanel Spacing="14">
-                                            <TextBlock Text="{DynamicResource Ui.Auto.753CC20E7DA80BB0}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="12" TextWrapping="Wrap" />
-                                                <local:LocalizedComboBox x:Name="MainReaderAiProviderBox" SelectedIndex="0" SelectionChanged="MainReaderAiProviderBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="14">
-                                                    <ComboBoxItem Content="DeepSeek" Tag="deepseek" />
-                                                    <ComboBoxItem Content="OpenAI" Tag="openai" />
-                                                    <ComboBoxItem Content="{DynamicResource Ui.Auto.988FB59B290B037D}" Tag="custom" />
-                                                </local:LocalizedComboBox>
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="Base URL" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="MainReaderAiBaseUrlBox" PlaceholderText="https://api.deepseek.com" AutomationProperties.Name="Base URL" FontSize="14" TextChanged="MainReaderAiBaseUrlBox_TextChanged" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="12" TextWrapping="Wrap" />
-                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                    <TextBox x:Name="MainReaderAiModelBox" PlaceholderText="{DynamicResource Ui.Auto.CB2F1709F983D2F4}" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
-                                                    <ComboBox x:Name="MainReaderAiModelSelectorBox" Grid.Column="0" Classes="aiModelSelector" IsVisible="False" PlaceholderText="{DynamicResource Ui.Auto.1AFED6A81A2512D2}" SelectionChanged="MainReaderAiModelSelectorBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
-                                                    <Button x:Name="MainReaderAiFetchModelsButton" Grid.Column="1" Classes="quiet libraryToolbar" ContentTemplate="{StaticResource LibraryRefreshActionContent}" Content="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" ToolTip.Tip="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" AutomationProperties.Name="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" Click="MainReaderAiFetchModelsButton_Click" />
+                                            <Border Classes="settingsRow" ToolTip.Tip="{DynamicResource Ui.Auto.753CC20E7DA80BB0}">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <local:LocalizedComboBox x:Name="MainReaderAiProviderBox" Grid.Column="1" Width="420" VerticalAlignment="Center" SelectedIndex="0" SelectionChanged="MainReaderAiProviderBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.EC309AB207EF7FA3}" FontSize="14">
+                                                        <ComboBoxItem Content="DeepSeek" Tag="deepseek" />
+                                                        <ComboBoxItem Content="OpenAI" Tag="openai" />
+                                                        <ComboBoxItem Content="{DynamicResource Ui.Auto.988FB59B290B037D}" Tag="custom" />
+                                                    </local:LocalizedComboBox>
                                                 </Grid>
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="API Key" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="MainReaderAiApiKeyBox" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}" AutomationProperties.Name="API Key" FontSize="14" />
-                                            </StackPanel>
-                                            <TextBlock Text="{DynamicResource Ui.Auto.52DEA0A73AA860E1}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <Border Margin="0,4,0,0" Padding="12" Background="{DynamicResource SoftHoverBrush}" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
+                                            </Border>
+                                            <Border Classes="settingsRow" ToolTip.Tip="{DynamicResource Ui.Auto.52DEA0A73AA860E1}">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="Base URL" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="MainReaderAiBaseUrlBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PlaceholderText="https://api.deepseek.com" AutomationProperties.Name="Base URL" FontSize="14" TextChanged="MainReaderAiBaseUrlBox_TextChanged" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <Grid Grid.Column="1" Width="420" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                        <TextBox x:Name="MainReaderAiModelBox" PlaceholderText="{DynamicResource Ui.Auto.CB2F1709F983D2F4}" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
+                                                        <ComboBox x:Name="MainReaderAiModelSelectorBox" Grid.Column="0" Classes="aiModelSelector" IsVisible="False" PlaceholderText="{DynamicResource Ui.Auto.1AFED6A81A2512D2}" SelectionChanged="MainReaderAiModelSelectorBox_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Auto.C98E118E0A43F078}" FontSize="14" />
+                                                        <Button x:Name="MainReaderAiFetchModelsButton" Grid.Column="1" Classes="quiet libraryToolbar" ContentTemplate="{StaticResource LibraryRefreshActionContent}" Content="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" ToolTip.Tip="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" AutomationProperties.Name="{DynamicResource Ui.Auto.83FCFB4C1F2C1641}" Click="MainReaderAiFetchModelsButton_Click" />
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow" ToolTip.Tip="{DynamicResource Ui.Auto.753CC20E7DA80BB0}">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="API Key" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="MainReaderAiApiKeyBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.CA478C91D3839A44}" AutomationProperties.Name="API Key" FontSize="14" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Margin="0,4,0,0" Padding="12" Background="{DynamicResource SoftHoverBrush}" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1" ToolTip.Tip="{DynamicResource Ui.Reader.EmbeddingModelDescription}">
                                                 <StackPanel Spacing="8">
                                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                                        <StackPanel Spacing="3">
-                                                            <TextBlock Text="{DynamicResource Ui.Reader.EmbeddingModelTitle}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                            <TextBlock Text="{DynamicResource Ui.Reader.EmbeddingModelDescription}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                        </StackPanel>
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.EmbeddingModelTitle}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="MainReaderEmbeddingModelStatusText" Grid.Column="1" MaxWidth="180" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextAlignment="Right" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                     </Grid>
                                                     <ProgressBar x:Name="MainReaderEmbeddingModelProgressBar" Height="5" IsVisible="False" IsIndeterminate="False" />
@@ -3192,14 +3291,7 @@
                                                           ToolTip.Tip="{DynamicResource Ui.KindleWeb.SettingsHint}"
                                                           AutomationProperties.Name="{DynamicResource Ui.KindleWeb.SettingsToggle}"
                                                           IsChecked="True" />
-                                            <TextBlock Text="{DynamicResource Ui.Auto.541BC76EBCBC0228}" FontWeight="SemiBold" FontSize="15" />
-                                            <TextBlock Text="{DynamicResource Ui.Auto.8609EBA830E79233}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Left" Focusable="True" Click="KindleEmailGuideLink_Click">
-                                                <TextBlock FontSize="12" Foreground="{DynamicResource InkBrush}" TextDecorations="Underline" Text="{DynamicResource Ui.Auto.F5C62A45859955BB}" TextWrapping="Wrap" />
-                                            </Button>
-                                            <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Left" Focusable="True" Click="KindleEmailCalibreGuideLink_Click">
-                                                <TextBlock FontSize="12" Foreground="{DynamicResource InkBrush}" TextDecorations="Underline" Text="{DynamicResource KindleEmail.CalibreGuide}" TextWrapping="Wrap" />
-                                            </Button>
+                                            <TextBlock Text="{DynamicResource Ui.Auto.541BC76EBCBC0228}" FontWeight="SemiBold" FontSize="15" ToolTip.Tip="{DynamicResource Ui.Auto.8609EBA830E79233}" />
                                             <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource KindleEmail.ProviderHint}">
                                                 <TextBlock Text="{DynamicResource KindleEmail.ProviderLabel}" FontSize="14" VerticalAlignment="Center" />
                                                 <local:LocalizedComboBox x:Name="KindleEmailProviderBox" Grid.Column="1" SelectedIndex="0" MinWidth="190" HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource KindleEmail.ProviderLabel}">
@@ -3210,23 +3302,30 @@
                                                     <ComboBoxItem Content="{DynamicResource KindleEmail.Provider.Custom}" Tag="custom" />
                                                 </local:LocalizedComboBox>
                                             </Grid>
-                                            <TextBlock Text="{DynamicResource KindleEmail.ProviderHint}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailRecipientBox" PlaceholderText="{DynamicResource Ui.Auto.88D320044CFC5366}" AutomationProperties.Name="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="14" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailSenderBox" PlaceholderText="{DynamicResource Ui.Auto.B24BB0C6CC545A3A}" AutomationProperties.Name="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="14" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailUsernameBox" AutomationProperties.Name="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="14" />
-                                            </StackPanel>
-                                            <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="12" TextWrapping="Wrap" />
-                                                <TextBox x:Name="KindleEmailPasswordBox" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.8CB9B8C5CF47397A}" AutomationProperties.Name="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="14" />
-                                            </StackPanel>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailRecipientBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PlaceholderText="{DynamicResource Ui.Auto.88D320044CFC5366}" AutomationProperties.Name="{DynamicResource Ui.Auto.4B4D02F3724BBD50}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailSenderBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PlaceholderText="{DynamicResource Ui.Auto.B24BB0C6CC545A3A}" AutomationProperties.Name="{DynamicResource Ui.Auto.F4D19C9EF4B8D010}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailUsernameBox" Grid.Column="1" Width="420" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource Ui.Auto.CB6DE497BBC98EBB}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
+                                            <Border Classes="settingsRow">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBox x:Name="KindleEmailPasswordBox" Grid.Column="1" Width="420" VerticalAlignment="Center" PasswordChar="●" PlaceholderText="{DynamicResource Ui.Auto.8CB9B8C5CF47397A}" AutomationProperties.Name="{DynamicResource Ui.Auto.8F6290CB91E90FFB}" FontSize="14" />
+                                                </Grid>
+                                            </Border>
                                             <StackPanel x:Name="KindleEmailSmtpAdvancedPanel" Spacing="14" IsVisible="False">
                                                 <TextBlock Text="{DynamicResource KindleEmail.CustomSmtpTitle}" FontSize="13" FontWeight="SemiBold" />
                                                 <Grid ColumnDefinitions="*,110" ColumnSpacing="8">
@@ -3255,8 +3354,6 @@
                                 <Expander x:Name="SettingsS3Expander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.5F30FB70507CBC2C}" Tag="{DynamicResource Ui.Auto.947ACFD929442781}" AutomationProperties.Name="{DynamicResource Ui.Auto.5F30FB70507CBC2C}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <Border x:Name="SettingsSyncSection" Padding="0">
                                         <StackPanel x:Name="SyncSettingsForm" Spacing="14">
-                                            <TextBlock x:Name="S3CustomSettingsHelpText" Text="{DynamicResource Ui.Auto.C93D480F9C6D096F}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <ToggleSwitch x:Name="S3SyncEnabledCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.26A77111AC6A6A14}" ToolTip.Tip="{DynamicResource Ui.Settings.CloudSyncEnabledHint}" AutomationProperties.Name="{DynamicResource Ui.Auto.26A77111AC6A6A14}" />
                                             <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Ui.Settings.CloudSyncProviderHint}">
                                                 <TextBlock Text="{DynamicResource Sync.ProviderLabel}" FontSize="14" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="SyncProviderBox" Grid.Column="1" SelectedIndex="0" MinWidth="160" HorizontalAlignment="Left"
@@ -3265,15 +3362,15 @@
                                                     <ComboBoxItem Content="WebDAV" Tag="WebDav" />
                                                 </ComboBox>
                                             </Grid>
+                                            <TextBlock x:Name="DesktopCloudSyncRestrictionText" IsVisible="False" Classes="muted" TextWrapping="Wrap" />
                                             <TextBlock x:Name="SyncMembershipNoticeText" IsVisible="False" Margin="160,0,0,0"
                                                        FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource MutedInkBrush}" />
                                             <Border x:Name="S3ConnectionPanel" Classes="flatSubsection" Padding="0,12,0,0" Margin="0,4,0,0">
                                                 <StackPanel Spacing="9">
                                                     <TextBlock Text="{DynamicResource Ui.Auto.72251455F2297070}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{DynamicResource Ui.Auto.70E98FFE2B292C81}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                    <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+                                                    <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Ui.Auto.70E98FFE2B292C81}">
                                                         <TextBlock Text="Endpoint" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                        <TextBox x:Name="S3EndpointBox" Grid.Column="1" PlaceholderText="{DynamicResource Ui.Auto.3DF0B4CE64DC4FA2}" AutomationProperties.Name="Endpoint" FontSize="14" />
+                                                        <TextBox x:Name="S3EndpointBox" Grid.Column="1" PlaceholderText="{DynamicResource Ui.Auto.3DF0B4CE64DC4FA2}" ToolTip.Tip="{DynamicResource Ui.Auto.70E98FFE2B292C81}" AutomationProperties.Name="Endpoint" FontSize="14" />
                                                     </Grid>
                                                     <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
                                                         <TextBlock Text="Access Key" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -3292,10 +3389,9 @@
                                             <Border x:Name="WebDavConnectionPanel" Classes="flatSubsection" Padding="0,12,0,0" Margin="0,4,0,0" IsVisible="False">
                                                 <StackPanel Spacing="9">
                                                     <TextBlock Text="{DynamicResource Ui.Auto.72251455F2297070}" FontSize="15" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{DynamicResource Sync.WebDavHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                    <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+                                                    <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Sync.WebDavHelp}">
                                                         <TextBlock Text="{DynamicResource Sync.WebDavEndpointLabel}" FontSize="12" VerticalAlignment="Center" />
-                                                        <TextBox x:Name="WebDavEndpointBox" Grid.Column="1" PlaceholderText="https://dav.example.com/dav/" AutomationProperties.Name="{DynamicResource Sync.WebDavEndpointLabel}" FontSize="14" />
+                                                        <TextBox x:Name="WebDavEndpointBox" Grid.Column="1" PlaceholderText="https://dav.example.com/dav/" ToolTip.Tip="{DynamicResource Sync.WebDavHelp}" AutomationProperties.Name="{DynamicResource Sync.WebDavEndpointLabel}" FontSize="14" />
                                                     </Grid>
                                                     <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
                                                         <TextBlock Text="{DynamicResource Sync.WebDavUsernameLabel}" FontSize="12" VerticalAlignment="Center" />
@@ -3307,18 +3403,25 @@
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>
+                                            <StackPanel x:Name="OfficialSyncStatusPanel" IsVisible="False" Spacing="8">
+                                                <TextBlock x:Name="OfficialSyncNoticeText" IsVisible="False" Classes="muted" TextWrapping="Wrap" />
+                                                <Button x:Name="OfficialSyncRecheckButton" Content="{DynamicResource Sync.ICloudRecheck}" Classes="quiet"
+                                                        HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource Sync.ICloudRecheck}" Click="OfficialSyncRecheckButton_Click" />
+                                            </StackPanel>
                                             <Border x:Name="ICloudConnectionPanel" Classes="flatSubsection" Padding="0,12,0,0" Margin="0,4,0,0" IsVisible="False">
                                                 <StackPanel Spacing="9">
-                                                    <TextBlock Text="iCloud" FontSize="15" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{DynamicResource Sync.ICloudHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{DynamicResource Sync.ICloudStorageHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="ICloudReadinessTitleText" Text="iCloud" FontSize="15" FontWeight="SemiBold" />
+                                                    <TextBlock x:Name="ICloudReadinessDetailText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                                    <Button x:Name="ICloudRecheckButton" Content="{DynamicResource Sync.ICloudRecheck}" Classes="quiet"
+                                                            HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource Sync.ICloudRecheck}" Click="ICloudRecheckButton_Click" />
+                                                    <TextBlock x:Name="ICloudHelpText" Text="{DynamicResource Sync.ICloudHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                 </StackPanel>
                                             </Border>
-                                            <StackPanel Spacing="0">
+                                            <StackPanel x:Name="S3SyncTogglesPanel" Spacing="0">
+                                                <ToggleSwitch x:Name="S3SyncEnabledCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.26A77111AC6A6A14}" ToolTip.Tip="{DynamicResource Ui.Settings.CloudSyncEnabledHint}" AutomationProperties.Name="{DynamicResource Ui.Auto.26A77111AC6A6A14}" />
                                                 <ToggleSwitch x:Name="S3AutomaticSyncCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Sync.AutomaticLabel}" ToolTip.Tip="{DynamicResource Ui.Auto.1744BAADE68F9732}" AutomationProperties.Name="{DynamicResource Sync.AutomaticLabel}" />
                                                 <ToggleSwitch x:Name="S3DownloadBookFilesCheck" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource Sync.DownloadBookFilesOnSyncHelp}" Classes="settingsToggle" Content="{DynamicResource Sync.DownloadFilesLabel}" AutomationProperties.Name="{DynamicResource Sync.DownloadFilesLabel}" />
                                             </StackPanel>
-                                            <TextBlock x:Name="S3DownloadBookFilesHelpText" Text="{DynamicResource Sync.DownloadBookFilesOnSyncHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                             <Grid x:Name="S3SyncIntervalRow" ColumnDefinitions="*,150" ColumnSpacing="12" ToolTip.Tip="{DynamicResource Ui.Settings.CloudSyncIntervalHint}">
                                                 <TextBlock Text="{DynamicResource Ui.Auto.D8E73422B3CDF7DE}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                 <NumericUpDown x:Name="S3SyncIntervalBox" Grid.Column="1" Minimum="5" Maximum="1440" Increment="5" Value="30" AutomationProperties.Name="{DynamicResource Ui.Auto.D8E73422B3CDF7DE}" FontSize="14" />
@@ -3326,18 +3429,24 @@
                                             <Expander x:Name="SettingsS3AdvancedExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.91A61FDDE856CD9E}" Tag="{DynamicResource Ui.Auto.A78088A8B78D2E46}" AutomationProperties.Name="{DynamicResource Ui.Auto.91A61FDDE856CD9E}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                                 <Border>
                                                     <StackPanel Spacing="9">
-                                                        <TextBlock Text="{DynamicResource Ui.Auto.1FF53DB62A2A3A4C}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                        <TextBlock Text="{DynamicResource Ui.Auto.99D7D216F6EF2268}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
-                                                            <TextBlock Text="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <TextBox x:Name="S3EncryptionKeyBox" Grid.Column="1" PasswordChar="●" AutomationProperties.Name="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="14" />
-                                                        </Grid>
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
-                                                            <TextBlock Text="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <TextBox x:Name="S3EncryptionKeyConfirmBox" Grid.Column="1" PasswordChar="●" AutomationProperties.Name="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="14" />
-                                                        </Grid>
+                                                        <TextBlock x:Name="S3EncryptionKeyStateText" Text="{DynamicResource Sync.KeyConfigured}" FontSize="14" />
+                                                        <Button x:Name="S3ChangeEncryptionKeyButton" Content="{DynamicResource Sync.ChangeKey}" Classes="quiet" HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="{DynamicResource Sync.ChangeKey}" Click="S3ChangeEncryptionKeyButton_Click" />
+                                                        <StackPanel x:Name="S3EncryptionKeyEditorPanel" Spacing="9">
+                                                            <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}">
+                                                                <TextBlock Text="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                <TextBox x:Name="S3EncryptionKeyBox" Grid.Column="1" PasswordChar="●" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}" AutomationProperties.Name="{DynamicResource Ui.Auto.BBB1A6FC79050563}" FontSize="14" />
+                                                            </Grid>
+                                                            <Grid ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}">
+                                                                <TextBlock Text="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                <TextBox x:Name="S3EncryptionKeyConfirmBox" Grid.Column="1" PasswordChar="●" ToolTip.Tip="{DynamicResource Sync.EncryptionKeyHelp}" AutomationProperties.Name="{DynamicResource Ui.Auto.2304DC16FE5A676F}" FontSize="14" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                        <Button x:Name="S3CancelEncryptionKeyButton" Content="{DynamicResource Sync.CancelKeyEdit}" Classes="quiet" HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="{DynamicResource Sync.CancelKeyEdit}" Click="S3CancelEncryptionKeyButton_Click" />
+                                                        <TextBlock x:Name="S3EncryptionKeyEditHintText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                         <TextBlock x:Name="S3EncryptionKeyHelpText" Text="{DynamicResource Sync.EncryptionKeyHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                                        <Grid ColumnDefinitions="150,150" ColumnSpacing="10">
+                                                        <Grid x:Name="S3TimeoutRow" ColumnDefinitions="150,150" ColumnSpacing="10">
                                                             <TextBlock Text="{DynamicResource Ui.Auto.72EC61D7855C86A1}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                             <NumericUpDown x:Name="S3TimeoutBox" Grid.Column="1" Minimum="10" Maximum="600" Increment="10" Value="60" AutomationProperties.Name="{DynamicResource Ui.Auto.72EC61D7855C86A1}" FontSize="14" />
                                                         </Grid>
@@ -3349,23 +3458,21 @@
                                                             <TextBlock Text="Region" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                             <TextBox x:Name="S3RegionBox" Grid.Column="1" Text="us-east-1" AutomationProperties.Name="Region" FontSize="14" />
                                                         </Grid>
-                                                        <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+                                                        <Grid x:Name="S3PrefixRow" ColumnDefinitions="150,*" ColumnSpacing="10" ToolTip.Tip="{DynamicResource Ui.Auto.99D7D216F6EF2268}">
                                                             <TextBlock Text="{DynamicResource Ui.Auto.047FD23D813F5592}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <TextBox x:Name="S3PrefixBox" Grid.Column="1" Text="libzora" AutomationProperties.Name="{DynamicResource Ui.Auto.047FD23D813F5592}" FontSize="14" />
+                                                            <TextBox x:Name="S3PrefixBox" Grid.Column="1" Text="libzora" ToolTip.Tip="{DynamicResource Ui.Auto.99D7D216F6EF2268}" AutomationProperties.Name="{DynamicResource Ui.Auto.047FD23D813F5592}" FontSize="14" />
                                                         </Grid>
                                                         <ToggleSwitch x:Name="S3PathStyleCheck" IsChecked="False" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.176EC00F33DEEA1C}" ToolTip.Tip="{DynamicResource Ui.Settings.S3PathStyleHint}" AutomationProperties.Name="{DynamicResource Ui.Auto.176EC00F33DEEA1C}" />
                                                         <ToggleSwitch x:Name="S3SkipTlsVerifyCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.37E7E1EFA89D10E1}" ToolTip.Tip="{DynamicResource Ui.Settings.S3SkipTlsHint}" AutomationProperties.Name="{DynamicResource Ui.Auto.37E7E1EFA89D10E1}" />
-                                                        <TextBlock x:Name="S3SyncDeviceText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                     </StackPanel>
                                                 </Border>
                                             </Expander>
                                             <Expander x:Name="SettingsS3ProfileExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.AF350F4FDBDCDD84}" Tag="{DynamicResource Ui.Auto.82FBE2C61593632C}" AutomationProperties.Name="{DynamicResource Ui.Auto.AF350F4FDBDCDD84}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                                 <Border>
                                                     <StackPanel Spacing="8">
-                                                        <TextBlock Text="{DynamicResource Ui.Auto.4E06970E43D74425}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <Button x:Name="S3ExportConnectionProfileButton" Content="{DynamicResource Ui.Auto.6E7D7EA130A1FCFA}" Click="ExportS3ConnectionProfileButton_Click" />
-                                                            <Button x:Name="S3ImportConnectionProfileButton" Content="{DynamicResource Ui.Auto.9CD9DEE98B5E7988}" Classes="quiet" Click="ImportS3ConnectionProfileButton_Click" />
+                                                            <Button x:Name="S3ExportConnectionProfileButton" Content="{DynamicResource Ui.Auto.6E7D7EA130A1FCFA}" ToolTip.Tip="{DynamicResource Ui.Auto.4E06970E43D74425}" Click="ExportS3ConnectionProfileButton_Click" />
+                                                            <Button x:Name="S3ImportConnectionProfileButton" Content="{DynamicResource Ui.Auto.9CD9DEE98B5E7988}" ToolTip.Tip="{DynamicResource Ui.Auto.4E06970E43D74425}" Classes="quiet" Click="ImportS3ConnectionProfileButton_Click" />
                                                         </StackPanel>
                                                         <TextBlock x:Name="S3ConnectionProfileStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                     </StackPanel>
@@ -3377,17 +3484,14 @@
                                 <Expander x:Name="SettingsBackupExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.6BEDA481D19D4185}" Tag="{DynamicResource Ui.Auto.6D3D98941DB5554F}" AutomationProperties.Name="{DynamicResource Ui.Auto.6BEDA481D19D4185}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <Border x:Name="SettingsBackupSection" Padding="0">
                                         <StackPanel Spacing="14">
-                                            <TextBlock Text="{DynamicResource Ui.Auto.9DD9F8A0E4DE0220}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <TextBlock Text="{DynamicResource Ui.Auto.330BB890965835F9}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <TextBlock Text="{DynamicResource Ui.Auto.23221B10528D86C7}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                             <ToggleSwitch x:Name="AutoBackupCheck" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource Ui.Auto.D4B94B23423B837F}" Classes="settingsToggle" Content="{DynamicResource Ui.Auto.E4AD8CC2EC98305C}" AutomationProperties.Name="{DynamicResource Ui.Auto.E4AD8CC2EC98305C}" />
                                             <Grid ColumnDefinitions="*,160" ColumnSpacing="12" ToolTip.Tip="{DynamicResource Ui.Settings.AutoBackupRetentionHint}">
                                                 <TextBlock Text="{DynamicResource Ui.Auto.E5243ABDEA37FB82}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                 <NumericUpDown x:Name="AutoBackupRetentionBox" Grid.Column="1" Minimum="1" Maximum="30" Increment="1" Value="5" AutomationProperties.Name="{DynamicResource Ui.Auto.E5243ABDEA37FB82}" FontSize="14" />
                                             </Grid>
                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <Button Content="{DynamicResource Ui.Auto.E9D3DD690A4E2593}" Click="ExportBackupButton_Click" />
-                                                <Button Content="{DynamicResource Ui.Auto.EC217804074AC0BD}" Classes="quiet" Click="ImportBackupButton_Click" />
+                                                <Button Content="{DynamicResource Ui.Auto.E9D3DD690A4E2593}" ToolTip.Tip="{DynamicResource Ui.Auto.9DD9F8A0E4DE0220}" Click="ExportBackupButton_Click" />
+                                                <Button Content="{DynamicResource Ui.Auto.EC217804074AC0BD}" ToolTip.Tip="{DynamicResource Ui.Auto.23221B10528D86C7}" Classes="quiet" Click="ImportBackupButton_Click" />
                                             </StackPanel>
                                             <TextBlock x:Name="SettingsBackupStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
@@ -3400,16 +3504,27 @@
                                             <TextBlock x:Name="StorageUsageTotalText" Grid.Column="1" FontSize="18" FontWeight="SemiBold" Text="—" />
                                         </Grid>
                                         <Grid x:Name="StorageUsageBar" Height="12" ClipToBounds="True" Background="{DynamicResource PressedBrush}" />
-                                        <TextBlock Text="{DynamicResource Ui.Storage.Breakdown}" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="StorageUsageBreakdownTitle" Text="{DynamicResource Ui.Storage.Breakdown}" FontWeight="SemiBold" />
                                         <StackPanel x:Name="StorageUsageRows" Spacing="7" />
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="{DynamicResource Ui.Storage.ReaderCacheMode}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{DynamicResource Ui.Storage.ReaderCacheHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <local:LocalizedComboBox x:Name="ReaderCacheModeBox" Grid.Column="1" Width="160" SelectedIndex="0" VerticalAlignment="Center" FontSize="14"
+                                                                     AutomationProperties.Name="{DynamicResource Ui.Storage.ReaderCacheMode}">
+                                                <ComboBoxItem Content="{DynamicResource Ui.Storage.ReaderCacheSmart}" />
+                                                <ComboBoxItem Content="{DynamicResource Ui.Storage.ReaderCacheCompact}" />
+                                                <ComboBoxItem Content="{DynamicResource Ui.Storage.ReaderCachePerformance}" />
+                                            </local:LocalizedComboBox>
+                                        </Grid>
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" ToolTip.Tip="{DynamicResource Ui.Storage.ClearHelp}">
                                             <StackPanel Spacing="3">
                                                 <TextBlock Text="{DynamicResource Ui.Storage.Clearable}" />
                                                 <TextBlock x:Name="StorageUsageClearableText" Text="—" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" />
                                             </StackPanel>
-                                            <Button x:Name="StorageUsageClearButton" Grid.Column="1" Content="{DynamicResource Ui.Storage.Clear}" AutomationProperties.Name="{DynamicResource Ui.Storage.Clear}" Click="StorageUsageClearButton_Click" IsEnabled="False" />
+                                            <Button x:Name="StorageUsageClearButton" Grid.Column="1" Content="{DynamicResource Ui.Storage.Clear}" ToolTip.Tip="{DynamicResource Ui.Storage.ClearHelp}" AutomationProperties.Name="{DynamicResource Ui.Storage.Clear}" Click="StorageUsageClearButton_Click" IsEnabled="False" />
                                         </Grid>
-                                        <TextBlock Text="{DynamicResource Ui.Storage.ClearHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button x:Name="StorageUsageRefreshButton" Classes="quiet" Content="{DynamicResource Ui.Storage.Refresh}" AutomationProperties.Name="{DynamicResource Ui.Storage.Refresh}" Click="StorageUsageRefreshButton_Click" />
                                         </StackPanel>
@@ -3419,8 +3534,7 @@
                                 <Expander x:Name="SettingsDataDirectoryExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.95AD5BF35F521BC6}" Tag="{DynamicResource Ui.Auto.42B74722A4C077FE}" AutomationProperties.Name="{DynamicResource Ui.Auto.95AD5BF35F521BC6}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <Border>
                                         <StackPanel Spacing="8">
-                                            <TextBlock x:Name="SettingsDataPathText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            <TextBlock Text="{DynamicResource Ui.Auto.70B1291920CFED90}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="SettingsDataPathText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" ToolTip.Tip="{DynamicResource Ui.Auto.70B1291920CFED90}" />
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <Button Content="{DynamicResource Ui.Auto.DA99EA1331DC3046}" Classes="quiet" Click="OpenDataDirectoryButton_Click" />
                                                 <Button Content="{DynamicResource Ui.Auto.D10D728410A62401}" Classes="quiet" Click="MigrateDataDirectoryButton_Click" />
@@ -3431,10 +3545,7 @@
                                 <Expander x:Name="SettingsTrashExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.BA35DC23B245E61E}" Tag="{DynamicResource Ui.Auto.B05633D82AC7B603}" AutomationProperties.Name="{DynamicResource Ui.Auto.BA35DC23B245E61E}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <Border>
                                         <StackPanel Spacing="9">
-                                            <StackPanel Spacing="3">
-                                                <ToggleSwitch x:Name="DeleteBookAnnotationsCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Library.DeleteAnnotationsWhenDeletingBook}" ToolTip.Tip="{DynamicResource Ui.Library.DeleteAnnotationsWhenDeletingBookHelp}" AutomationProperties.Name="{DynamicResource Ui.Library.DeleteAnnotationsWhenDeletingBook}" />
-                                                <TextBlock Text="{DynamicResource Ui.Library.DeleteAnnotationsWhenDeletingBookHelp}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                            </StackPanel>
+                                            <ToggleSwitch x:Name="DeleteBookAnnotationsCheck" VerticalAlignment="Center" Classes="settingsToggle" Content="{DynamicResource Ui.Library.DeleteAnnotationsWhenDeletingBook}" ToolTip.Tip="{DynamicResource Ui.Library.DeleteAnnotationsWhenDeletingBookHelp}" AutomationProperties.Name="{DynamicResource Ui.Library.DeleteAnnotationsWhenDeletingBook}" />
                                             <ListBox x:Name="LibraryTrashList" ItemsSource="{Binding LibraryTrashItems}" MaxHeight="220" SelectionMode="Single" AutomationProperties.Name="{DynamicResource Ui.Library.TrashEmpty}" FontSize="14">
                                                 <ListBox.ItemTemplate>
                                                     <DataTemplate x:DataType="local:LibraryTrashItemViewModel">
@@ -3463,37 +3574,33 @@
                                         </StackPanel>
                                     </Border>
                                 </Expander>
-                                <Border x:Name="SettingsReadingDataSection" Padding="8,12">
+                                <Border x:Name="SettingsReadingDataSection" Padding="8,12" ToolTip.Tip="{DynamicResource Ui.Auto.C9FD4D3CBC6F284A}">
                                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12">
-                                        <StackPanel Spacing="4" VerticalAlignment="Center">
-                                            <TextBlock Text="{DynamicResource Ui.Auto.440C143379A34160}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="{DynamicResource Ui.Auto.C9FD4D3CBC6F284A}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                        </StackPanel>
-                                        <Button x:Name="ResetReadingDataButton" Grid.Column="1" Content="{DynamicResource Ui.Auto.41CC8F6D59CFD788}" ContentTemplate="{StaticResource ReadingDataResetActionContent}" AutomationProperties.Name="{DynamicResource Ui.Auto.41CC8F6D59CFD788}" ToolTip.Tip="{DynamicResource Ui.Auto.41CC8F6D59CFD788}" Classes="quiet libraryToolbar" VerticalAlignment="Center" Click="ResetReadingDataButton_Click" />
+                                        <TextBlock Text="{DynamicResource Ui.Auto.440C143379A34160}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                        <Button x:Name="ResetReadingDataButton" Grid.Column="1" Content="{DynamicResource Ui.Auto.41CC8F6D59CFD788}" ContentTemplate="{StaticResource ReadingDataResetActionContent}" AutomationProperties.Name="{DynamicResource Ui.Auto.41CC8F6D59CFD788}" ToolTip.Tip="{DynamicResource Ui.Auto.C9FD4D3CBC6F284A}" Classes="quiet libraryToolbar" VerticalAlignment="Center" Click="ResetReadingDataButton_Click" />
                                         <TextBlock x:Name="SettingsReadingDataStatusText" Grid.Row="1" Grid.ColumnSpan="2" IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" Margin="0,8,0,0" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                     </Grid>
                                 </Border>
                             </StackPanel>
                             <StackPanel Spacing="16" x:Name="SettingsPluginsSection" IsVisible="False">
-                                <TextBlock Text="{DynamicResource Ui.Plugins.Hint}" Margin="8,0,8,0" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                 <WrapPanel Orientation="Horizontal" Margin="8,0,8,0">
-                                    <Button x:Name="ImportPluginButton" Content="{DynamicResource Ui.Plugins.Import}" Margin="0,0,8,0" Click="ImportPluginButton_Click" />
+                                    <Button x:Name="ImportPluginButton" Content="{DynamicResource Ui.Plugins.Import}" ToolTip.Tip="{DynamicResource Ui.Plugins.Hint}" Margin="0,0,8,0" Click="ImportPluginButton_Click" />
                                     <Button x:Name="OpenPluginsFolderButton" Content="{DynamicResource Ui.Plugins.OpenFolder}" Classes="quiet" Click="OpenPluginsFolderButton_Click" />
                                     <Button x:Name="InstallPluginFromFolderButton" Content="{DynamicResource Ui.Plugins.InstallFolder}" Margin="8,0,0,0" Classes="quiet" IsVisible="False" Click="InstallPluginFromFolderButton_Click" />
                                 </WrapPanel>
-                                <ToggleSwitch x:Name="PluginBackgroundTasksCheck"
-                                              Content="{DynamicResource Ui.Plugins.BackgroundTasks}"
-                                              Classes="settingsToggle"
-                                              IsChecked="True"
-                                              ToolTip.Tip="{DynamicResource Ui.Plugins.BackgroundTasksHint}"
-                                              AutomationProperties.Name="{DynamicResource Ui.Plugins.BackgroundTasks}" />
-                                <TextBlock Text="{DynamicResource Ui.Plugins.BackgroundTasksHint}" Margin="8,0,8,0" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                <ToggleSwitch x:Name="PluginDeveloperModeCheck"
-                                              Content="{DynamicResource Ui.Plugins.DeveloperMode}"
-                                              Classes="settingsToggle"
-                                              ToolTip.Tip="{DynamicResource Ui.Plugins.DeveloperModeHint}"
-                                              AutomationProperties.Name="{DynamicResource Ui.Plugins.DeveloperMode}" />
-                                <TextBlock Text="{DynamicResource Ui.Plugins.DeveloperModeHint}" Margin="8,0,8,0" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                <StackPanel Spacing="0">
+                                    <ToggleSwitch x:Name="PluginBackgroundTasksCheck"
+                                                  Content="{DynamicResource Ui.Plugins.BackgroundTasks}"
+                                                  Classes="settingsToggle"
+                                                  IsChecked="True"
+                                                  ToolTip.Tip="{DynamicResource Ui.Plugins.BackgroundTasksHint}"
+                                                  AutomationProperties.Name="{DynamicResource Ui.Plugins.BackgroundTasks}" />
+                                    <ToggleSwitch x:Name="PluginDeveloperModeCheck"
+                                                  Content="{DynamicResource Ui.Plugins.DeveloperMode}"
+                                                  Classes="settingsToggle"
+                                                  ToolTip.Tip="{DynamicResource Ui.Plugins.DeveloperModeHint}"
+                                                  AutomationProperties.Name="{DynamicResource Ui.Plugins.DeveloperMode}" />
+                                </StackPanel>
                                 <TextBlock x:Name="PluginsEmptyText" Margin="8,0,8,0" Text="{DynamicResource Ui.Plugins.Empty}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" IsVisible="False" />
                                 <StackPanel x:Name="PluginsPanel" Margin="8,0,8,0" Spacing="8" />
                             </StackPanel>
@@ -3593,10 +3700,9 @@
                                 <Expander x:Name="SettingsDiagnosticsExpander" Classes="settingsExpander" Header="{DynamicResource Ui.Auto.F8DF8F45B414ECA8}" Tag="{DynamicResource Ui.Auto.B66D6EE56E8CAEDF}" AutomationProperties.Name="{DynamicResource Ui.Auto.F8DF8F45B414ECA8}" Expanded="SettingsExpander_Expanded" Collapsed="SettingsExpander_Collapsed">
                                     <Border x:Name="SettingsDiagnosticsSection" Padding="0">
                                         <StackPanel Spacing="13">
-                                            <TextBlock x:Name="SettingsDiagnosticsDescriptionText" Text="{DynamicResource Ui.Diagnostics.Description}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <Button x:Name="RepairDiagnosticsButton" Content="一键修复" IsEnabled="False" Classes="quiet" Click="RepairDiagnosticsButton_Click" />
-                                                <Button x:Name="RefreshDiagnosticsButton" Content="重新检测" Classes="quiet" Click="RefreshDiagnosticsButton_Click" />
+                                                <Button x:Name="RepairDiagnosticsButton" Content="一键修复" ToolTip.Tip="{DynamicResource Ui.Diagnostics.Description}" IsEnabled="False" Classes="quiet" Click="RepairDiagnosticsButton_Click" />
+                                                <Button x:Name="RefreshDiagnosticsButton" Content="重新检测" ToolTip.Tip="{DynamicResource Ui.Diagnostics.Description}" Classes="quiet" Click="RefreshDiagnosticsButton_Click" />
                                             </StackPanel>
                                             <ItemsControl x:Name="PlatformDiagnosticsList" ItemsSource="{Binding PlatformDiagnostics}">
                                                 <ItemsControl.ItemTemplate>
@@ -3709,7 +3815,7 @@
                                 <Button x:Name="S3DetailsButton" Content="{DynamicResource Ui.Auto.CEC0DB6C1E4D2837}" Margin="0,0,8,8" Classes="quiet" Click="S3DetailsButton_Click" />
                                 <Button x:Name="S3CancelSyncButton" Content="{DynamicResource Ui.Auto.5034DDC8102C5DF8}" Margin="0,0,0,8" Classes="quiet" IsVisible="False" Click="S3CancelSyncButton_Click" />
                             </WrapPanel>
-                            <TextBlock x:Name="S3SyncStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="S3SyncStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" IsVisible="False" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -4052,7 +4158,7 @@
                                    TextWrapping="Wrap"
                                    FontSize="12"
                                    Foreground="{DynamicResource MutedInkBrush}" />
-                        <ScrollViewer Grid.Row="2"
+                        <ScrollViewer x:Name="KindleSyncDiffDetailsScroll" Grid.Row="2"
                                       MaxHeight="420"
                                       VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="KindleSyncDiffDetailsBooksHost" Spacing="10" Margin="0,0,6,0" />
@@ -4060,7 +4166,12 @@
                         <StackPanel Grid.Row="3"
                                     Orientation="Horizontal"
                                     HorizontalAlignment="Right"
+                                    Spacing="7"
                                     Margin="0,4,0,0">
+                            <Button x:Name="KindleSyncCancelAllButton" Classes="quiet" Padding="13,7"
+                                    IsVisible="False" Click="ConfirmationCancelButton_Click" />
+                            <Button x:Name="KindleSyncReviewButton" Padding="13,7"
+                                    IsVisible="False" Click="KindleSyncDiffDetailsCloseButton_Click" />
                             <Button x:Name="KindleSyncDiffDetailsCloseButton"
                                     Content="{DynamicResource Ui.Auto.3FD47EDCE45B3603}"
                                     Padding="13,7"
@@ -5617,6 +5728,26 @@
                             Background="{DynamicResource ReaderPageBrush}"
                             IsHitTestVisible="False"
                             ZIndex="30" />
+                    <ScrollViewer x:Name="ReaderPageTabRail" IsVisible="False" ZIndex="35"
+                                  Width="48" Margin="0,44,0,48" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden"
+                                  PointerEntered="ReaderPageTabRail_Interaction" PointerExited="ReaderPageTabRail_Interaction"
+                                  GotFocus="ReaderPageTabRail_Interaction" LostFocus="ReaderPageTabRail_Interaction">
+                        <StackPanel x:Name="ReaderPageTabRows" Spacing="6">
+                            <StackPanel.Styles>
+                                <Style Selector="Button.pageTab">
+                                    <Setter Property="Template">
+                                        <ControlTemplate>
+                                            <ContentPresenter Content="{TemplateBinding Content}" Background="Transparent" />
+                                        </ControlTemplate>
+                                    </Setter>
+                                </Style>
+                                <Style Selector="Button.pageTab:pointerover">
+                                    <Setter Property="Opacity" Value="0.85" />
+                                </Style>
+                            </StackPanel.Styles>
+                        </StackPanel>
+                    </ScrollViewer>
                     <Border x:Name="ReaderBookmarkCornerButton"
                             Width="34"
                             Height="34"
@@ -5844,6 +5975,65 @@
                             Click="ReaderTtsFloatingStopButton_Click" />
                 </Canvas>
 
+                    <!-- Reader-local feedback stays visible even when the playback
+                         wheel and the reader toolbars are hidden after failure. -->
+                    <Border x:Name="ReaderTtsErrorCapsule"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Margin="16,0,16,34"
+                            MaxWidth="640"
+                            Padding="20,9,12,9"
+                            CornerRadius="999"
+                            Background="{DynamicResource InkBrush}"
+                            BoxShadow="0 6 18 0 #26000000"
+                            RenderTransform="translateY(12px)"
+                            IsVisible="False"
+                            Opacity="0"
+                            ZIndex="90">
+                        <Border.Styles>
+                            <Style Selector="Button#ReaderTtsErrorCloseButton">
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                            </Style>
+                            <Style Selector="Button#ReaderTtsErrorCloseButton:pointerover">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                                <Setter Property="Opacity" Value="0.7" />
+                            </Style>
+                            <Style Selector="Button#ReaderTtsErrorCloseButton:pressed">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Style>
+                        </Border.Styles>
+                        <Border.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
+                            </Transitions>
+                        </Border.Transitions>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                            <TextBlock x:Name="ReaderTtsErrorText"
+                                       Foreground="{DynamicResource PaperBrush}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap" />
+                            <Button x:Name="ReaderTtsErrorCloseButton"
+                                    Grid.Column="1"
+                                    Width="24" Height="24"
+                                    Padding="0"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="{DynamicResource PaperBrush}"
+                                    FontSize="14"
+                                    Content="×"
+                                    AutomationProperties.Name="{DynamicResource Ui.Feedback.Close}"
+                                    Click="ReaderTtsErrorCloseButton_Click" />
+                        </Grid>
+                    </Border>
+
                 </Grid>
 
                 <Border x:Name="ReaderFooterBar"
@@ -5855,7 +6045,7 @@
                             <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
                         </Transitions>
                     </Border.Transitions>
-                    <Grid Margin="14,4" ColumnDefinitions="34,34,*,Auto,Auto" ColumnSpacing="10">
+                    <Grid Margin="14,4" ColumnDefinitions="34,34,*,Auto" ColumnSpacing="10">
                         <Button x:Name="ReaderPreviousButton"
                                 Classes="readerToolbar"
                                 Content="‹"
@@ -5886,9 +6076,7 @@
                                 VerticalAlignment="Center"
                                 Loaded="ReaderProgressSlider_Loaded"
                                 ValueChanged="ReaderProgressSlider_ValueChanged"
-                                PointerPressed="ReaderProgressSlider_PointerPressed"
                                 PointerMoved="ReaderProgressSlider_PointerMoved"
-                                PointerReleased="ReaderProgressSlider_PointerReleased"
                                 PointerExited="ReaderProgressSlider_PointerExited">
                             <Slider.Resources>
                                 <CornerRadius x:Key="SliderThumbCornerRadius">999</CornerRadius>
@@ -5905,7 +6093,7 @@
                                 </Style>
                             </Slider.Styles>
                         </Slider>
-                        <Button x:Name="ReaderPagePositionButton" Grid.Column="4" Classes="readerToolbar" Padding="6,2"
+                        <Button x:Name="ReaderPagePositionButton" Grid.Column="3" Classes="readerToolbar" Padding="6,2"
                                 ToolTip.Tip="跳转页码" AutomationProperties.Name="跳转页码" Click="ReaderPagePositionButton_Click">
                         <TextBlock x:Name="ReaderChapterText"
                                    MinWidth="44"
@@ -6701,6 +6889,12 @@
                                       IsChecked="True"
                                       FontSize="12"
                                       Click="ReaderTtsAutoAdvanceCheck_Click" />
+                            <CheckBox x:Name="ReaderTtsMediaControlsCheck"
+                                      Classes="readerTtsCheck"
+                                      Content="系统媒体控制"
+                                      AutomationProperties.Name="系统媒体控制"
+                                      IsVisible="False" IsChecked="True" FontSize="12"
+                                      Click="ReaderTtsMediaControlsCheck_Click" />
                             <Border BorderBrush="{DynamicResource ReaderBorderBrush}"
                                     BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,2,0,0">
                                 <StackPanel Spacing="8">
@@ -6806,6 +7000,21 @@
                                     <StackPanel x:Name="ReaderTextLayoutPanel" Spacing="14">
                                         <TextBlock Text="{DynamicResource Ui.Reader.Layout}" Classes="readerSettingsSection" />
                                         <StackPanel x:Name="ReaderCommonTypographyPanel" Spacing="14">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{DynamicResource Ui.Reader.TypographyMode}" FontSize="12" />
+                                                <UniformGrid Columns="2" Rows="1" Margin="-3,0">
+                                                    <RadioButton x:Name="ReaderTypographySmartOption" Classes="readerThemeOption" GroupName="ReaderTypography"
+                                                                 AutomationProperties.Name="{DynamicResource Ui.Reader.TypographySmart}"
+                                                                 IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.TypographySmart}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                    <RadioButton x:Name="ReaderTypographyOriginalOption" Classes="readerThemeOption" GroupName="ReaderTypography"
+                                                                 AutomationProperties.Name="{DynamicResource Ui.Reader.TypographyOriginal}"
+                                                                 IsCheckedChanged="ReaderTypographyOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.TypographyOriginal}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                </UniformGrid>
+                                            </StackPanel>
                                             <StackPanel Spacing="5">
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                     <TextBlock Text="{DynamicResource Ui.Auto.F71561B5AF0ABCED}" FontSize="12" VerticalAlignment="Center" />
@@ -6814,7 +7023,13 @@
                                                 <Slider x:Name="ReaderFontScaleSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.F71561B5AF0ABCED}" Minimum="0.8" Maximum="1.8" TickFrequency="0.1" IsSnapToTickEnabled="True" Value="1.4" ValueChanged="ReaderLayoutSettingChanged" />
                                             </StackPanel>
                                             <StackPanel Spacing="5">
-                                                <TextBlock Text="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}" FontSize="12" />
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}" FontSize="12" VerticalAlignment="Center" />
+                                                    <Button x:Name="ReaderMoreFontsButton" Grid.Column="1" Classes="readerSettingsAction"
+                                                            IsVisible="False" FontSize="12" MinHeight="24" Padding="6,2" Cursor="Hand"
+                                                            Content="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Auto.1BF29AFBFAAFDD8E}" Click="MoreFontsButton_Click" />
+                                                </Grid>
                                                 <ComboBox x:Name="ReaderFontFamilyBox"
                                                           Classes="readerSettingsFont"
                                                           AutomationProperties.Name="{DynamicResource Ui.Auto.34F1A6958FDDDA3E}"
@@ -6844,7 +7059,7 @@
                                                 </Grid>
                                                 <Slider x:Name="ReaderBodyPaddingSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.93DCCA57490B4267}" Minimum="24" Maximum="160" TickFrequency="8" IsSnapToTickEnabled="True" Value="68" ValueChanged="ReaderLayoutSettingChanged" />
                                             </StackPanel>
-                                            <StackPanel Spacing="6">
+                                            <StackPanel x:Name="ReaderParagraphSpacingPanel" Spacing="6">
                                                 <TextBlock Text="{DynamicResource Ui.Reader.ParagraphSpacing}" FontSize="12" />
                                                 <UniformGrid Columns="3" Rows="1" Margin="-3,0">
                                                     <RadioButton x:Name="ReaderParagraphSpacingTightOption" Classes="readerThemeOption"
@@ -6864,6 +7079,65 @@
                                                     </RadioButton>
                                                 </UniformGrid>
                                             </StackPanel>
+                                            <StackPanel x:Name="ReaderTextAlignmentPanel" Spacing="6">
+                                                <TextBlock Text="{DynamicResource Ui.Reader.TextAlignment}" FontSize="12" />
+                                                <UniformGrid Columns="2" Rows="1" Margin="-3,0">
+                                                    <RadioButton x:Name="ReaderAlignJustifyOption" Classes="readerThemeOption"
+                                                                 GroupName="ReaderTextAlignment" Tag="justify"
+                                                                 IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.AlignJustify}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                    <RadioButton x:Name="ReaderAlignLeftOption" Classes="readerThemeOption"
+                                                                 GroupName="ReaderTextAlignment" Tag="left"
+                                                                 IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.AlignLeft}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                                    </RadioButton>
+                                                </UniformGrid>
+                                            </StackPanel>
+                                            <StackPanel Spacing="5">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.598EA039C0563336}" FontSize="12" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="ReaderMaxWidthValueText" Grid.Column="1" FontSize="12" Foreground="#5A5A5A" />
+                                                </Grid>
+                                                <Slider x:Name="ReaderMaxWidthSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.598EA039C0563336}" Minimum="480" Maximum="3840" TickFrequency="20" IsSnapToTickEnabled="True" Value="1200" ValueChanged="ReaderLayoutSettingChanged" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="ReaderParagraphIndentCheck"
+                                                      Classes="readerSettingsToggle"
+                                                      Content="{DynamicResource Ui.Auto.F7044E3D685ABD03}"
+                                                      IsCheckedChanged="ReaderParagraphIndentCheck_IsCheckedChanged" />
+                                            <ToggleSwitch x:Name="ReaderVerticalWritingCheck"
+                                                      Classes="readerSettingsToggle"
+                                                      Content="{DynamicResource Ui.Auto.FA133D5DE7088336}"
+                                                      IsCheckedChanged="ReaderVerticalWritingCheck_IsCheckedChanged" />
+                                            <StackPanel x:Name="ReaderProseAutoScrollPanel" Spacing="8">
+                                                <Button x:Name="ReaderProseAutoScrollButton" Classes="readerSettingsAction"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                        Padding="12,8"
+                                                        AutomationProperties.Name="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        ToolTip.Tip="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        Click="ReaderProseAutoScrollButton_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                                            <Path x:Name="ReaderProsePlayIcon" Fill="{Binding $parent[Button].Foreground}" Data="M3 1L12 7L3 13Z" />
+                                                            <Path x:Name="ReaderProsePauseIcon" Fill="{Binding $parent[Button].Foreground}" IsVisible="False"
+                                                                  Data="M2 1H5V13H2Z M9 1H12V13H9Z" />
+                                                        </Grid>
+                                                        <TextBlock x:Name="ReaderProseAutoScrollLabel"
+                                                                   Text="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                                   FontSize="12" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.Manga.AutoScrollSpeed}" FontSize="12" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="ReaderProseAutoScrollSpeedValue" Grid.Column="1" Classes="readerSettingsHint" />
+                                                    </Grid>
+                                                    <Slider x:Name="ReaderProseAutoScrollSpeedSlider" Minimum="10" Maximum="200" Value="40"
+                                                            TickFrequency="5" IsSnapToTickEnabled="True" SmallChange="5"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.AutoScrollSpeed}"
+                                                            ValueChanged="ReaderLayoutSettingChanged" />
+                                                </StackPanel>
+                                            </StackPanel>
                                         </StackPanel>
                                         <Border Height="1" Background="#E2E2E2" />
                                         <Expander x:Name="ReaderAdvancedTypographyExpander" Classes="settingsExpander readerSettingsExpander"
@@ -6881,36 +7155,6 @@
                                                         <ComboBoxItem Content="{DynamicResource Ui.Reader.LatinFontAuto}" Tag="auto" />
                                                     </ComboBox>
                                                 </StackPanel>
-                                                <StackPanel Spacing="6">
-                                                    <TextBlock Text="{DynamicResource Ui.Reader.TextAlignment}" FontSize="12" />
-                                                    <UniformGrid Columns="2" Rows="1" Margin="-3,0">
-                                                        <RadioButton x:Name="ReaderAlignJustifyOption" Classes="readerThemeOption"
-                                                                     GroupName="ReaderTextAlignment" Tag="justify"
-                                                                     IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
-                                                            <TextBlock Text="{DynamicResource Ui.Reader.AlignJustify}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-                                                        </RadioButton>
-                                                        <RadioButton x:Name="ReaderAlignLeftOption" Classes="readerThemeOption"
-                                                                     GroupName="ReaderTextAlignment" Tag="left"
-                                                                     IsCheckedChanged="ReaderTextAlignmentOption_IsCheckedChanged">
-                                                            <TextBlock Text="{DynamicResource Ui.Reader.AlignLeft}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-                                                        </RadioButton>
-                                                    </UniformGrid>
-                                                </StackPanel>
-                                                <StackPanel Spacing="5">
-                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                        <TextBlock Text="{DynamicResource Ui.Auto.598EA039C0563336}" FontSize="12" VerticalAlignment="Center" />
-                                                        <TextBlock x:Name="ReaderMaxWidthValueText" Grid.Column="1" FontSize="12" Foreground="#5A5A5A" />
-                                                    </Grid>
-                                                    <Slider x:Name="ReaderMaxWidthSlider" AutomationProperties.Name="{DynamicResource Ui.Auto.598EA039C0563336}" Minimum="480" Maximum="3840" TickFrequency="20" IsSnapToTickEnabled="True" Value="1200" ValueChanged="ReaderLayoutSettingChanged" />
-                                                </StackPanel>
-                                                <ToggleSwitch x:Name="ReaderParagraphIndentCheck"
-                                                          Classes="readerSettingsToggle"
-                                                          Content="{DynamicResource Ui.Auto.F7044E3D685ABD03}"
-                                                          IsCheckedChanged="ReaderParagraphIndentCheck_IsCheckedChanged" />
-                                                <ToggleSwitch x:Name="ReaderVerticalWritingCheck"
-                                                          Classes="readerSettingsToggle"
-                                                          Content="{DynamicResource Ui.Auto.FA133D5DE7088336}"
-                                                          IsCheckedChanged="ReaderVerticalWritingCheck_IsCheckedChanged" />
                                                 <ToggleSwitch x:Name="ReaderHyphenationCheck"
                                                           Classes="readerSettingsToggle"
                                                           Content="{DynamicResource Ui.Reader.Hyphenation}"
@@ -7017,6 +7261,27 @@
                                                 </RadioButton>
                                             </UniformGrid>
                                         </StackPanel>
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="{DynamicResource Ui.Auto.1AFE1436F49DB79B}" FontSize="12" />
+                                            <UniformGrid x:Name="ReaderPageTabModes" Columns="4" Rows="1" Margin="-3,0">
+                                                <RadioButton Classes="readerThemeOption" GroupName="ReaderPageTabs" Tag="Automatic"
+                                                             IsCheckedChanged="ReaderPageTabMode_Changed">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.7EB336E42CB5076B}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                                                </RadioButton>
+                                                <RadioButton Classes="readerThemeOption" GroupName="ReaderPageTabs" Tag="Expanded"
+                                                             IsCheckedChanged="ReaderPageTabMode_Changed">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.00BD3960FEA8EA98}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                                                </RadioButton>
+                                                <RadioButton Classes="readerThemeOption" GroupName="ReaderPageTabs" Tag="Strips"
+                                                             IsCheckedChanged="ReaderPageTabMode_Changed">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.C037C65068CFB61A}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                                                </RadioButton>
+                                                <RadioButton Classes="readerThemeOption" GroupName="ReaderPageTabs" Tag="Hidden"
+                                                             IsCheckedChanged="ReaderPageTabMode_Changed">
+                                                    <TextBlock Text="{DynamicResource Ui.Auto.145219E726B87790}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                                                </RadioButton>
+                                            </UniformGrid>
+                                        </StackPanel>
                                         <StackPanel Spacing="5">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                 <TextBlock Text="{DynamicResource Ui.Reader.TocFontSize}" FontSize="12" VerticalAlignment="Center" />
@@ -7069,6 +7334,100 @@
                                                         <TextBlock Text="{DynamicResource Ui.Auto.C95E9E685192110D}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
                                                     </RadioButton>
                                                 </UniformGrid>
+                                                <StackPanel x:Name="ReaderMangaSpreadOptions" Spacing="6" IsVisible="False">
+                                                    <ToggleSwitch x:Name="ReaderMangaCoverAloneCheck" Classes="readerSettingsToggle"
+                                                                Content="{DynamicResource Ui.Reader.Manga.CoverAlone}"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.CoverAlone}"
+                                                                IsCheckedChanged="ReaderMangaSpreadCheck_IsCheckedChanged" />
+                                                    <ToggleSwitch x:Name="ReaderMangaSmartSpreadCheck" Classes="readerSettingsToggle"
+                                                                Content="{DynamicResource Ui.Reader.Manga.SmartSpread}"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.SmartSpread}"
+                                                                IsCheckedChanged="ReaderMangaSpreadCheck_IsCheckedChanged" />
+                                                    <ToggleSwitch x:Name="ReaderMangaSpreadOffsetCheck" Classes="readerSettingsToggle"
+                                                                Content="{DynamicResource Ui.Reader.Manga.SpreadOffset}"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.SpreadOffset}"
+                                                                IsCheckedChanged="ReaderMangaSpreadCheck_IsCheckedChanged" />
+                                                </StackPanel>
+                                                <TextBlock Margin="0,8,0,0" Text="{DynamicResource Ui.Auto.6EA534CB62BCA05C}" FontSize="12" />
+                                                <UniformGrid Columns="3" Rows="1" Margin="-3,0">
+                                                    <RadioButton x:Name="ReaderMangaFitPageOption" Classes="readerThemeOption"
+                                                                GroupName="ReaderMangaFit" Tag="0"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Auto.581B3C5CBA2B75A9}"
+                                                                IsCheckedChanged="ReaderMangaFitOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Auto.581B3C5CBA2B75A9}" HorizontalAlignment="Center" />
+                                                    </RadioButton>
+                                                    <RadioButton x:Name="ReaderMangaFitWidthOption" Classes="readerThemeOption"
+                                                                GroupName="ReaderMangaFit" Tag="1"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Auto.B30C746140638433}"
+                                                                IsCheckedChanged="ReaderMangaFitOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Auto.B30C746140638433}" HorizontalAlignment="Center" />
+                                                    </RadioButton>
+                                                    <RadioButton x:Name="ReaderMangaFitHeightOption" Classes="readerThemeOption"
+                                                                GroupName="ReaderMangaFit" Tag="2"
+                                                                AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.FitHeight}"
+                                                                IsCheckedChanged="ReaderMangaFitOption_IsCheckedChanged">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.Manga.FitHeight}" HorizontalAlignment="Center" />
+                                                    </RadioButton>
+                                                </UniformGrid>
+                                            </StackPanel>
+                                            <StackPanel x:Name="ReaderMangaWebtoonPanel" Spacing="14" IsVisible="False">
+                                                <Button x:Name="ReaderMangaAutoScrollButton" Classes="readerSettingsAction"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                        Padding="12,8"
+                                                        AutomationProperties.Name="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        ToolTip.Tip="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                        Click="ReaderMangaAutoScrollButton_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                                            <Path x:Name="ReaderMangaPlayIcon" Fill="{Binding $parent[Button].Foreground}" Data="M3 1L12 7L3 13Z" />
+                                                            <Path x:Name="ReaderMangaPauseIcon" Fill="{Binding $parent[Button].Foreground}" IsVisible="False"
+                                                                  Data="M2 1H5V13H2Z M9 1H12V13H9Z" />
+                                                        </Grid>
+                                                        <TextBlock x:Name="ReaderMangaAutoScrollLabel"
+                                                                   Text="{DynamicResource Ui.Auto.8F1F7F609DBE1F09}"
+                                                                   FontSize="12" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.Manga.ImageGap}" FontSize="12" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="ReaderMangaImageGapValue" Grid.Column="1" Classes="readerSettingsHint" />
+                                                    </Grid>
+                                                    <Slider x:Name="ReaderMangaImageGapSlider" Minimum="0" Maximum="40" Value="0"
+                                                            TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.ImageGap}"
+                                                            ValueChanged="ReaderMangaSlider_ValueChanged" />
+                                                </StackPanel>
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <TextBlock Text="{DynamicResource Ui.Reader.Manga.AutoScrollSpeed}" FontSize="12" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="ReaderMangaAutoScrollSpeedValue" Grid.Column="1" Classes="readerSettingsHint" />
+                                                    </Grid>
+                                                    <Slider x:Name="ReaderMangaAutoScrollSpeedSlider" Minimum="10" Maximum="200" Value="40"
+                                                            TickFrequency="5" IsSnapToTickEnabled="True" SmallChange="5"
+                                                            AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.AutoScrollSpeed}"
+                                                            ValueChanged="ReaderMangaSlider_ValueChanged" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBlock Text="{DynamicResource Ui.Reader.Manga.Contrast}" FontSize="12" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="ReaderMangaContrastValue" Grid.Column="1" Classes="readerSettingsHint" />
+                                                </Grid>
+                                                <Slider x:Name="ReaderMangaContrastSlider" Minimum="50" Maximum="150" Value="100"
+                                                        TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1"
+                                                        AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.Contrast}"
+                                                        ValueChanged="ReaderMangaSlider_ValueChanged" />
+                                            </StackPanel>
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBlock Text="{DynamicResource Ui.Reader.Manga.Sharpness}" FontSize="12" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="ReaderMangaSharpnessValue" Grid.Column="1" Classes="readerSettingsHint" />
+                                                </Grid>
+                                                <Slider x:Name="ReaderMangaSharpnessSlider" Minimum="0" Maximum="100" Value="0"
+                                                        TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1"
+                                                        AutomationProperties.Name="{DynamicResource Ui.Reader.Manga.Sharpness}"
+                                                        ValueChanged="ReaderMangaSlider_ValueChanged" />
                                             </StackPanel>
                                             <ToggleSwitch x:Name="ReaderMangaAutoCropCheck"
                                                           Classes="readerSettingsToggle"
@@ -7254,6 +7613,12 @@
                                   Data="M 21,11 V 17 H 8 L 3,21 V 3 H 14 M 10,14 L 11,10 L 19,2 L 22,5 L 14,13 Z" />
                         </Button>
                         <Rectangle Width="1" Height="18" Margin="2,0" Fill="{DynamicResource ReaderBorderBrush}" VerticalAlignment="Center" />
+                        <Button x:Name="ReaderSelectionPageTabButton" IsVisible="False" Classes="readerSelectionAction"
+                                ToolTip.Tip="{DynamicResource Ui.Auto.16A1ACF3AA6CA5BA}" AutomationProperties.Name="{DynamicResource Ui.Auto.16A1ACF3AA6CA5BA}"
+                                Click="ReaderSelectionPageTabButton_Click">
+                            <Path Classes="libraryGlyph" Stroke="{Binding $parent[Button].Foreground}"
+                                  Data="M 2,12 L 8,5 H 22 V 19 H 8 Z M 12,12 H 18 M 15,9 V 15" />
+                        </Button>
                         <Button ToolTip.Tip="{DynamicResource Ui.Auto.44CE7AE909BBB28B}"
                                 AutomationProperties.Name="{DynamicResource Ui.Auto.44CE7AE909BBB28B}"
                                 Classes="readerSelectionAction"
@@ -7729,11 +8094,32 @@
                     <ScrollViewer x:Name="ReaderFootnoteScroll"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="ReaderFootnoteText"
-                                   Foreground="{DynamicResource ReaderInkBrush}"
-                                   FontSize="12.5"
-                                   LineHeight="20"
-                                   TextWrapping="Wrap" />
+                        <StackPanel x:Name="ReaderFootnoteContentPanel" Spacing="8">
+                            <Border x:Name="ReaderFootnoteMediaBorder"
+                                    IsVisible="False"
+                                    BorderBrush="{DynamicResource ReaderBorderBrush}"
+                                    BorderThickness="1"
+                                    Background="{DynamicResource ReaderPageBrush}"
+                                    HorizontalAlignment="Center"
+                                    ClipToBounds="True">
+                                <ScrollViewer x:Name="ReaderFootnoteMediaScroll"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              VerticalScrollBarVisibility="Hidden"
+                                              IsHitTestVisible="False">
+                                    <Image x:Name="ReaderFootnoteImage"
+                                           Stretch="Uniform"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                </ScrollViewer>
+                            </Border>
+                            <TextBlock x:Name="ReaderFootnoteText"
+                                       Foreground="{DynamicResource ReaderInkBrush}"
+                                       FontSize="12.5"
+                                       LineHeight="20"
+                                       TextAlignment="Justify"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
                     </ScrollViewer>
                 </Border>
             </Popup>
@@ -7820,6 +8206,8 @@
                         CornerRadius="0"
                         IsHitTestVisible="False">
                     <StackPanel>
+                        <Image x:Name="ReaderMangaPreviewImage" Width="150" Height="190" Margin="0,0,0,6"
+                               IsVisible="False" Stretch="Uniform" />
                         <TextBlock x:Name="ReaderChapterPreviewTitleText"
                                    MaxWidth="316"
                                    Foreground="{DynamicResource ReaderInkBrush}"
@@ -8343,6 +8731,135 @@
             </Border>
         </Grid>
 
+        <Grid x:Name="SyncDetailsOverlay"
+              Grid.ColumnSpan="3"
+              Background="#66000000"
+              IsVisible="False"
+              ZIndex="111"
+              Focusable="True"
+              KeyDown="SyncDetailsOverlay_KeyDown">
+            <Grid.Transitions>
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.15" />
+                </Transitions>
+            </Grid.Transitions>
+            <Border Width="560"
+                    MaxWidth="560"
+                    MaxHeight="680"
+                    Margin="24"
+                    Background="{DynamicResource PaperBrush}"
+                    BorderBrush="{DynamicResource InkBrush}"
+                    BorderThickness="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <Grid RowDefinitions="Auto,*,Auto">
+                    <StackPanel Grid.Row="0"
+                                Margin="24,20,24,14"
+                                Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Rectangle Width="10"
+                                       Height="21"
+                                       Margin="0,-2,0,0"
+                                       Fill="{DynamicResource InkBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock x:Name="SyncDetailsTitleText"
+                                       Text="{DynamicResource Ui.Auto.CEC0DB6C1E4D2837}"
+                                       FontSize="20"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1"
+                                  MaxHeight="490"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto"
+                                  Margin="24,0,24,4">
+                        <StackPanel Spacing="14">
+                            <Border x:Name="SyncDetailsLivePanel"
+                                    IsVisible="False"
+                                    Padding="12,10"
+                                    Background="{DynamicResource SoftHoverBrush}"
+                                    BorderBrush="{DynamicResource HairlineBrush}"
+                                    BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                        <TextBlock x:Name="SyncDetailsLiveHeaderText"
+                                                   Text="{DynamicResource Ui.Auto.01679253DADE46B3}"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SyncDetailsLiveSpeedText"
+                                                   Grid.Column="1"
+                                                   IsVisible="False"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource MutedInkBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                    <ProgressBar x:Name="SyncDetailsProgressBar"
+                                                 Minimum="0"
+                                                 Maximum="1"
+                                                 Height="4"
+                                                 IsIndeterminate="True" />
+                                    <TextBlock x:Name="SyncDetailsLiveCountText"
+                                               IsVisible="False"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource MutedInkBrush}" />
+                                    <TextBlock x:Name="SyncDetailsLiveMessageText"
+                                               FontSize="12"
+                                               LineHeight="18"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="SyncDetailsSummaryText"
+                                       FontSize="13"
+                                       LineHeight="20"
+                                       TextWrapping="Wrap" />
+
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="SyncDetailsLogHeaderText"
+                                           Text="{DynamicResource Ui.Auto.E1836D29EEE89F2E}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource MutedInkBrush}" />
+                                <Border BorderBrush="{DynamicResource HairlineBrush}"
+                                        BorderThickness="1"
+                                        Background="{DynamicResource PaperBrush}"
+                                        Padding="10,8">
+                                    <ScrollViewer x:Name="SyncDetailsLogScrollViewer"
+                                                  Height="168"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="SyncDetailsLogPanel" Spacing="6">
+                                            <TextBlock x:Name="SyncDetailsLogEmptyText"
+                                                       Text="{DynamicResource Ui.Auto.2CCD68F256D5A5E3}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource MutedInkBrush}" />
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <Grid Grid.Row="2"
+                          Margin="24,14,24,20"
+                          Background="{DynamicResource PaperBrush}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="CloudHistoryButton" Classes="quiet" IsVisible="False" Margin="0,0,10,0" Click="CloudHistory_Click" />
+                        <Button Grid.Column="1" x:Name="SyncDetailsOkButton"
+                                Content="{DynamicResource Ui.Auto.DE32E20193AD1042}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Click="SyncDetailsOkButton_Click" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
         <!-- Built-in offline viewer for User Agreement and Privacy Policy.
              Sits above the onboarding overlay so the first-run disclaimer can
              open it without leaving the setup flow. -->
@@ -8569,13 +9086,30 @@
                         </Grid>
                     </Border>
                 </Border>
-                <TextBlock x:Name="ReaderOpenTransitionLoadingText"
-                           FontSize="12"
-                           Foreground="{DynamicResource ReaderMutedBrush}"
-                           TextAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                           MaxLines="1"
-                           Opacity="0" />
+                <StackPanel x:Name="ReaderOpenTransitionLoadingPanel"
+                            Spacing="8"
+                            Opacity="0">
+                    <TextBlock x:Name="ReaderOpenTransitionLoadingText"
+                               FontSize="12"
+                               Foreground="{DynamicResource ReaderMutedBrush}"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               MaxLines="1" />
+                    <ProgressBar x:Name="ReaderOpenTransitionProgressBar"
+                                 Minimum="0"
+                                 Maximum="1"
+                                 Height="4"
+                                 Width="220"
+                                 HorizontalAlignment="Center"
+                                 IsVisible="False" />
+                    <TextBlock x:Name="ReaderOpenTransitionDetailText"
+                               FontSize="11"
+                               Foreground="{DynamicResource ReaderMutedBrush}"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               MaxLines="1"
+                               IsVisible="False" />
+                </StackPanel>
             </Canvas>
         </Grid>
 

@@ -1,15 +1,25 @@
 namespace Libzora.Core;
 
 /// <summary>
-/// Product switches for the public account service. The public service is not
-/// deployed yet: registration stays closed, while local features and sync with
-/// the user's own S3 / WebDAV storage remain free. Turn these on together when
-/// the account service ships.
+/// Product switches for the public account service. Regional availability keeps
+/// International accounts open while China accounts remain unlaunched; local
+/// features and sync with the user's own S3 / WebDAV storage remain free.
 /// </summary>
 public static class AccountAvailability
 {
-    /// <summary>Registration is announced as unavailable in distributed builds.</summary>
+    /// <summary>Legacy global switch kept off for surfaces that have not adopted regional gating yet.</summary>
     public static bool RegistrationAvailable => false;
+
+    /// <summary>Whether account sign-in and registration are launched for <paramref name="region"/>.</summary>
+    public static bool IsAccountAvailable(AccountRegion region) => region switch
+    {
+        AccountRegion.International => true,
+        AccountRegion.China => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(region))
+    };
+
+    /// <summary>Whether registration is available for <paramref name="region"/> in distributed builds.</summary>
+    public static bool IsRegistrationAvailable(AccountRegion region) => IsAccountAvailable(region);
 
     /// <summary>Debug-only preview override; release builds ignore the environment.</summary>
     public static bool RegistrationAvailableForDevelopment

@@ -26,7 +26,7 @@ public sealed partial class NativeReaderHost
     internal (int Entries, long Weight) PaginatedPreloadSnapshot =>
         (_paginatedChapters.Count, _paginatedChapters.Sum(entry => entry.Weight));
 
-    /// <summary>iOS enables this explicitly; other hosts retain their existing navigation behavior.</summary>
+    /// <summary>iOS and desktop enable this explicitly for paginated prose.</summary>
     public bool PaginatedChapterPreloadEnabled
     {
         get => _paginatedPreloadEnabled;
@@ -39,8 +39,29 @@ public sealed partial class NativeReaderHost
         }
     }
 
+    /// <summary>Opt into neighboring image chapters in paginated modes, never Webtoon.</summary>
+    public bool PaginatedMangaPreloadEnabled { get; set; }
+
     private bool CanPreloadPaginatedChapter => _paginatedPreloadEnabled && !_disposed
-        && IsPaginated && !_settings.MangaMode;
+        && IsPaginated && (!_settings.MangaMode || PaginatedMangaPreloadEnabled && !PowerSavingMode);
+
+    // Desktop alternates two live hosts. A previously visible chapter is reusable
+    // only under the same conditions as a prepared layout, with no transient ink.
+    internal bool CanReusePaginatedChapter(string path, ReaderLayoutSettings settings, bool debug,
+        IEnumerable<string> fragments)
+    {
+        if (!CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0
+            || HasLoadedFootnoteFragment || _layout is not { IsComplete: true }
+            || _selectionStart >= 0 || _searchHits is not null || _speechHighlight is not null || _resumeMarker is not null
+            || _installedLayoutSettings != settings || _options is null)
+            return false;
+        var (width, height) = ResolveComposeViewportSize();
+        // Oversized chapters can stay installed on the hidden host even when
+        // they are ineligible for the additional bounded layout cache.
+        var identity = _installedPaginatedChapter?.Identity ?? _loadedPaginatedSource;
+        return identity is not null && width == _options.ViewportWidth && height == _options.ViewportHeight
+            && identity == GetPaginatedIdentity(path, settings, width, height, debug, fragments);
+    }
 
     private sealed record PaginatedTarget(string Path, string[] Fragments, bool Complete);
     private sealed record PaginatedNeighbors(string Center, PaginatedTarget? Previous, PaginatedTarget? Next);
@@ -89,7 +110,14 @@ public sealed partial class NativeReaderHost
         var neighbors = chapterPath is null ? null : new PaginatedNeighbors(Path.GetFullPath(chapterPath),
             Target(previousPath, previousFragments, true), Target(nextPath, nextFragments, false));
         if (!SameWindow(_paginatedNeighbors, neighbors)) _paginatedAttemptedIdentities.Clear();
+        if (UseCachedScrollRendering && neighbors is not null && _content is { } current
+            && neighbors.Center != current.ChapterPath)
+        {
+            if (neighbors.Next?.Path == current.ChapterPath) _pagePixelPrewarmDirection = -1;
+            else if (neighbors.Previous?.Path == current.ChapterPath) _pagePixelPrewarmDirection = 1;
+        }
         _paginatedNeighbors = neighbors;
+        ApplyMangaSpreadNeighbors();
         if (neighbors is null)
         {
             InvalidatePaginatedPreload();
@@ -135,6 +163,7 @@ public sealed partial class NativeReaderHost
 
     private void InvalidatePaginatedPreload()
     {
+        EndChapterDragPreview();
         ++_paginatedPreloadGeneration;
         foreach (var worker in _paginatedWorkers.ToArray()) worker.Cancellation.Cancel();
         _paginatedWork = null;
@@ -146,13 +175,16 @@ public sealed partial class NativeReaderHost
 
     private IEnumerable<PaginatedTarget> PaginatedTargets()
     {
-        if (_paginatedNeighbors?.Next is { } next) yield return next;
-        if (_paginatedNeighbors?.Previous is { } previous) yield return previous;
+        if (_paginatedNeighbors is not { } window) yield break;
+        if (IsSpread && _settings.MangaMode && _spreadNeighbors is { } grouped) window = grouped;
+        var backward = UseCachedScrollRendering && _pagePixelPrewarmDirection < 0;
+        if ((backward ? window.Previous : window.Next) is { } first) yield return first;
+        if ((backward ? window.Next : window.Previous) is { } second) yield return second;
     }
 
     private void SchedulePaginatedPreload()
     {
-        if (!CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0 || HasLoadedFootnoteFragment
+        if (SuspendCacheWarmup || !CanPreloadPaginatedChapter || _composePending || _paginatedRecompositions > 0 || HasLoadedFootnoteFragment
             || _layout is not { IsComplete: true } || _options is null || _content is null
             || _paginatedNeighbors is null || _paginatedNeighbors.Center != _content.ChapterPath
             || _backgroundCompletionActive) return;
@@ -177,12 +209,37 @@ public sealed partial class NativeReaderHost
             var options = BuildOptions(settings, width, height, _showVerticalDebugBoxes,
                 new HashSet<string>(target.Fragments, StringComparer.Ordinal));
             var composeStarting = PaginatedComposeStarting;
+            var spreadDocument = _spreadDocument;
+            var imageScale = settings.MangaMode ? CurrentScaling : 1;
             work.Task = Task.Run(() =>
             {
                 var token = work.Cancellation.Token;
                 token.ThrowIfCancellationRequested();
                 var content = NativeReaderChapterContentCache.Shared.Load(target.Path, settings.ParagraphIndent, null, token);
+                token.ThrowIfCancellationRequested();
                 if (EstimatePaginatedWeight(content, null) > PaginatedPreloadMaximumWeight) return null;
+                // Image-only EPUBs often store each sheet as its own chapter.
+                // Do not speculatively lay out a full album or scan all its borders.
+                if (settings.MangaMode && content.Blocks.Sum(block => block.Items.Count) > 8)
+                {
+                    // Smaller neighbors already warm their crops in Compose below. For
+                    // albums only sample the entry sheet/spread, even if its full pixels
+                    // would exceed the speculative image cache budget.
+                    if (settings.MangaAutoCrop)
+                    {
+                        var remaining = settings.TwoPageMode ? 2 : 1;
+                        for (int i = 0; i < content.Blocks.Count && remaining > 0; i++)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var block = content.Blocks[target.Complete ? content.Blocks.Count - 1 - i : i];
+                            var path = block.Items.FirstOrDefault(item => item.Kind == InlineKind.Image)?.ImagePath;
+                            if (string.IsNullOrWhiteSpace(path)) continue;
+                            ImageCropDetector.GetCachedImageCropBox(path, cancellationToken: token);
+                            remaining--;
+                        }
+                    }
+                    return null;
+                }
                 composeStarting?.Invoke(target.Path, target.Complete, token);
                 token.ThrowIfCancellationRequested();
                 using var engine = new TypesetEngine(fonts, ownsFonts: false);
@@ -192,6 +249,24 @@ public sealed partial class NativeReaderHost
                 var stop = target.Complete ? null : ResolveInitialComposeStop(content, null, null, null);
                 var layout = engine.Compose(content, options, token, stopAfterTextOffset: stop);
                 token.ThrowIfCancellationRequested();
+                if (settings.MangaMode)
+                {
+                    if (layout.Pages.Count == 0) return null;
+                    var spread = MangaSpreadPlan.Create(spreadDocument, null, settings, content, layout, engine, token);
+                    var edge = target.Complete ? layout.Pages.Count - 1 : 0;
+                    var start = spread?.Start(edge) ?? edge;
+                    var other = spread?.Companion?.Pages[0];
+                    if (spread is not null && start + 1 < layout.Pages.Count && spread.Start(start + 1) == start)
+                        other = layout.Pages[start + 1];
+                    if (!Warm(layout.Pages[start]) || other is not null && !Warm(other)) return null;
+
+                    bool Warm(LayoutPage page)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (page.Images.Count != 1) return false;
+                        return WarmMangaChapter(page.Images[0], imageScale, token);
+                    }
+                }
                 return new PaginatedChapter(identity, content, layout, EstimatePaginatedWeight(content, layout));
             }, work.Cancellation.Token);
             _ = PublishPaginatedWorkAsync(work);
@@ -266,7 +341,12 @@ public sealed partial class NativeReaderHost
         _paginatedChapters.RemoveAll(entry => entry.Identity.Path == chapter.Identity.Path);
         _paginatedChapters.Add(chapter);
         while (_paginatedChapters.Count > 2 || _paginatedChapters.Sum(entry => entry.Weight) > PaginatedPreloadMaximumWeight)
-            _paginatedChapters.RemoveAt(0);
+        {
+            // If only one neighbor fits, keep the one in the direction of travel.
+            var preferred = UseCachedScrollRendering ? PaginatedTargets().FirstOrDefault()?.Path : null;
+            _paginatedChapters.RemoveAt(_paginatedChapters.Count > 1
+                && _paginatedChapters[0].Identity.Path == preferred ? 1 : 0);
+        }
         if (_layout is not null) RetainInstalledLayoutFonts();
     }
 

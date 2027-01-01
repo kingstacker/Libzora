@@ -44,6 +44,27 @@ public partial class ReaderPage
         });
     }
 
+    // Thumbnails and the final seek must agree, even before pagination has completed.
+    private (int Chapter, double Ratio) ResolveSeekTarget(double percent)
+    {
+        if (_epubDocument is not { } document || !double.IsFinite(percent)) return (-1, 0);
+        percent = Math.Clamp(percent, 0, 100);
+        if (_bookPageCounts.Length == document.Chapters.Count)
+            return UsesContinuousChapterScroll
+                ? ReaderBookProgressPolicy.MapScrollPercentToChapterTarget(_bookPageCounts, percent)
+                : ReaderBookProgressPolicy.MapPercentToChapterTarget(_bookPageCounts, percent);
+
+        // Before exact counts are available, use reading chapters only. In particular,
+        // 100% must land on the final content chapter rather than a notes container.
+        var reading = new List<int>(document.Chapters.Count);
+        for (var index = 0; index < document.Chapters.Count; index++)
+            if (!IsAuxiliaryChapter(index)) reading.Add(index);
+        if (reading.Count == 0) return (-1, 0);
+        var position = percent / 100 * reading.Count;
+        var ordinal = Math.Clamp((int)position, 0, reading.Count - 1);
+        return (reading[ordinal], Math.Clamp(position - ordinal, 0, 1));
+    }
+
     private async Task SeekAsync(double percent)
     {
         BeginReaderNavigation();
@@ -62,30 +83,7 @@ public partial class ReaderPage
 
             if (_readerHost is not NativeReaderHost host || _epubDocument is null) return;
             EnsureBookPageCountsScheduled(_epubDocument);
-            int chapter;
-            double chapterRatio;
-            if (_bookPageCounts.Length == _epubDocument.Chapters.Count)
-            {
-                (chapter, chapterRatio) = IsEpubScrollMode
-                    ? ReaderBookProgressPolicy.MapScrollPercentToChapterTarget(_bookPageCounts, percent)
-                    : ReaderBookProgressPolicy.MapPercentToChapterTarget(_bookPageCounts, percent);
-            }
-            else
-            {
-                // Exact counts are still being built. Map the percent across
-                // reading chapters only, so seeking to 100% lands on the last
-                // content chapter rather than a notes container.
-                var reading = new List<int>(_epubDocument.Chapters.Count);
-                for (var index = 0; index < _epubDocument.Chapters.Count; index++)
-                {
-                    if (!IsAuxiliaryChapter(index)) reading.Add(index);
-                }
-                if (reading.Count == 0) return;
-                var position = percent / 100 * reading.Count;
-                var ordinal = Math.Clamp((int)position, 0, reading.Count - 1);
-                chapter = reading[ordinal];
-                chapterRatio = Math.Clamp(position - ordinal, 0, 1);
-            }
+            var (chapter, chapterRatio) = ResolveSeekTarget(percent);
             if (chapter < 0 || chapter >= _epubDocument.Chapters.Count) return;
             if (chapter != _chapterIndex)
                 await GoToChapterAsync(host, chapter, fromEnd: false, chapter - _chapterIndex);
@@ -139,6 +137,13 @@ public partial class ReaderPage
     private int CurrentTocIndex()
     {
         var current = _isPdf ? _pdfPage - 1 : _chapterIndex;
+        if (_isPdf && _hasPdfOutline && _readerHost is NativePdfReaderHost pdf)
+        {
+            var visible = pdf.NavigationTop + 0.005;
+            var index = _tocEntries.FindLastIndex(entry => entry.ChapterIndex < current
+                || entry.ChapterIndex == current && (entry.PdfTop ?? 0) <= visible);
+            if (index >= 0) return index;
+        }
         if (!_isPdf
             && _readerHost is NativeReaderHost host
             && host.GetCurrentNavigationFragment() is { Length: > 0 } fragment)
@@ -185,8 +190,9 @@ public partial class ReaderPage
     private bool IsMangaVerticalScroll => IsMangaMode && _shell.Preferences.Current.MangaDirection == (int)MobileMangaDirection.VerticalScroll;
     private bool IsEpubScrollMode => !_isPdf && !IsMangaMode && _layout.FlowMode == 0;
     private bool IsContinuousVerticalScroll => IsMangaVerticalScroll || IsEpubScrollMode;
+    private bool UsesContinuousChapterScroll => IsEpubScrollMode || (_usesNativeFrontend && IsMangaVerticalScroll);
     private bool IsMangaZoomed => IsMangaMode && _readerHost is NativeReaderHost manga && manga.MangaZoom > 1.01;
-    private bool IsMangaPannable => IsMangaZoomed || IsMangaVerticalScroll;
+    private bool IsMangaPannable => IsMangaVerticalScroll || IsMangaMode && _readerHost is NativeReaderHost { CanPanManga: true };
     private bool IsRightToLeftPaging => (!_isPdf && _shell.Preferences.Current.MangaMode && _shell.Preferences.Current.MangaDirection == (int)MobileMangaDirection.RightToLeft)
         || (_layout.VerticalWriting && !_isPdf);
     private bool IsMangaBlackCanvas => IsMangaMode && _shell.Preferences.Current.MangaBlackBackground;
@@ -221,15 +227,13 @@ public partial class ReaderPage
         _powerSavingActive = powerSaving;
         if (powerSaving)
         {
-            // Stop the two background jobs that can keep the CPU and radios
-            // awake; both are restarted from the exit path below.
             _bookPageCountCancellation?.Cancel();
-            StopReadingStatsTimer();
+            _readingWords?.StopBookScan();
             return;
         }
         if (!wasPowerSaving) return;
-        ResumeReadingStatsTimer();
         ResumeBookPageCountsAfterPowerSaving();
+        RefreshPaceLabel();
     }
 
     public void RefreshPowerSavingState()
@@ -311,6 +315,8 @@ public partial class ReaderPage
 
     private void RefreshReaderAppearance()
     {
+        ClearFootnoteTablePreviewCache();
+        (_readerHost as NativeReaderHost)?.SetCacheMode(_shell.Preferences.Current.ReaderCacheMode);
         ApplyPowerSavingState();
         ApplyTheme();
         ReaderFooter.IsVisible = !_usesNativeFrontend
@@ -320,26 +326,57 @@ public partial class ReaderPage
         _shell.SetSheetTheme(ThemeScope.RequestedThemeVariant);
     }
 
+    private void UpdateReaderLayout(ReaderLayoutSettings layout)
+    {
+        // These display-only changes do not alter pagination. Keep exact counts (or
+        // their pending worker) rather than falling back to byte estimates after a pinch.
+        if (_bookPageCountLayout == _layout && layout == (_layout with
+            {
+                MangaZoom = layout.MangaZoom, MangaFitMode = layout.MangaFitMode,
+                MangaContrast = layout.MangaContrast, MangaSharpness = layout.MangaSharpness,
+                MangaAutoScrollSpeed = layout.MangaAutoScrollSpeed,
+                AutoScrollSpeed = layout.AutoScrollSpeed
+            }))
+            _bookPageCountLayout = layout;
+        _layout = layout;
+    }
+
+    private void OnMangaZoomChanged(double zoom)
+    {
+        // Do not serialize the entire preference file on each pinch frame. The release
+        // and cancellation paths explicitly commit the final anchored zoom instead.
+        if (_disposed || !_ready || _pinching || !_mangaSettingsInitialized || !IsMangaMode
+            || _bookFile is null || !double.IsFinite(zoom)) return;
+        zoom = Math.Clamp(zoom, 1, 4);
+        // The host already applied the gesture. Reconfiguring it would reset the anchor.
+        if (_layout.MangaZoom != zoom) UpdateReaderLayout(_layout with { MangaZoom = zoom });
+        if (_shell.Preferences.Current.MangaZoom == zoom) return;
+        _shell.Preferences.Update(value => value.WithMangaSettings(_bookFile.Id,
+            value.GetMangaSettings() with { Zoom = zoom }));
+    }
+
     private async void OnReaderSettingsChanged() => await ApplyReaderSettingsAsync();
 
-    private async Task ApplyReaderSettingsAsync()
+    // iOS calls this before its atomic preferences write; non-native settings also
+    // pass through here when applied, without a second write for an unchanged entry.
+    public MobilePreferences RememberActiveMangaPreferences(MobilePreferences current)
     {
-        if (_mangaSettingsInitialized && !_isPdf && _bookFile is not null)
-        {
-            var current = _shell.Preferences.Current;
-            var bookManga = new MobileMangaBookSettings
-            {
-                Enabled = current.MangaMode,
-                Direction = current.MangaDirection,
-                AutoCrop = current.MangaAutoCrop,
-                BlackBackground = current.MangaBlackBackground
-            };
-            var updated = current.WithMangaSettings(_bookFile.Id, bookManga);
-            if (updated != current)
-            {
-                _shell.Preferences.Update(_ => updated);
-            }
-        }
+        if (_disposed || !_mangaSettingsInitialized || _isPdf || _bookFile is null) return current;
+        var active = current.GetMangaSettings();
+        // A prose edit is not a manual opt-out, but disabling an enabled book is.
+        var hasRecord = current.TryGetMangaSettings(_bookFile.Id, out var stored);
+        if (hasRecord ? stored == active : !active.Enabled) return current;
+        return current.WithMangaSettings(_bookFile.Id, active);
+    }
+
+    private long _readerSettingsRevision;
+
+    private async Task ApplyReaderSettingsAsync(bool allowConcurrentTypography = false)
+    {
+        if (_disposed) return;
+        var current = _shell.Preferences.Current;
+        var remembered = RememberActiveMangaPreferences(current);
+        if (!ReferenceEquals(remembered, current)) _shell.Preferences.Update(_ => remembered);
 
         RefreshReaderAppearance();
         if (_readerHost is NativePdfReaderHost pdf)
@@ -352,37 +389,51 @@ public partial class ReaderPage
             await ApplyPdfZoomAsync(pdf);
         }
 
-        var layout = BuildLayoutForViewport(_shell.Preferences.Current, ResolveViewportLandscape());
+        var layout = ViewportLayout();
         if (layout == _layout)
         {
             RefreshPositionLabels();
             return;
         }
-        _layout = layout;
+        var typographyOnly = _usesNativeFrontend && _ready && _readerHost is NativeReaderHost
+            && !layout.MangaMode && layout == (_layout with { FontScale = layout.FontScale, LineHeight = layout.LineHeight });
+        UpdateReaderLayout(layout);
+        var revision = ++_readerSettingsRevision;
         if (_readerHost is not IReaderConfiguredHost configured)
         {
             RefreshPositionLabels();
             return;
         }
+        var applying = ApplyReaderLayoutAsync(configured, layout, typographyOnly, revision, _readerNavigationGeneration);
+        // Swift serializes preference writes. Acknowledge a size/spacing edit once
+        // dispatched so the next tap can supersede the host's composition worker.
+        if (!allowConcurrentTypography || !typographyOnly) await applying;
+    }
+
+    private async Task ApplyReaderLayoutAsync(IReaderConfiguredHost configured, ReaderLayoutSettings layout,
+        bool typographyOnly, long revision, long navigation)
+    {
+        bool Current() => !_disposed && revision == _readerSettingsRevision && navigation == _readerNavigationGeneration
+            && ReferenceEquals(configured, _readerHost);
         try
         {
-            if (_readerHost is NativeReaderHost epubHost)
+            if (typographyOnly && configured is NativeReaderHost prose)
             {
-                SyncScrollNextChapterPath(epubHost, _chapterIndex);
+                await prose.ConfigureTypographyAsync(layout);
             }
-            // The host owns the live position, including while an earlier reflow is pending.
-            await configured.Configure(
-                _layout,
-                _epubPosition,
-                fragment: null,
-                restoreFromProgress: false,
-                showVerticalDebugBoxes: false);
+            else
+            {
+                if (configured is NativeReaderHost epubHost) SyncScrollNextChapterPath(epubHost, _chapterIndex);
+                await configured.Configure(layout, _epubPosition, fragment: null,
+                    restoreFromProgress: false, showVerticalDebugBoxes: false);
+            }
+            if (!Current()) return;
             UpdateEpubLabels();
             _tts?.NotifyLayoutChanged();
         }
         catch (Exception exception)
         {
-            _shell.ShowToast(UiText.Localize(exception.Message));
+            if (Current()) _shell.ShowToast(UiText.Localize(exception.Message));
         }
     }
 

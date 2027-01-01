@@ -22,6 +22,7 @@ public sealed class SyncedResumeMarkerMobileTests(MobileUiSession session)
         var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
             new UnavailableBookFormatConverter(), new NoFileImportSource());
         using var modules = MobileComposition.Create(services);
+        paths = modules.Paths;
         await modules.Reader.Data.InitializeAsync();
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
         var book = new Book { Id = Guid.NewGuid(), Title = "移动端同步标识" };
@@ -83,6 +84,7 @@ public sealed class SyncedResumeMarkerMobileTests(MobileUiSession session)
         var services = new MobileServices(paths, new TestProtector(), new BookMetadataService(),
             new UnavailableBookFormatConverter(), new NoFileImportSource());
         using var modules = MobileComposition.Create(services);
+        paths = modules.Paths;
         await modules.Reader.Data.InitializeAsync();
         var shell = new MobileShell(modules, services, new MobilePreferencesStore(paths));
         var book = new Book { Id = Guid.NewGuid(), Title = "滚屏同步标识" };
@@ -110,11 +112,11 @@ public sealed class SyncedResumeMarkerMobileTests(MobileUiSession session)
 
             var applyScroll = typeof(ReaderPage).GetMethod("ApplyScrollUpdate", PrivateInstance)!;
             // Small jitter does not clear the marker.
-            applyScroll.Invoke(reader, [120d, 0d]);
+            applyScroll.Invoke(reader, [120d, 0d, true]);
             Assert.NotNull(HostField<ReaderResumeMarker?>(host, "_resumeMarker"));
 
             // Scrolling far past the origin clears it.
-            applyScroll.Invoke(reader, [900d, 0d]);
+            applyScroll.Invoke(reader, [900d, 0d, true]);
             Assert.Null(Field<ReaderSyncedPositionMarker?>(reader, "_activeSyncedMarker"));
             Assert.Null(HostField<ReaderResumeMarker?>(host, "_resumeMarker"));
             await WaitUntilAsync(async () => await modules.Reader.Data.GetSyncedPositionMarkerAsync(file.Id) is null);

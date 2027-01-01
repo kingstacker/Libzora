@@ -94,6 +94,30 @@ internal static class ReaderReadingDataReset
 public sealed partial class ReaderDataService
 {
     /// <summary>
+    /// Reads the current reading-data reset generation token, or <see langword="null"/>
+    /// if reading data has never been reset.
+    /// </summary>
+    public async Task<(long Generation, Guid Id)?> GetReadingDataResetAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await _databaseGate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            using var check = connection.CreateCommand();
+            check.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'S3SyncLocalMetadata');";
+            if (Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)) == 0)
+                return null;
+            var reset = await ReaderReadingDataReset.ReadAsync(connection, transaction: null, cancellationToken);
+            return reset is null ? null : (reset.Generation, reset.Id);
+        }
+        finally
+        {
+            _databaseGate.Release();
+        }
+    }
+
+    /// <summary>
     /// Clears reading statistics and progress atomically, retaining library
     /// files, bookmarks, annotations, reflections, layout preferences and sync
     /// identity.

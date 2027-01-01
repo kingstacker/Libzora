@@ -15,7 +15,7 @@ internal sealed partial class HorizontalComposer
     /// </summary>
     private List<LineBox> BreakLines(List<LayoutCell> cells, float availWidth, float firstLineIndent,
         bool allowPageAnchor = false, float continuationIndent = 0f, bool preferLatinFont = false,
-        float dropCapWidth = 0f, int dropCapLines = 0, bool allowHyphenation = true)
+        float dropCapWidth = 0f, int dropCapLines = 0, bool allowHyphenation = true, bool balanceMixed = false)
     {
         var lines = new List<LineBox>();
         var line = new LineBox { FloatLeftInset = dropCapLines > 0 ? dropCapWidth : 0f };
@@ -31,6 +31,10 @@ internal sealed partial class HorizontalComposer
             FloatLeftInset = lines.Count < dropCapLines ? dropCapWidth : 0f,
         };
 
+        // A Latin font preference is not a language detector: pure English
+        // still needs its configured hyphenation with the default body face.
+        var keepLatinWords = !preferLatinFont && cells.Exists(IsCjkIdeographCell);
+        var measuredThrough = -1;
         for (var cellIndex = 0; cellIndex < cells.Count; cellIndex++)
         {
             var cell = cells[cellIndex];
@@ -73,6 +77,42 @@ internal sealed partial class HorizontalComposer
             var joinedToPrevious = cellIndex > 0 && KeepCellsTogether(cells[cellIndex - 1], cell);
             var joinedToNext = cellIndex + 1 < cells.Count && KeepCellsTogether(cell, cells[cellIndex + 1]);
             var lineAvail = EffectiveAvailWidth(line);
+            // A numeric phrase or a word split by inline markup is a preferred
+            // unit, never CSS nowrap. Measure once, including attached marks,
+            // and fall back to ordinary wrapping if a fresh line is too narrow.
+            if (cellIndex > measuredThrough && !joinedToPrevious && !joinedToNext
+                && !cell.Style.PreserveWhitespace && !cell.IsSpace)
+            {
+                measuredThrough = PreferredTokenEnd(cells, cellIndex, keepLatinWords);
+                if (line.Cells.Count > 0 && (measuredThrough > cellIndex || (keepLatinWords && cell.IsLatinWord)))
+                {
+                    var width = -cells[measuredThrough].TrailingLetterSpacing;
+                    for (var i = cellIndex; i <= measuredThrough; i++) width += cells[i].Advance;
+                    var nextWidth = Math.Max(BaseFontSize * 2f,
+                        availWidth - (lines.Count + 1 < dropCapLines ? dropCapWidth : 0f));
+                    if (width + continuationIndent <= nextWidth + 0.01f
+                        && line.Indent + line.Used + line.Cells[^1].TrailingLetterSpacing + width > lineAvail + 0.01f)
+                    {
+                        if (line.Cells[^1].IsSpace && !line.Cells[^1].Style.PreserveWhitespace) line.RemoveLast();
+                        if (line.Cells.Count > 0)
+                        {
+                            if (balanceMixed && keepLatinWords)
+                            {
+                                line.BeforeMixedToken = true;
+                                if (lines.Count > 0)
+                                {
+                                    var previous = lines[^1];
+                                    line.BalanceWith(previous, EffectiveAvailWidth(previous), lineAvail, BaseFontSize);
+                                }
+                            }
+                            lines.Add(line);
+                            line = MakeNextLine();
+                            lineAvail = EffectiveAvailWidth(line);
+                        }
+                    }
+                }
+            }
+
             if (joinedToNext && !joinedToPrevious)
             {
                 var end = cellIndex;
@@ -231,15 +271,25 @@ internal sealed partial class HorizontalComposer
 
                 // Recheck the moved word together with its following marks.
                 // The first split may have used the old line's remaining room.
-                if (pulled.Count > 0 && pulled[0].IsLatinWord
-                    && !KeepCellsTogether(pulled[0], pulled.Count > 1 ? pulled[1] : cell))
+                // Opening brackets can have moved with the word. Count their
+                // width on the first fragment only; the tail keeps the closers.
+                var word = 0;
+                var prefixWidth = 0f;
+                while (word < pulled.Count && IsOpeningMark(pulled[word]))
+                    prefixWidth += pulled[word++].Advance;
+                if (word < pulled.Count && (pulled[word].IsLatinWord || IsNumber(pulled[word]))
+                    && !KeepCellsTogether(pulled[word], pulled.Count > word + 1 ? pulled[word + 1] : cell))
                 {
-                    var suffixWidth = pulled.Skip(1).Sum(candidate => candidate.Advance)
+                    var suffixWidth = pulled.Skip(word + 1).Sum(candidate => candidate.Advance)
                         + cell.Advance - cell.TrailingLetterSpacing;
-                    while (line.Indent + pulled[0].Advance + suffixWidth > EffectiveAvailWidth(line) + 0.01f
-                        && _cells.TrySplitWordForClosingMark(pulled[0], EffectiveAvailWidth(line) - line.Indent,
+                    while (line.Indent + prefixWidth + pulled[word].Advance + suffixWidth > EffectiveAvailWidth(line) + 0.01f
+                        && _cells.TrySplitWordForClosingMark(pulled[word], EffectiveAvailWidth(line) - line.Indent - prefixWidth,
                             allowHyphenation, preferLatinFont, out var movedHead, out var movedTail))
                     {
+                        for (var i = 0; i < word; i++) line.Add(pulled[i]);
+                        pulled.RemoveRange(0, word);
+                        word = 0;
+                        prefixWidth = 0f;
                         line.Add(movedHead);
                         line.OpticalTrailingProtrusion = ComputeOpticalTrailingProtrusion(movedHead);
                         lines.Add(line);
@@ -267,8 +317,84 @@ internal sealed partial class HorizontalComposer
             lines.Add(line);
         }
 
+        if (_context.Options.AvoidWidowsAndOrphans && lines.Count >= 2)
+        {
+            var previous = lines[^2];
+            var last = lines[^1];
+            if (!previous.EndsWithForcedBreak && !previous.HasHangingPunctuation && !last.StartsAnchoredPage
+                && previous.Cells.Count >= 5 && last.Cells.Count is 1 or 2 && IsCjkIdeographCell(last.Cells[0])
+                && (last.Cells.Count == 1 || IsClosingMark(last.Cells[1])))
+            {
+                var moved = previous.Cells[^1];
+                var before = previous.Cells[^2];
+                if (IsCjkIdeographCell(moved) && !moved.Style.PreserveWhitespace && !last.Cells[0].Style.PreserveWhitespace
+                    && !IsOpeningMark(before)
+                    && !KeepCellsTogether(before, moved) && !IsTokenGap(previous.Cells, previous.Cells.Count - 2)
+                    && !TypesetText.ShouldKeepTogether(before.Text, moved.Text)
+                    && last.Indent + moved.Advance + last.Used <= EffectiveAvailWidth(last) + 0.01f)
+                {
+                    previous.RemoveLast();
+                    previous.OpticalTrailingProtrusion = ComputeOpticalTrailingProtrusion(before);
+                    var balanced = new LineBox { Indent = last.Indent, FloatLeftInset = last.FloatLeftInset };
+                    balanced.Add(moved);
+                    foreach (var trailing in last.Cells) balanced.Add(trailing);
+                    lines[^1] = balanced;
+                }
+            }
+        }
         return lines;
     }
+
+    private static int PreferredTokenEnd(List<LayoutCell> cells, int start, bool keepLatinWords)
+    {
+        var first = start;
+        while (first + 1 < cells.Count && first - start < 4 && IsOpeningMark(cells[first])
+            && !cells[first + 1].IsLineBreak) first++;
+        var end = first;
+        while (end + 1 < cells.Count && IsTokenGap(cells, end)) end++;
+        if (end == first && !IsNumber(cells[first]) && (!keepLatinWords || !cells[first].IsLatinWord))
+            return start;
+
+        while (end + 1 < cells.Count && IsClosingMark(cells[end + 1])) end++;
+        return end;
+    }
+
+    private static bool IsNumber(LayoutCell cell) => cell.Text.Length > 0 && char.IsDigit(cell.Text[0]);
+
+    private static bool IsUnit(LayoutCell cell) => TypesetText.IsNumericPostfix(cell.Text)
+        || cell.Character is '磅' or '克' or '斤' or '米' or '吨' or '升' or '元' or '‰' or '‱';
+
+    private static bool IsNumericSeparator(List<LayoutCell> cells, int i)
+    {
+        if (i <= 0 || i + 1 >= cells.Count || !IsNumber(cells[i + 1])) return false;
+        var left = cells[i - 1];
+        var separator = cells[i];
+        if (separator.IsSpace || separator.Character is '\u2009' or '\u202f' or '\u00a0')
+        {
+            var next = cells[i + 1].Text;
+            return IsNumber(left) && char.IsDigit(left.Text[^1]) && next.Length >= 3
+                && char.IsDigit(next[1]) && char.IsDigit(next[2]) && (next.Length == 3 || !char.IsDigit(next[3]));
+        }
+        return separator.Character is '∶' or ':' or '：' or '/' or '／' or '⁄' or '.' or ','
+            && (IsNumber(left) || (i >= 2 && IsUnit(left) && IsNumber(cells[i - 2])));
+    }
+
+    private static bool IsTokenGap(List<LayoutCell> cells, int i)
+    {
+        var left = cells[i];
+        var right = cells[i + 1];
+        if (left.IsLineBreak || right.IsLineBreak || left.Style.PreserveWhitespace || right.Style.PreserveWhitespace
+            || left.FootnoteMarker || right.FootnoteMarker)
+            return false;
+        return (IsNumber(left) && (IsUnit(right) || IsNumber(right)))
+            || (TypesetText.IsNumericPrefix(left.Text) && IsNumber(right))
+            || (left.IsLatinWord && right.IsLatinWord && TypesetText.IsLatinLetter(left.Text[^1])
+                && TypesetText.IsLatinLetter(right.Text[0]))
+            || IsNumericSeparator(cells, i) || IsNumericSeparator(cells, i + 1);
+    }
+
+    private static bool IsWordSpace(List<LayoutCell> cells, int i) =>
+        cells[i].IsSpace && !IsNumericSeparator(cells, i);
 
     private static bool KeepCellsTogether(LayoutCell left, LayoutCell right) =>
         !left.IsLineBreak && !right.IsLineBreak
@@ -276,7 +402,8 @@ internal sealed partial class HorizontalComposer
             || (left.Style.NoWrap && right.Style.NoWrap && !left.FootnoteMarker && !right.FootnoteMarker));
 
     private static bool IsClosingMark(LayoutCell cell) =>
-        cell.FootnoteMarker || (cell.Character is { } c && TypesetText.IsProhibitedAtLineStart(c));
+        cell.FootnoteMarker || cell.Character is '%' or '％' or '‰' or '‱'
+        || (cell.Character is { } c && TypesetText.IsProhibitedAtLineStart(c));
 
     private static bool IsOpeningMark(LayoutCell cell) =>
         cell.Character is { } c && TypesetText.IsProhibitedAtLineEnd(c);

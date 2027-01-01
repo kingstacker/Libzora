@@ -1,4 +1,5 @@
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora.Mobile.Views;
 
@@ -36,17 +37,26 @@ public partial class ReaderPage
         if (_selection is not { } selection || _bookFile is null)
             throw new InvalidOperationException(UiText.Get("请先长按并选择正文。"));
         var annotation = NewAnnotation(selection);
-        if (_annotations.Any(item => item.ChapterPath == annotation.ChapterPath
-            && annotation.StartOffset < item.EndOffset && annotation.EndOffset > item.StartOffset))
-            throw new InvalidOperationException(UiText.Get("所选文字已有批注，请点击已有划线进行编辑。"));
         annotation.Note = note ?? string.Empty;
+        var parts = (_readerHost as NativePdfReaderHost)?.GetSelectionParts();
+        ReaderAnnotation[] batch = parts is { Count: > 1 } ? PdfMarkup.Split(annotation, parts) : [annotation];
+        if (batch.Any(candidate => _annotations.Any(item => _isPdf
+                ? PdfMarkup.Overlaps(item, candidate)
+                : ChapterPathsMatch(item.ChapterPath, candidate.ChapterPath)
+                    && candidate.StartOffset < item.EndOffset && candidate.EndOffset > item.StartOffset)))
+            throw new InvalidOperationException(UiText.Get("所选文字已有批注，请点击已有划线进行编辑。"));
         ApplyAnnotationStyleAndRemember(annotation, underlineStyle, color);
-        return SaveAnnotationAsync(annotation);
+        foreach (var part in batch)
+        {
+            part.UnderlineStyle = annotation.UnderlineStyle;
+            part.Color = annotation.Color;
+        }
+        return SaveAnnotationBatchAsync(batch);
     }
 
     public Task NativeEditAnnotationAsync(Guid id, string note, string? underlineStyle = null, string? color = null)
     {
-        var annotation = _annotations.Find(item => item.Id == id)
+        var annotation = _annotations.Find(item => item.Id == id)?.Copy()
             ?? throw new InvalidOperationException(UiText.Get("批注已不存在。"));
         annotation.Note = note;
         ApplyAnnotationStyleAndRemember(annotation, underlineStyle, color);

@@ -16,6 +16,8 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (CalibreSetupService.PrepareBundledConverterForStartup(args)) return;
+        AccountServerEndpoints.VerifyDesktopChannel();
         // Inno Setup invokes this hidden command before removing the install
         // directory. It handles relocated data and temporary update files that
         // the installer cannot describe with a fixed [UninstallDelete] path.
@@ -213,6 +215,7 @@ internal static class Program
         var ttsPlayer = new WindowsTtsAudioPlayer();
         return new AppServices(
             SecretProtector: new WindowsSecretProtector(),
+            LocalFileChangeStamps: new Libzora.Platform.Common.LocalFileChangeStampSource(),
             CreateDeviceChangeNotifier: handle => new WindowsDeviceChangeNotifier(handle),
             KindleDeviceService: new KindleDeviceService(paths, new BookMetadataService()),
             ReaderHostFactory: () => new NativeWebViewReaderHost(ConfigureWebView2),
@@ -220,7 +223,10 @@ internal static class Program
             UpdateInstaller: new WindowsAppUpdateInstaller(),
             TtsEngine: ttsEngine,
             TtsAudioPlayer: ttsPlayer,
-            McpProcessHost: new Libzora.Platform.Common.McpProcessHost());
+            McpProcessHost: new Libzora.Platform.Common.McpProcessHost(),
+            CreateSystemTrayTheme: () => new WindowsSystemTrayTheme(),
+            OfficialCloudCacheRoot: Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Libzora", "Cache", "OfficialCloud"));
     }
 
     private static void ConfigureWebView2(IntPtr coreWebView2Pointer)

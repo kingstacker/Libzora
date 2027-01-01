@@ -15,6 +15,7 @@ CLOUD_KEYS = {
     "com.apple.developer.icloud-services",
 }
 GROUP_KEY = "com.apple.security.application-groups"
+APPLE_SIGNIN_KEY = "com.apple.developer.applesignin"
 
 
 @unittest.skipUnless(shutil.which("dotnet"), ".NET SDK is required for project evaluation")
@@ -44,6 +45,22 @@ class IOSFeatureEntitlementTests(unittest.TestCase):
                 with Path(path).open("rb") as stream:
                     entitlements = plistlib.load(stream)
                 expected = {}
+                if widgets:
+                    expected[GROUP_KEY] = full[GROUP_KEY]
+                if cloud:
+                    expected.update({key: full[key] for key in CLOUD_KEYS})
+                self.assertEqual(expected, entitlements)
+
+    def test_apple_sign_in_entitlement_is_opt_in_across_feature_combinations(self):
+        with (PROJECT.parent / "Entitlements.All.plist").open("rb") as stream:
+            full = plistlib.load(stream)
+        for widgets, cloud in itertools.product((False, True), repeat=2):
+            with self.subTest(widgets=widgets, cloud=cloud):
+                path = self.evaluate(widgets, cloud, "-p:EnableAppleSignIn=true")
+                self.assertNotEqual("", path)
+                with Path(path).open("rb") as stream:
+                    entitlements = plistlib.load(stream)
+                expected = {APPLE_SIGNIN_KEY: full[APPLE_SIGNIN_KEY]}
                 if widgets:
                     expected[GROUP_KEY] = full[GROUP_KEY]
                 if cloud:

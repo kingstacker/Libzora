@@ -59,6 +59,28 @@ public sealed class ReaderAnnotationRelocationTests(SettingsUiSession session)
 
         host.SetAnnotations([staleUnique]);
         Assert.NotEmpty(host.GetAnnotationBounds(staleUnique));
+
+        var foreignChapter = new ReaderAnnotation
+        {
+            ChapterPath = "OEBPS/Text/other-chapter.html",
+            StartOffset = 5,
+            EndOffset = 20,
+            SelectedText = uniqueQuote,
+        };
+        Assert.False(host.TryGetAnnotationRange(foreignChapter, out _, out _));
+        host.SetAnnotations([foreignChapter]);
+        Assert.Empty(host.GetAnnotationBounds(foreignChapter));
+
+        var matchingChapter = new ReaderAnnotation
+        {
+            ChapterPath = Path.GetFileName(host.Source!.LocalPath),
+            StartOffset = uniqueStart,
+            EndOffset = uniqueStart + uniqueQuote.Length,
+            SelectedText = uniqueQuote,
+        };
+        Assert.True(host.TryGetAnnotationRange(matchingChapter, out var matchedStart, out var matchedEnd));
+        Assert.Equal(uniqueStart, matchedStart);
+        Assert.Equal(uniqueStart + uniqueQuote.Length, matchedEnd);
     });
 
     private Task Run(Func<Task> action) =>

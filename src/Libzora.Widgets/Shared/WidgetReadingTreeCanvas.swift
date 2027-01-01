@@ -1,19 +1,40 @@
 import SwiftUI
 import WidgetKit
 
+private extension EnvironmentValues {
+    // The iOS host also builds this canvas for the companion picker, with
+    // a deployment target older than WidgetKit's rendering-mode API.
+    var kkTreeFullColor: Bool {
+        if #available(iOS 16.0, macOS 13.0, *) { return widgetRenderingMode == .fullColor }
+        return true
+    }
+}
+
 /// Botanical ink-and-paper tree rendered with SwiftUI Canvas. Growth stages,
 /// foliage fullness, flower-to-fruit progression ("花果同枝"), and daily/streak
 /// vitality accents are all driven deterministically by `KkReadingTreeProfile`.
 struct KkReadingTreeCanvas: View {
     let profile: KkReadingTreeProfile
+    var companion: ReadingCompanion = .tree
+    var appearance: CompanionAppearance? = nil
+    var showMilestoneDetails: Bool = true
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
-    private var isFullColor: Bool { renderingMode == .fullColor }
+    @Environment(\.kkTreeFullColor) private var isFullColor
 
     var body: some View {
         Canvas { context, size in
             guard size.width > 12, size.height > 12 else { return }
+            if companion != .tree {
+                let side = min(size.width, size.height) * 0.96
+                let frame = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2,
+                                   width: side, height: side)
+                CompanionPortrait(character: companion, appearance: appearance,
+                                  reading: profile.hasReadToday, fullColor: isFullColor,
+                                  stage: profile.stage, atmosphere: profile.atmosphere, scheme: scheme,
+                                  showMilestoneDetails: showMilestoneDetails)
+                    .draw(in: context, frame: frame)
+                return
+            }
             let palette = TreePalette(scheme: scheme, isFullColor: isFullColor, atmosphere: profile.atmosphere)
             let viewport = KkTreeSkeleton.viewport(in: size)
             let rect = viewport.frame
@@ -22,7 +43,6 @@ struct KkReadingTreeCanvas: View {
             let groundY = rect.minY + rect.height * 0.87
             let centerX = rect.midX - rect.width * 0.018
             let sun = KkTreeSkeleton.sunPlacement(in: size)
-
             drawGround(in: &context, rect: rect, groundY: groundY, palette: palette)
 
             switch profile.stage {
@@ -42,6 +62,12 @@ struct KkReadingTreeCanvas: View {
             if profile.atmosphere.enabled {
                 drawSeasonalParticles(in: &context, rect: rect, groundY: groundY, unit: unit, sun: sun, palette: palette)
                 drawFestivalScenes(in: &context, rect: rect, palette: palette)
+                // Supplement the original tree only on its three missing holidays.
+                if profile.atmosphere.festivals.contains(where: { $0.isCompanionOnly }) {
+                    CompanionPortrait(character: .tree, reading: profile.hasReadToday, fullColor: isFullColor,
+                                      stage: profile.stage, atmosphere: profile.atmosphere, scheme: scheme)
+                        .draw(in: context, frame: rect)
+                }
             }
 
             // Draw sun (light), crescent moon (dark), or Mid-Autumn full moon unobstructed in upper-right sky.

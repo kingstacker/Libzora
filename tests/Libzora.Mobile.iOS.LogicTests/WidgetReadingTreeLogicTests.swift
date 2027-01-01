@@ -10,7 +10,279 @@ struct WidgetReadingTreeLogicTests {
         guard condition() else { fatalError("Regression failed: \(message)") }
     }
 
+    private static func checkCompanions() throws {
+        check(ReadingCompanion.widgetKind == "LibzoraTree", "Keep previously placed widgets")
+        check(WidgetLocalization.companionTitle(.zhCN) == "阅读伙伴", "iOS gallery title")
+        check(WidgetLocalization.companionTitle(.zhHant) == "閱讀夥伴", "Traditional Chinese title")
+        check(WidgetLocalization.companionTitle(.enUS) == "Reading Companion", "English gallery title")
+        check(WidgetLocalization.treeTitle(.zhCN) == "阅读之树", "Keep the desktop tree title")
+
+        // Host settings resolve the chosen app language, whereas WidgetKit
+        // resolves the system language. Only the picker shortens the tree name.
+        let app = WidgetLocalization.resolve(["zh-Hant"])
+        let device = WidgetLocalization.resolve(["en-GB"])
+        check(WidgetLocalization.companionName(.cat, app) == "小貓", "Picker follows the app override")
+        check(WidgetLocalization.companionName(.cat, device) == "Kitten", "Widget follows device language")
+        for (language, settings, tree, widget) in [
+            (WidgetLanguage.zhCN, "小组件", "小树苗", "阅读之树"),
+            (.zhHant, "小工具", "小樹苗", "閱讀之樹"),
+            (.enUS, "Widgets", "Seedling", "Reading Tree")
+        ] {
+            check(WidgetLocalization.companionSettingsTitle(language) == settings, "Settings row")
+            check(WidgetLocalization.companionPickerName(.tree, language) == tree, "Short tree picker label")
+            check(WidgetLocalization.companionName(.tree, language) == widget, "Unchanged widget label")
+            for pet in ReadingCompanion.allCases where pet.isMemberRole {
+                check(WidgetLocalization.companionPickerName(pet, language) == WidgetLocalization.companionName(pet, language),
+                      "Pet names remain shared")
+            }
+        }
+        check(WidgetLocalization.companionPickerName(.tree, .deDE) == "Lesebaum", "Preserve other localized names")
+        check(ReadingCompanion.tree.rawValue == "tree", "Persisted tree choice remains compatible")
+        check(WidgetLocalization.companionName(.dog, .deDE) == "Puppy", "Fallback for deferred locales")
+        check(WidgetLocalization.companionTitle(.jaJP) == "Reading Companion", "Fallback gallery title")
+
+        check(ReadingCompanion.allCases.map(\.rawValue) ==
+              ["tree", "plum", "orchid", "bamboo", "chrysanthemum", "cat", "dog", "fox"],
+              "Eight stable picker and persistence names")
+        check(ReadingCompanion.allCases.filter(\.isAnimal) == [.cat, .dog, .fox], "Only animals use raster images")
+        for role in ReadingCompanion.allCases {
+            check(role.effective(member: true) == role, "Trial and Lifetime unlock the selected companion")
+            check(role.effective(member: false) == .tree, "Free always shows the seedling")
+            for lang in [WidgetLanguage.zhCN, .zhHant, .enUS] {
+                check(!WidgetLocalization.companionPickerName(role, lang).isEmpty, "Every active language names every role")
+            }
+        }
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        for role in ReadingCompanion.allCases {
+            let anchors = CompanionMascotLayout.animalAnchors(role)
+            check((anchors != nil) == role.isAnimal, "Only the animals wear ear clips and scarves")
+            if let anchors {
+                check(anchors.ear.y + 0.06 < 0.29, "Ear clips stay clear of eyes")
+                check(anchors.neck.y >= 0.40 && anchors.neck.y < 0.52, "Scarf follows the chin")
+                check(unit.contains(anchors.neck) && unit.contains(anchors.ear), "Wear stays inside the portrait")
+            }
+        }
+        check(CompanionMascotLayout.fit(CGRect(x: 0, y: 0, width: 188, height: 140)) ==
+              CGRect(x: 24, y: 0, width: 140, height: 140), "Center mascot fitted to medium widget")
+        var marks = Set<ReadingCompanion.Milestone>()
+        var previousSize: CGFloat = 0
+        for stage in KkTreeStage.allCases {
+            let profile = KkReadingTreeProfile(totalSeconds: stage.minimumSeconds,
+                                               todaySeconds: 0, streakDays: 0, booksFinished: 0, annotationCount: 0)
+            check(profile.stage == stage, "Pet and tree thresholds match")
+            check(marks.insert(profile.stage.petMilestone).inserted, "Distinct portrait at each threshold")
+            check(stage.petMilestone.scale > previousSize, "Pet grows monotonically")
+            previousSize = stage.petMilestone.scale
+            let portrait = CompanionMascotLayout.imageFrame(stage: stage.petMilestone)
+            check(unit.contains(portrait), "Every iOS growth stage fits the portrait canvas")
+            check(abs(portrait.minY + portrait.height * CompanionMascotLayout.pawLine - CompanionMascotLayout.pawLine) < 0.0001, "Growth keeps the common ground line")
+            for language in [WidgetLanguage.zhCN, .zhHant, .enUS] {
+                for role in ReadingCompanion.allCases {
+                    check(!profile.companionTitle(role, language).isEmpty, "Localized milestone")
+                    let hint = profile.companionHint(role, language)
+                    check(!hint.isEmpty, "Localized companion hint")
+                    if let next = profile.nextStage, role != .tree, !role.isAnimal {
+                        check(hint.contains(next.plantTitle(role, language)), "Plant-specific next target")
+                    }
+                }
+                check(!stage.petTitle(language).isEmpty, "Localized pet stage")
+                if let next = profile.nextStage {
+                    check(profile.petHint(language).contains(next.petTitle(language)), "Pet-specific next target")
+                } else {
+                    check(!profile.petHint(language).isEmpty, "Final milestone has a completion message")
+                }
+            }
+        }
+        check(Set(KkTreeSolarTerm.allCases.map(\.companionWear)).count == 24,
+              "All twenty-four iOS companion terms have distinct wearable recipes")
+        check(ReadingCompanion.Milestone.nest.scale <= 0.55 && ReadingCompanion.Milestone.graduate.scale == 1,
+              "Pet grows visibly from baby scale to full mature scale")
+        check(marks.count == ReadingCompanion.Milestone.allCases.count, "All milestones reachable")
+        for role in ReadingCompanion.allCases {
+            for stage in ReadingCompanion.Milestone.allCases {
+                let props = CompanionMascotLayout.seasonalGroundFrame(stage: stage, role: role)
+                check(unit.contains(props) && props.minY >= 0.69, "Ground props never cover faces or spill out of the canvas")
+                check(props.midX >= 0.70 && props.maxY >= 0.88, "Props stay beside the feet through all growth stages")
+                if role.isAnimal {
+                    let milestoneProp = CompanionMascotLayout.milestoneGroundFrame(stage: stage)
+                    check(unit.contains(milestoneProp) && milestoneProp.minY >= 0.68 && !milestoneProp.intersects(props),
+                          "Milestone reading props sit on the left ground bank clear of seasonal props")
+                }
+            }
+        }
+        let eyes = CGRect(x: 46, y: 58, width: 42, height: 31)
+        for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {
+            let scene = KkTreeFestivalScene.forFestival(festival)!
+            let bounds = scene.primaryBounds.applying(scene.petTransform)
+            check(CGRect(x: 0, y: 0, width: 134, height: 129).contains(bounds), "Keep holiday motif inside portrait")
+            check(!bounds.intersects(eyes), "Festival art leaves room for facial features")
+        }
+
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        check(ReadingCompanion.load(from: nil) == .tree, "No App Group")
+        check(ReadingCompanion.load(from: root) == .tree, "No saved role on upgrade")
+        var reloads = 0
+        try ReadingCompanion.dog.select(in: root) { reloads += 1 }
+        check(ReadingCompanion.load(from: root) == .dog, "Dog selection available to widget")
+        let now = Date(timeIntervalSince1970: 1800000000)
+        let perk = root.appendingPathComponent("companion-perks.txt")
+        check(ReadingCompanion.allowed(from: root, at: now) == .tree, "Unsigned-in/Free never shows stored pet")
+        try Data("1800000120".utf8).write(to: perk)
+        check(ReadingCompanion.allowed(from: root, at: now) == .dog, "Active perks preserve stored pet")
+        check(ReadingCompanion.allowed(from: root, at: now.addingTimeInterval(120)) == .tree, "Trial or cached permission expires at deadline")
+        try Data("malformed".utf8).write(to: perk)
+        check(ReadingCompanion.allowed(from: root, at: now) == .tree, "Malformed proof fails closed")
+        try manager.removeItem(at: perk)
+        check(ReadingCompanion.load(from: root) == .dog, "Downgrade does not erase saved pet")
+        let snapshot = root.appendingPathComponent("snapshot.json")
+        let marker = Data("unchanged".utf8)
+        try marker.write(to: snapshot)
+        try ReadingCompanion.dog.select(in: root) { reloads += 1 }
+        check(reloads == 1, "Repeated selections don't reload")
+        try ReadingCompanion.cat.select(in: root) { reloads += 1 }
+        check(ReadingCompanion.load(from: root) == .cat, "Switch from dog to cat")
+        try ReadingCompanion.tree.select(in: root) { reloads += 1 }
+        check(ReadingCompanion.load(from: root) == .tree, "Switch back to tree")
+        check((try? Data(contentsOf: snapshot)) == marker, "Never replace reading progress")
+        let file = root.appendingPathComponent("companion.txt")
+        for retired in ["cloud", "dumpling"] {
+            try Data(retired.utf8).write(to: file)
+            try Data("1800000120".utf8).write(to: perk)
+            check(ReadingCompanion.allowed(from: root, at: now) == .tree, "Retired role defaults even for a member")
+            check((try? Data(contentsOf: file)) == Data(retired.utf8), "Loading an old ID is non-destructive")
+            check((try? Data(contentsOf: snapshot)) == marker, "An upgrade never resets reading progress")
+            try manager.removeItem(at: perk)
+        }
+        for role in ReadingCompanion.allCases where role.isMemberRole {
+            try role.select(in: root) { reloads += 1 }
+            check(ReadingCompanion.load(from: root) == role, "New choice round trips")
+            check(ReadingCompanion.allowed(from: root, at: now) == .tree, "No proof defaults new roles to tree")
+            try Data("1800000120".utf8).write(to: perk)
+            check(ReadingCompanion.allowed(from: root, at: now) == role, "Widget reads new role with proof")
+            check(ReadingCompanion.allowed(from: root, at: now.addingTimeInterval(120)) == .tree, "Expiry reverts without erasure")
+            try manager.removeItem(at: perk)
+        }
+        try Data("unknown".utf8).write(to: file)
+        check(ReadingCompanion.load(from: root) == .tree, "Unknown roles fall back to tree")
+        try Data([0xff]).write(to: file)
+        check(ReadingCompanion.load(from: root) == .tree, "Malformed choice falls back to tree")
+        do {
+            try ReadingCompanion.dog.select(in: snapshot) { reloads += 1 }
+            check(false, "Expected unwritable directory to fail")
+        } catch {
+            check(reloads == 3 + ReadingCompanion.allCases.filter(\.isMemberRole).count, "Failed writes don't reload")
+        }
+
+        // Custom companion renaming: normalization, per-companion persistence, fallback, and reload hygiene.
+        check(ReadingCompanion.normalizeCustomName(nil) == nil, "Nil custom name resolves to default")
+        check(ReadingCompanion.normalizeCustomName("   \n\t  ") == nil, "Whitespace-only custom name resolves to default")
+        check(ReadingCompanion.normalizeCustomName("  小\t橘\n猫  ") == "小 橘 猫", "Newlines and tabs collapse cleanly")
+        check(ReadingCompanion.normalizeCustomName("12345678901234567890") == "1234567890123456",
+              "Custom names cap cleanly at 16 characters")
+        check(ReadingCompanion.normalizeCustomName("小猫🐈\u{200D}⬛") == "小猫🐈\u{200D}⬛",
+              "ZWJ compound emojis stay intact during normalization")
+        check(ReadingCompanion.normalizeCustomName(" \u{200D} ") == nil,
+              "Standalone ZWJ characters collapse to nil")
+        check(ReadingCompanion.normalizeCustomName("x" + String(repeating: "\u{0300}", count: 300)) == nil,
+              "Overlong UTF-8 combining sequences are rejected")
+        check(ReadingCompanion.loadCustomNames(from: nil).isEmpty, "Missing App Group returns no custom names")
+        check(ReadingCompanion.loadCustomNames(from: root).isEmpty, "No custom names before renaming")
+
+        var nameReloads = 0
+        let savedCat = try ReadingCompanion.cat.saveCustomName("  咪咪  ", in: root) { nameReloads += 1 }
+        check(savedCat == "咪咪" && nameReloads == 1, "Renaming kitten persists and reloads widget timeline")
+        check(ReadingCompanion.cat.customName(from: root) == "咪咪", "Kitten custom name round-trips")
+        check(ReadingCompanion.dog.customName(from: root) == nil, "Renaming kitten does not rename puppy")
+        check(ReadingCompanion.cat.displayName(customName: savedCat, language: .zhCN) == "咪咪",
+              "Custom name overrides default picker/widget name")
+        check(ReadingCompanion.dog.displayName(customName: nil, language: .enUS) == "Puppy",
+              "Unrenamed companion keeps localized default")
+
+        _ = try ReadingCompanion.cat.saveCustomName("咪咪", in: root) { nameReloads += 1 }
+        check(nameReloads == 1, "Saving unchanged custom name skips redundant widget reload")
+
+        let savedTree = try ReadingCompanion.tree.saveCustomName("云杉", in: root) { nameReloads += 1 }
+        check(savedTree == "云杉" && nameReloads == 2, "Renaming tree persists independently of kitten")
+        check(ReadingCompanion.loadCustomNames(from: root) == [.cat: "咪咪", .tree: "云杉"],
+              "Multiple companions retain distinct custom names")
+
+        var projections = 0
+        try ReadingCompanion.projectAccountNames(["cat": "Account Cat"], in: root) { projections += 1 }
+        check(ReadingCompanion.cat.customName(from: root) == "Account Cat", "Signed-in widget reads account projection")
+        try ReadingCompanion.projectAccountNames(["cat": "Account Cat"], in: root) { projections += 1 }
+        check(projections == 1, "Identical heartbeat does not reload widgets")
+        try ReadingCompanion.projectAccountNames([:], in: root) { projections += 1 }
+        check(ReadingCompanion.cat.customName(from: root) == nil, "Another account cannot see guest or previous names")
+        try ReadingCompanion.projectAccountNames(nil, in: root) { projections += 1 }
+        check(ReadingCompanion.cat.customName(from: root) == "咪咪", "Signing out restores pre-upgrade guest names")
+        let clearedCat = try ReadingCompanion.cat.saveCustomName("   ", in: root) { nameReloads += 1 }
+        check(clearedCat == nil && nameReloads == 3, "Blank input resets companion to default name")
+        check(ReadingCompanion.cat.customName(from: root) == nil && ReadingCompanion.tree.customName(from: root) == "云杉",
+              "Resetting one companion preserves others")
+
+        _ = try ReadingCompanion.tree.saveCustomName(nil, in: root) { nameReloads += 1 }
+        check(nameReloads == 4 && ReadingCompanion.loadCustomNames(from: root).isEmpty,
+              "Clearing final custom name removes custom names file cleanly")
+        check(!manager.fileExists(atPath: root.appendingPathComponent("companion-names.json").path),
+              "Empty custom-names map does not leave an empty file behind")
+
+        let namesUrl = root.appendingPathComponent("companion-names.json")
+        try Data("{bad json".utf8).write(to: namesUrl)
+        check(ReadingCompanion.loadCustomNames(from: root).isEmpty, "Malformed custom-names JSON fails closed")
+        try manager.removeItem(at: namesUrl)
+
+        do {
+            _ = try ReadingCompanion.cat.saveCustomName("小花", in: nil) { nameReloads += 1 }
+            check(false, "Expected nil root to throw on rename")
+        } catch {
+            check(nameReloads == 4, "Failed custom-name write never reloads widget")
+        }
+    }
+
+    private static func checkCompanionAppearances() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let cat = ReadingCompanion.cat, dog = ReadingCompanion.dog
+        check(cat.appearance(from: root) == .gray && dog.appearance(from: nil) == .golden,
+              "Upgrades keep the two original portraits")
+        check(cat.appearances.map(\.rawValue) == ["cat", "cat-orange", "cat-tabby", "cat-tuxedo", "cat-calico", "cat-ragdoll"],
+              "Stable cat assets")
+        check(dog.appearances.map(\.rawValue) == ["dog", "dog-shiba", "dog-corgi", "dog-samoyed", "dog-collie", "dog-labrador"],
+              "Stable dog assets")
+        for role in ReadingCompanion.allCases where role != cat && role != dog {
+            check(role.appearances.isEmpty && role.appearance(from: root) == nil, "No picker on other roles")
+        }
+        try cat.select(in: root) {}
+        _ = try cat.saveCustomName("Mochi", in: root) {}
+        var reloads = 0
+        try cat.selectAppearance(.calico, in: root) { reloads += 1 }
+        try cat.selectAppearance(.calico, in: root) { reloads += 1 }
+        try dog.selectAppearance(.corgi, in: root) { reloads += 1 }
+        check(reloads == 2, "Repeated taps do not invalidate timelines")
+        check(cat.appearance(from: root) == .calico && dog.appearance(from: root) == .corgi, "Separate pet choices")
+        check(ReadingCompanion.load(from: root) == .cat && ReadingCompanion.loadCustomNames(from: root)[cat] == "Mochi",
+              "Changing a coat never changes the role or nickname")
+        check(ReadingCompanion.allowed(from: root, at: Date()) == .tree, "A saved coat does not grant perks")
+        let path = root.appendingPathComponent("companion-cat-appearance.txt")
+        for invalid in ["dog-shiba", "retired", "../dog"] {
+            try Data(invalid.utf8).write(to: path)
+            check(cat.appearance(from: root) == .gray, "Reject unknown or cross-species portraits")
+        }
+        do {
+            try dog.selectAppearance(.orange, in: root) { reloads += 1 }
+            check(false, "Do not persist a cat as a dog")
+        } catch {
+            check(reloads == 2 && dog.appearance(from: root) == .corgi, "Rejected changes keep the old portrait")
+        }
+    }
+
     static func main() throws {
+        try checkCompanions()
+        try checkCompanionAppearances()
+
         // Stage boundary thresholds.
         check(KkTreeStage.stage(forTotalSeconds: -100) == .seed, "Negative duration clamps to seed")
         check(KkTreeStage.stage(forTotalSeconds: 0) == .seed, "Zero seconds is seed")
@@ -376,6 +648,18 @@ struct WidgetReadingTreeLogicTests {
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 1)) == .nationalDay, "Oct 1 resolves to National Day")
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 18)) == .doubleNinth, "Lunar 9/9 resolves to Double Ninth Festival")
         check(KkTreeFestival.resolve(for: gDate(2026, 10, 31)) == .halloween, "Oct 31 resolves to Halloween")
+        for (year, month, day, festival) in [(2024, 3, 31, KkTreeFestival.easter),
+                                                 (2026, 4, 5, .easter), (2027, 3, 28, .easter),
+                                                 (2026, 5, 25, .memorialDay), (2021, 5, 31, .memorialDay),
+                                                 (2026, 9, 7, .usLaborDay), (2025, 9, 1, .usLaborDay)] {
+            let date = gDate(year, month, day)
+            check(KkTreeFestival.resolveAll(for: date).contains(festival), "US holiday follows its calendar rule")
+            check(!KkTreeFestival.resolveAll(for: date.addingTimeInterval(-86400)).contains(festival),
+                  "Previous day does not wear US holiday trim")
+            check(KkTreeFestivalScene.forFestival(festival) == nil, "Leave legacy desktop artwork unchanged")
+        }
+        let overlap = KkTreeFestival.resolveAll(for: gDate(2026, 4, 5))
+        check(overlap.contains(.easter) && overlap.contains(.qingming), "Keep Easter and Qingming when they coincide")
         check(KkTreeFestival.resolve(for: gDate(2026, 11, 26)) == .thanksgiving, "4th Thursday of Nov resolves to Thanksgiving")
         check(KkTreeAtmosphere.resolve(for: gDate(2026, 9, 25), enabled: true).showsFullMoon,
               "Mid-Autumn with seasonal decorations enabled shows full moon")
@@ -385,7 +669,7 @@ struct WidgetReadingTreeLogicTests {
         // Festival readability is based on distinct silhouettes and substantial
         // canonical artwork, not one more 2pt dot on an arbitrary branch tip.
         var festivalMotifs: Set<KkTreeFestivalMotif> = []
-        for festival in KkTreeFestival.allCases where festival != .none {
+        for festival in KkTreeFestival.allCases where festival != .none && !festival.isCompanionOnly {
             guard let scene = KkTreeFestivalScene.forFestival(festival) else {
                 fatalError("Missing festival composition: \(festival)")
             }
@@ -533,6 +817,11 @@ struct WidgetReadingTreeLogicTests {
         check(mondayFirst.last?.date == "2026-11-29" && mondayFirst.last?.seconds == 0,
               "Monday-first week ends on Sunday with 0 for future days")
 
+        check(!KkFormat.shouldHighlightStreak(0), "A reset streak hides the stats badge dot")
+        check(!KkFormat.shouldHighlightStreak(2), "Two days do not show the stats badge dot")
+        check(KkFormat.shouldHighlightStreak(3), "The stats badge dot appears on the third day")
+        check(KkFormat.shouldHighlightStreak(17), "Longer streaks keep the stats badge dot")
+
         // Stale widget snapshots roll over cleanly across days, weeks, and years.
         let rolloverReading = KkReading(
             todaySeconds: 900,
@@ -573,6 +862,13 @@ struct WidgetReadingTreeLogicTests {
               "Large Chinese counts >= 10k compact cleanly with 万")
         check(KkFormat.compactCount(25_600, isChinese: false) == "25.6k",
               "Large English counts >= 10k compact cleanly with k")
+
+        check(KkSnapshotStore.resolveAppGroup(nil) == KkSnapshotStore.defaultAppGroup,
+              "Nil configured widget app group falls back to default")
+        check(KkSnapshotStore.resolveAppGroup("   ") == KkSnapshotStore.defaultAppGroup,
+              "Blank configured widget app group falls back to default")
+        check(KkSnapshotStore.resolveAppGroup("TEAM123456.group.com.kingstacker.libzora") == "TEAM123456.group.com.kingstacker.libzora",
+              "Configured Team-prefixed widget app group is preserved")
 
         print("Passed \(assertions) widget reading tree regression assertions.")
     }

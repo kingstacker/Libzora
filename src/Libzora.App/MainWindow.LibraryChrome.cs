@@ -38,6 +38,8 @@ public partial class MainWindow
         else
             _localizedStatusTextFactories[status] = textFactory;
         status.Text = textFactory?.Invoke() ?? string.Empty;
+        if (ReferenceEquals(status, S3SyncStatusText))
+            status.IsVisible = !string.IsNullOrWhiteSpace(status.Text);
     }
 
     /// <summary>
@@ -50,15 +52,23 @@ public partial class MainWindow
     private void RefreshLocalizedStatusTexts()
     {
         foreach (var (status, textFactory) in _localizedStatusTextFactories.ToArray())
+        {
             status.Text = textFactory();
+            if (ReferenceEquals(status, S3SyncStatusText))
+                status.IsVisible = !string.IsNullOrWhiteSpace(status.Text);
+        }
     }
 
     private void ApplyApplicationIcon()
     {
         try
         {
+            // Windows needs native ICO frames for the title bar and taskbar.
+            // PNG takes Avalonia's bitmap-to-HICON fallback instead of its
+            // DPI-aware ICO loader. Use the same artwork embedded in the EXE.
+            var asset = OperatingSystem.IsWindows() ? "Libzora.ico" : "libzora.png";
             using var iconStream = AssetLoader.Open(
-                new Uri("avares://Libzora.App/Assets/Icons/libzora.png"));
+                new Uri($"avares://Libzora.App/Assets/Icons/{asset}"));
             Icon = new WindowIcon(iconStream);
         }
         catch
@@ -194,13 +204,13 @@ public partial class MainWindow
         RefreshAccountNavigationText();
         UpdateAccountSyncPresentation();
         UpdateS3SettingsActions();
+        RefreshReadingCompanionSettingsUi();
         if (_backgroundTasks is not null)
         {
             _backgroundTasks.RefreshLocalizedText();
             RefreshBackgroundTaskStatus();
             RefreshBackgroundTaskRows();
         }
-        S3SyncDeviceText.Text = T("当前设备 ID：{0}", _s3SyncStoredSettings.DeviceId[..Math.Min(12, _s3SyncStoredSettings.DeviceId.Length)]);
         RefreshOnboardingLocalizedChoices();
         UpdateSidebarWidth();
         if (_filterControlsReady)

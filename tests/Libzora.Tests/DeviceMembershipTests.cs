@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -73,7 +75,7 @@ public sealed class DeviceMembershipTests
                         new BookFile { Sha256 = new string('a', 64), RelativePath = "books/fictional.epub" }); break;
                 }
             });
-            if (provider == SyncProvider.AccountServer) Assert.Contains("官方云同步已移除", error.Message);
+            if (provider == SyncProvider.AccountServer) Assert.Equal(MemberEntitlements.AccountCloudRequirement, error.Message);
             else Assert.IsType<DeviceFeatureRequiredException>(error);
             Assert.Equal(0, creations);
         }
@@ -141,6 +143,26 @@ public sealed class DeviceMembershipTests
         await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => scope.Membership.EnsureFeatureAsync(DeviceFeature.AccountCloudSync));
     }
 
+    [Theory]
+    [InlineData(3, "剩余 3 天", "多端同步将暂停")]
+    [InlineData(1, "最后 1 天", "多端同步将暂停")]
+    [InlineData(-1, "已于", "多端同步已暂停")]
+    public void TrialNoticeExplainsLocalReadingWithoutNamingProvidersOrPromisingLifetimeCloud(int days, string timing, string sync)
+    {
+        var now = new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+        var expiry = now.AddDays(days);
+        var message = days > 0 ? MemberEntitlements.TrialRenewalMessage(expiry, now)
+            : MemberEntitlements.TrialExpiryMessage(expiry, now);
+        Assert.Contains(expiry.LocalDateTime.ToString("yyyy/MM/dd"), message);
+        Assert.Contains(timing, message);
+        Assert.Contains(sync, message);
+        Assert.Contains("仍可离线阅读", message);
+        Assert.Contains("本机和自备存储中的数据不会删除", message);
+        Assert.DoesNotContain("S3", message);
+        Assert.DoesNotContain("WebDAV", message);
+        Assert.DoesNotContain("买断", message);
+    }
+
     [Fact]
     public async Task TrialExpiryIsAnnouncedOnceAcrossRestartsWithoutSigningTheAccountOut()
     {
@@ -186,28 +208,34 @@ public sealed class DeviceMembershipTests
 
     [Theory]
     [InlineData(40, null)]
-    [InlineData(30, 30)]
-    [InlineData(29, 30)]
-    [InlineData(8, 30)]
-    [InlineData(7, 7)]
-    [InlineData(6, 7)]
-    [InlineData(2, 7)]
+    [InlineData(30, null)]
+    [InlineData(29, null)]
+    [InlineData(12, null)]
+    [InlineData(8, null)]
+    [InlineData(7, null)]
+    [InlineData(6, null)]
+    [InlineData(4, null)]
+    [InlineData(3.001, null)]
+    [InlineData(3, 3)]
+    [InlineData(2.001, 3)]
+    [InlineData(2, 2)]
+    [InlineData(1.001, 2)]
     [InlineData(1, 1)]
     [InlineData(0.5, 1)]
     [InlineData(0, null)]
     [InlineData(-1, null)]
-    public void TrialRenewalReminderUsesThirtySevenAndOneDayThresholds(double days, int? expected)
+    public void TrialRenewalReminderUsesOnlyLastThreeDayThresholds(double days, int? expected)
     {
         var now = new DateTimeOffset(2026, 11, 11, 8, 0, 0, TimeSpan.Zero);
         Assert.Equal(expected, MemberEntitlements.TrialRenewalReminder(now.AddDays(days), now));
     }
 
     [Fact]
-    public async Task TrialRenewalRemindersArriveAtThirtySevenAndOneDaysOncePerExpiry()
+    public async Task TrialRenewalRemindersArriveAtThreeTwoAndOneDaysOncePerExpiry()
     {
         using var scope = await AccountScope.CreateAsync();
         scope.Handler.LifetimeFeatures = false;
-        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddDays(40);
+        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddDays(12);
         var notices = new List<AccountMembershipExpiringEventArgs>();
         void Listen(AccountDeviceMonitor monitor) => monitor.MembershipExpiring += (_, notice) => notices.Add(notice);
         void Advance(TimeSpan delta) { scope.Clock.Advance(delta); scope.Handler.Now = scope.Clock.UtcNow; }
@@ -215,38 +243,92 @@ public sealed class DeviceMembershipTests
         using var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock);
         Listen(monitor);
         Assert.True(await monitor.CheckIfDueAsync());
-        Assert.Empty(notices);
+        Assert.Empty(notices); // The 12-day warning must never be shown.
+        Advance(TimeSpan.FromDays(8));
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Empty(notices); // Four days is still too early.
 
-        Advance(TimeSpan.FromDays(11));
+        Advance(TimeSpan.FromDays(1));
         Assert.True(await monitor.CheckIfDueAsync());
         var first = Assert.Single(notices);
-        Assert.Equal(29, first.DaysRemaining);
-        Assert.Contains("剩余 29 天", first.Message);
-
-        // A restart inside the same 30-day threshold stays quiet.
-        Advance(TimeSpan.FromDays(1));
+        Assert.Equal(3, first.DaysRemaining);
+        Assert.Contains("剩余 3 天", first.Message);
         using (var restarted = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
         {
             Listen(restarted);
-            Assert.True(await restarted.CheckIfDueAsync());
+            Assert.False(await restarted.CheckIfDueAsync());
         }
         Assert.Single(notices);
 
-        Advance(TimeSpan.FromDays(22));
+        // The next days receive their own 2-day and 1-day reminders without repeating earlier ones.
+        await scope.Accounts.GetStatusAsync(validateSession: true);
+        Advance(TimeSpan.FromDays(1));
         Assert.True(await monitor.CheckIfDueAsync());
         Assert.Equal(2, notices.Count);
-        Assert.Equal(6, notices[^1].DaysRemaining);
+        Assert.Equal(2, notices[^1].DaysRemaining);
+        Assert.Contains("剩余 2 天", notices[^1].Message);
 
-        Advance(TimeSpan.FromDays(5.5));
+        await scope.Accounts.GetStatusAsync(validateSession: true);
+        Advance(TimeSpan.FromDays(1));
         Assert.True(await monitor.CheckIfDueAsync());
         Assert.Equal(3, notices.Count);
         Assert.Equal(1, notices[^1].DaysRemaining);
+        using (var restarted = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
+        {
+            Listen(restarted);
+            Assert.False(await restarted.CheckIfDueAsync());
+        }
+        Assert.Equal(3, notices.Count);
 
         // A buyout stops reminders; the old limited expiry remains history.
         scope.Handler.LifetimeFeatures = true;
         Advance(TimeSpan.FromDays(1));
         Assert.True(await monitor.CheckIfDueAsync());
         Assert.Equal(3, notices.Count);
+    }
+
+    [Fact]
+    public async Task NewlyReachedReminderThresholdDoesNotWaitForDailyHeartbeat()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        scope.Handler.LifetimeFeatures = false;
+        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddDays(3.05);
+        var notices = new List<AccountMembershipExpiringEventArgs>();
+        using var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock);
+        monitor.MembershipExpiring += (_, notice) => notices.Add(notice);
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Empty(notices);
+        scope.Clock.Advance(TimeSpan.FromHours(3)); scope.Handler.Now = scope.Clock.UtcNow;
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Equal(3, Assert.Single(notices).DaysRemaining);
+        Assert.False(await monitor.CheckIfDueAsync());
+        scope.Clock.Advance(TimeSpan.FromHours(23.5)); scope.Handler.Now = scope.Clock.UtcNow;
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Equal(new[] { 3, 2 }, notices.Select(notice => notice.DaysRemaining).ToArray());
+        Assert.False(await monitor.CheckIfDueAsync());
+        scope.Clock.Advance(TimeSpan.FromHours(23.5)); scope.Handler.Now = scope.Clock.UtcNow;
+        Assert.True(await monitor.CheckIfDueAsync());
+        Assert.Equal(new[] { 3, 2, 1 }, notices.Select(notice => notice.DaysRemaining).ToArray());
+        Assert.False(await monitor.CheckIfDueAsync());
+    }
+
+    [Fact]
+    public async Task FirstVisitWithinOneDayDoesNotBackfillTheMissedTwoDayReminder()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        scope.Handler.LifetimeFeatures = false;
+        scope.Handler.ProExpiresAt = scope.Clock.UtcNow.AddHours(12);
+        var notices = new List<AccountMembershipExpiringEventArgs>();
+        using (var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
+        {
+            monitor.MembershipExpiring += (_, notice) => notices.Add(notice);
+            Assert.True(await monitor.CheckIfDueAsync());
+        }
+        Assert.Equal(1, Assert.Single(notices).DaysRemaining);
+        using var restarted = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock);
+        restarted.MembershipExpiring += (_, notice) => notices.Add(notice);
+        Assert.False(await restarted.CheckIfDueAsync());
+        Assert.Single(notices);
     }
 
     [Fact]
@@ -361,6 +443,7 @@ public sealed class DeviceMembershipTests
         Assert.True((await scope.Accounts.GetStatusAsync()).IsLoggedIn);
         Assert.Equal(1, (await scope.Membership.RefreshAsync()).Membership.LoggedInDeviceCount);
         await scope.Membership.KickAsync(scope.Handler.CurrentDeviceId);
+        Assert.Equal(0, scope.Handler.SessionChecks);
         Assert.False((await scope.Accounts.GetStatusAsync()).IsLoggedIn); Assert.Equal(1, notices);
         await scope.Accounts.GetStatusAsync(true); Assert.Equal(1, notices);
     }
@@ -372,14 +455,15 @@ public sealed class DeviceMembershipTests
         using (var monitor = new AccountDeviceMonitor(scope.Accounts, scope.Paths, scope.Clock))
         {
             var checks = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => monitor.CheckIfDueAsync()));
-            Assert.Single(checks, checkedServer => checkedServer); Assert.Equal(1, scope.Handler.SessionChecks);
+            Assert.Single(checks, checkedServer => checkedServer); Assert.Equal(1, scope.Handler.DeviceStatusChecks);
+            Assert.Equal(0, scope.Handler.SessionChecks);
         }
-        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock);
+        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock, enforceRegionalAvailability: false);
         using var next = new AccountDeviceMonitor(restarted, scope.Paths, scope.Clock);
         scope.Clock.Advance(TimeSpan.FromHours(23)); Assert.False(await next.CheckIfDueAsync());
-        Assert.Equal(1, scope.Handler.SessionChecks);
+        Assert.Equal(1, scope.Handler.DeviceStatusChecks);
         scope.Clock.Advance(TimeSpan.FromHours(1)); Assert.True(await next.CheckIfDueAsync());
-        Assert.False(await next.CheckIfDueAsync()); Assert.Equal(2, scope.Handler.SessionChecks);
+        Assert.False(await next.CheckIfDueAsync()); Assert.Equal(2, scope.Handler.DeviceStatusChecks);
         var checkpoint = await File.ReadAllTextAsync(Path.Combine(scope.Paths.Data, "device-check.json"));
         Assert.DoesNotContain(scope.Handler.User.Id.ToString(), checkpoint);
         Assert.DoesNotContain(scope.Handler.CurrentDeviceId.ToString(), checkpoint);
@@ -408,7 +492,7 @@ public sealed class DeviceMembershipTests
         Assert.True((await scope.Accounts.GetStatusAsync()).IsLoggedIn);
         Assert.False(File.Exists(Path.Combine(scope.Paths.Data, "device-check.json")));
         scope.Handler.Offline = false;
-        Assert.True(await monitor.CheckIfDueAsync()); Assert.Equal(1, scope.Handler.SessionChecks);
+        Assert.True(await monitor.CheckIfDueAsync()); Assert.Equal(1, scope.Handler.DeviceStatusChecks);
     }
 
     [Fact]
@@ -420,7 +504,7 @@ public sealed class DeviceMembershipTests
         scope.Handler.Revoked = true;
         Assert.True(await monitor.CheckIfDueAsync()); Assert.False(await monitor.CheckIfDueAsync());
         Assert.Equal(1, notices); Assert.False((await scope.Accounts.GetStatusAsync()).IsLoggedIn);
-        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock);
+        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock, enforceRegionalAvailability: false);
         Assert.False((await restarted.GetStatusAsync()).IsLoggedIn);
     }
 
@@ -456,6 +540,69 @@ public sealed class DeviceMembershipTests
     }
 
     [Fact]
+    public void DeviceIdentityFormatsReadableOsNameWithTag()
+    {
+        var id = new Guid("8dfbf9bc-1234-4567-89ab-cdef01234567");
+        Assert.Equal("macOS 26 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, new Version(26, 7, 2)));
+        Assert.Equal("iOS 18 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("iOS", id, new Version(18, 4, 0)));
+        Assert.Equal("iPadOS 18 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("iPadOS", id, new Version(18, 4, 0)));
+        Assert.Equal("Windows 11 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 22631)));
+        Assert.Equal("Windows 10 · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("Windows", id, new Version(10, 0, 19045)));
+        Assert.Equal("Linux · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("Linux", id, new Version(6, 8, 0)));
+        Assert.Equal("macOS · 8dfbf9bc", DeviceIdentityStore.FormatDefaultDeviceName("macOS", id, null));
+    }
+
+    [Fact]
+    public async Task DeviceIdentityReusesPlatformPersistenceAcrossReinstallAndBackfillsLegacyFile()
+    {
+        var root = TestHelpers.CreateTempDirectory();
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "ios-sim"));
+            var legacyProtector = new EncryptedProtector();
+            Guid legacyId;
+            using (var legacyAccount = new AccountService(paths, legacyProtector))
+                legacyId = (await legacyAccount.GetDeviceAsync()).DeviceId;
+
+            // Upgrading to a protector with Keychain persistence backfills the existing file's ID.
+            var persisted = new PersistingDeviceProtector(legacyProtector);
+            using (var upgraded = new AccountService(paths, persisted))
+                Assert.Equal(legacyId, (await upgraded.GetDeviceAsync()).DeviceId);
+            Assert.Equal(legacyId, persisted.StoredDeviceId);
+
+            // Deleting the sandbox file (simulating iOS uninstall + reinstall) reuses the persisted ID.
+            File.Delete(Path.Combine(paths.Data, "device-identity.bin"));
+            using (var reinstalled = new AccountService(paths, persisted))
+                Assert.Equal(legacyId, (await reinstalled.GetDeviceAsync()).DeviceId);
+            Assert.True(File.Exists(Path.Combine(paths.Data, "device-identity.bin")));
+
+            // When Keychain is temporarily locked and the local file is absent, refuse to mint a duplicate ID.
+            File.Delete(Path.Combine(paths.Data, "device-identity.bin"));
+            persisted.PersistenceUnavailable = true;
+            using (var locked = new AccountService(paths, persisted))
+                await Assert.ThrowsAsync<SecretStoreUnavailableException>(() => locked.GetDeviceAsync());
+            Assert.False(File.Exists(Path.Combine(paths.Data, "device-identity.bin")));
+        }
+        finally { TestHelpers.TryDelete(root); }
+    }
+
+    private sealed class PersistingDeviceProtector(ISecretProtector inner) : ISecretProtector, IDeviceIdentityPersistence
+    {
+        public Guid? StoredDeviceId { get; private set; }
+        public bool PersistenceUnavailable { get; set; }
+        public byte[] Protect(byte[] value) => inner.Protect(value);
+        public byte[] Unprotect(byte[] value) => inner.Unprotect(value);
+        public Guid? TryReadDeviceId() => PersistenceUnavailable
+            ? throw new SecretStoreUnavailableException("Keychain locked")
+            : StoredDeviceId;
+        public void SaveDeviceId(Guid deviceId)
+        {
+            if (PersistenceUnavailable) throw new SecretStoreUnavailableException("Keychain locked");
+            StoredDeviceId ??= deviceId;
+        }
+    }
+
+    [Fact]
     public async Task EncryptedBackupNeverTransfersTheDeviceIdentitySessionOrMembershipCheckpoint()
     {
         using var source = await AccountScope.CreateAsync();
@@ -469,12 +616,45 @@ public sealed class DeviceMembershipTests
         var targetPaths = new AppPaths(Path.Combine(source.Root, "target"));
         await BackupTests.SetBackupKeyAsync(targetPaths);
         await new SqliteBookLibraryService(targetPaths, new BookMetadataService()).InitializeAsync();
-        using var target = new AccountService(targetPaths, source.Protector, source.Http, source.Clock);
+        using var target = new AccountService(targetPaths, source.Protector, source.Http, source.Clock, enforceRegionalAvailability: false);
         var targetId = (await target.GetDeviceAsync()).DeviceId;
         await new AppBackupService(targetPaths, new TestHelpers.PlaintextSecretProtector()).ImportAsync(archive);
         Assert.NotEqual(source.Handler.CurrentDeviceId, targetId); Assert.Equal(targetId, (await target.GetDeviceAsync()).DeviceId);
         Assert.False((await target.GetStatusAsync()).IsLoggedIn);
         Assert.False(File.Exists(Path.Combine(targetPaths.Data, "device-check.json")));
+    }
+
+    [Fact]
+    public async Task StaleTrialClaimCannotConsumeAnotherSessionsTrial()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        scope.Handler.LifetimeFeatures = false;
+        scope.Handler.TrialAvailable = true;
+        var account = await scope.Accounts.GetStatusAsync();
+        var stale = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration + 1);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scope.Membership.ClaimTrialAsync(expectedScope: stale));
+        Assert.True((await scope.Membership.RefreshAsync()).Membership.TrialAvailable);
+        var member = await scope.Membership.ClaimTrialAsync(expectedScope: stale with { SessionGeneration = account.SessionGeneration });
+        Assert.True(member.TrialClaimed);
+        Assert.Equal(scope.Clock.UtcNow.AddDays(7), member.TrialExpiresAt);
+    }
+
+    [Fact]
+    public async Task OfflinePerkBindingSurvivesRestartButNotSignOutOrScopeChanges()
+    {
+        using var scope = await AccountScope.CreateAsync();
+        var account = await scope.Accounts.GetStatusAsync();
+        var bindingScope = new AccountChangeScope(account.User!.Id, account.Region, account.ServerUrl, account.SessionGeneration);
+        var binding = await scope.Accounts.GetLocalPerksSessionBindingAsync(bindingScope);
+        Assert.NotNull(binding);
+        Assert.Null(await scope.Accounts.GetLocalPerksSessionBindingAsync(bindingScope with { AccountId = Guid.NewGuid() }));
+        Assert.Null(await scope.Accounts.GetLocalPerksSessionBindingAsync(bindingScope with { SessionGeneration = account.SessionGeneration + 1 }));
+        using var restarted = new AccountService(scope.Paths, scope.Protector, scope.Http, scope.Clock, enforceRegionalAvailability: false);
+        var restored = await restarted.GetStatusAsync();
+        Assert.Equal(binding, await restarted.GetLocalPerksSessionBindingAsync(bindingScope with { SessionGeneration = restored.SessionGeneration }));
+        await restarted.SignOutAsync();
+        Assert.Null(await restarted.GetLocalPerksSessionBindingAsync(bindingScope));
     }
 
     [Fact]
@@ -556,7 +736,7 @@ public sealed class DeviceMembershipTests
             else await sync.EnsureBookFileDownloadedAsync(Guid.NewGuid().ToString("N"), settings,
                 new BookFile { Sha256 = new string('a', 64), RelativePath = "books/fictional.epub" });
         });
-        Assert.Contains("官方云同步已移除", error.Message);
+        Assert.Equal(MemberEntitlements.AccountCloudRequirement, error.Message);
         Assert.Equal(0, creations); Assert.Equal(0, scope.Handler.FeatureChecks);
     }
 
@@ -717,6 +897,146 @@ public sealed class DeviceMembershipTests
         Assert.Equal("free", MemberEntitlements.EffectiveTier(legacy, now.AddDays(365)));
     }
 
+    private static async Task<AccountChangeScope> StoreScope(AccountScope test)
+    {
+        var current = await test.Accounts.GetStatusAsync();
+        return new(current.User!.Id, current.Region, current.ServerUrl, current.SessionGeneration);
+    }
+
+    [Theory]
+    [InlineData("lifetime", true, false)]
+    [InlineData("lifetime", false, true)]
+    [InlineData("free", false, false)]
+    [InlineData("trial", false, false)]
+    public async Task StoreKitPostsOnlyDecimalIdAndReturnsServerRights(string tier, bool apple, bool manual)
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        var id = ulong.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var notices = new List<(AccountStatus Scope, AccountMembership Member)>();
+        test.Accounts.StoreKitMembershipVerified += (status, member) => notices.Add((status, member));
+        HttpContent? body = null;
+        test.Handler.StoreKitReply = (request, member) =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new StoreKitConfiguration(true, "test.sync", scope.AccountId)) };
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/api/accounts/storekit/transactions", request.RequestUri!.AbsolutePath);
+            body = request.Content;
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(member with
+            {
+                Tier = tier, HasLifetimeFeatures = tier != "free", AppleStoreKitLifetime = apple, ManualLifetime = manual
+            }) };
+        };
+        var config = await test.Accounts.GetStoreKitConfigurationAsync(scope);
+        Assert.Equal(scope.AccountId, config.AppAccountToken);
+        var result = await test.Accounts.VerifyStoreKitTransactionAsync(scope, config.ProductId!, id);
+        Assert.Equal(tier, result.Tier);
+        var notice = Assert.Single(notices);
+        Assert.Equal(scope.AccountId, notice.Scope.User!.Id);
+        Assert.Equal(scope.SessionGeneration, notice.Scope.SessionGeneration);
+        Assert.Same(result, notice.Member);
+        Assert.Equal(apple, result.AppleStoreKitLifetime);
+        Assert.Equal(manual, result.ManualLifetime);
+        Assert.IsType<JsonContent>(body);
+        var value = Assert.IsType<StoreKitTransactionRequest>(((JsonContent)body!).Value);
+        Assert.Equal("{\"transactionId\":\"" + id + "\"}", JsonSerializer.Serialize(value, AccountJsonContext.Default.StoreKitTransactionRequest));
+    }
+
+    [Fact]
+    public async Task StoreKitRejectsUnknownSessionAndMalformedIdBeforeNetwork()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        test.Handler.RequestedActions.Clear();
+        foreach (var stale in new[] { scope with { AccountId = Guid.NewGuid() }, scope with { Region = AccountRegion.International },
+            scope with { ServerUrl = "https://other.invalid" }, scope with { SessionGeneration = null },
+            scope with { SessionGeneration = scope.SessionGeneration + 1 } })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.GetStoreKitConfigurationAsync(stale));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(stale, "test.sync", "123"));
+        }
+        foreach (var invalid in new[] { "", "0", "012", "+1", "-1", "1.0", "123 ", "18446744073709551616" })
+            await Assert.ThrowsAsync<ArgumentException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", invalid));
+        Assert.Empty(test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitDoesNotSendAfterLogoutOrSameUserLogin()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var before = await StoreScope(test);
+        await test.Accounts.SignOutAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(before, "test.sync", "123"));
+        await test.Accounts.SignInAsync(before.ServerUrl, test.Handler.User.Username, MembershipHttpHandler.Password, email: test.Handler.User.Email);
+        var after = await StoreScope(test);
+        Assert.Equal(before.AccountId, after.AccountId);
+        Assert.NotEqual(before.SessionGeneration, after.SessionGeneration);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(before, "test.sync", "123"));
+        Assert.DoesNotContain("storekit", test.Handler.RequestedActions);
+        Assert.DoesNotContain("storekit/transactions", test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitNeverUsesAnAlternateServerEvenWhenItMatchesTheSession()
+    {
+        using var test = await AccountScope.CreateAsync();
+        await test.Accounts.SignOutAsync();
+        await test.Accounts.SignInAsync("https://alternate.invalid", test.Handler.User.Username,
+            MembershipHttpHandler.Password, email: test.Handler.User.Email);
+        var scope = await StoreScope(test);
+        Assert.Equal("https://alternate.invalid", scope.ServerUrl);
+        test.Handler.RequestedActions.Clear();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.GetStoreKitConfigurationAsync(scope));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", "123"));
+        Assert.Empty(test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitUnavailableOrChangedProductNeverSendsTransaction()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        Assert.False((await test.Accounts.GetStoreKitConfigurationAsync(scope)).Enabled);
+        foreach (var config in new[] { new StoreKitConfiguration(false, null, null), new(true, "test.sync", null),
+            new(true, "test.sync", Guid.NewGuid()), new(true, " ", scope.AccountId), new(true, "changed", scope.AccountId) })
+        {
+            test.Handler.StoreKitReply = (_, _) => new(HttpStatusCode.OK) { Content = JsonContent.Create(config) };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", "123"));
+        }
+        Assert.DoesNotContain("storekit/transactions", test.Handler.RequestedActions);
+    }
+
+    [Fact]
+    public async Task StoreKitRejectsConflictsMismatchedMembershipAndInvalidatedSession()
+    {
+        using var test = await AccountScope.CreateAsync();
+        var scope = await StoreScope(test);
+        var notices = 0;
+        test.Accounts.StoreKitMembershipVerified += (_, _) => notices++;
+        foreach (var failure in new[] { "wrong-account", "wrong-region", "invalid-tier", "conflict", "unavailable" })
+        {
+            test.Handler.StoreKitReply = (request, member) => request.Method == HttpMethod.Get
+                ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new StoreKitConfiguration(true, "test.sync", scope.AccountId)) }
+                : failure switch
+                {
+                    "conflict" => new(HttpStatusCode.Conflict),
+                    "unavailable" => new(HttpStatusCode.ServiceUnavailable),
+                    _ => new(HttpStatusCode.OK) { Content = JsonContent.Create(member with
+                    {
+                        AccountId = failure == "wrong-account" ? Guid.NewGuid() : scope.AccountId,
+                        Region = failure == "wrong-region" ? AccountRegion.International : scope.Region,
+                        Tier = failure == "invalid-tier" ? "invalid" : member.Tier
+                    }) }
+                };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => test.Accounts.VerifyStoreKitTransactionAsync(scope, "test.sync", "123"));
+        }
+        test.Handler.Revoked = true;
+        await Assert.ThrowsAsync<DeviceFeatureRequiredException>(() => test.Accounts.GetStoreKitConfigurationAsync(scope));
+        Assert.Equal(0, notices);
+        Assert.False((await test.Accounts.GetStatusAsync()).IsLoggedIn);
+    }
+
     private sealed class AccountScope : IDisposable
     {
         public string Root { get; } = TestHelpers.CreateTempDirectory();
@@ -730,7 +1050,7 @@ public sealed class DeviceMembershipTests
         private AccountScope()
         {
             Paths = new(Path.Combine(Root, "source")); Clock = new(Handler.Now); Http = new(Handler);
-            Accounts = new(Paths, Protector, Http, Clock); Membership = new(Accounts);
+            Accounts = new(Paths, Protector, Http, Clock, enforceRegionalAvailability: false); Membership = new(Accounts);
         }
         public static async Task<AccountScope> CreateAsync()
         {

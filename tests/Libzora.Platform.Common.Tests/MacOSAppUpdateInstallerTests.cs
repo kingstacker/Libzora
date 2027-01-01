@@ -12,6 +12,7 @@ public sealed class MacOSAppUpdateInstallerTests
         Assert.Contains("$mountpoint/Install Libzora.app/Contents/Helpers/Libzora.app", MacOSAppUpdateInstaller.HelperScript);
         Assert.Contains("$mountpoint/Libzora.app", MacOSAppUpdateInstaller.HelperScript);
         Assert.Contains("*.app/Contents/Helpers/Libzora.app", MacOSAppUpdateInstaller.HelperScript);
+        Assert.Contains("Contents/MacOS/Libzora.McpServer*", MacOSAppUpdateInstaller.HelperScript);
         Assert.Contains("Contents/MacOS/mcp/Libzora.McpServer*", MacOSAppUpdateInstaller.HelperScript);
     }
 

@@ -56,9 +56,9 @@ public sealed partial class S3SyncService
     private static bool ShouldApplyRemoteFileName(
         S3SyncBook remoteBook,
         Guid localBookId,
-        S3SyncSnapshot localSnapshot)
+        IReadOnlyDictionary<Guid, S3SyncBook> localSnapshotBooks)
     {
-        var localBook = localSnapshot.Books.FirstOrDefault(book => book.Id == localBookId);
+        localSnapshotBooks.TryGetValue(localBookId, out var localBook);
         return localBook is null
             || IsRowNewer(
                 remoteBook.SyncVersion, remoteBook.UpdatedAt,
@@ -188,7 +188,10 @@ public sealed partial class S3SyncService
     private static S3SyncReadingStats MergeRemoteReadingStats(IEnumerable<S3SyncReadingStats> versions)
     {
         var rows = versions.ToArray();
+        // A counter-only row has no progress edit, even when its snapshot is newer.
         var latest = LatestVersioned(rows, row => row.UpdatedAt, row => row.SyncVersion)!;
+        var progress = LatestVersioned(rows.Where(row => row.UpdatedAt != default), row => row.UpdatedAt,
+            row => row.EffectiveProgressVersion) ?? latest;
         var counters = new Dictionary<string, long>(StringComparer.Ordinal);
         var dailyCounters = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
         foreach (var row in rows)
@@ -239,11 +242,12 @@ public sealed partial class S3SyncService
             FileSha256 = rows.Select(row => row.FileSha256).FirstOrDefault(IsSha256) ?? string.Empty,
             CumulativeSeconds = ReadingTimeSyncTracker.Total(counters), SecondsByDevice = counters,
             SecondsByDateByDevice = dailyCounters,
+            PaceByDevice = ReadingTimeSyncTracker.MergePaceCounters(rows),
             ListeningSecondsByDevice = listening, ListeningSecondsByDateByDevice = listeningDays,
             HasFinished = rows.Any(row => row.HasFinished || row.ProgressPercent >= 99.5),
-            ProgressPercent = latest.ProgressPercent, CompletedChapters = latest.CompletedChapters,
-            TotalChapters = latest.TotalChapters, UpdatedAt = latest.UpdatedAt,
-            SyncVersion = latest.SyncVersion
+            ProgressPercent = progress.ProgressPercent, CompletedChapters = progress.CompletedChapters,
+            TotalChapters = progress.TotalChapters, UpdatedAt = progress.UpdatedAt,
+            ProgressStamp = new(progress.UpdatedAt, progress.EffectiveProgressVersion), SyncVersion = latest.SyncVersion
         };
     }
 
@@ -314,6 +318,7 @@ public sealed partial class S3SyncService
     private async Task<LocalDatabaseIdentity> ReadLocalDatabaseIdentityAsync(CancellationToken cancellationToken)
     {
         var identity = new LocalDatabaseIdentity();
+        IdentityFullTableScans += 3;
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
 
         using (var command = CreateCommand(connection, null, 
@@ -324,7 +329,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadIdentityRowAsync(reader, cancellationToken))
             {
                 var book = new LocalBookIdentity(
                     ParseGuid(reader.GetString(0), "Books.Id"),
@@ -345,7 +350,7 @@ public sealed partial class S3SyncService
             ))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadIdentityRowAsync(reader, cancellationToken))
             {
                 var file = new LocalFileIdentity(
                     ParseGuid(reader.GetString(0), "BookFiles.Id"),
@@ -361,7 +366,7 @@ public sealed partial class S3SyncService
         using (var command = CreateCommand(connection, null, "SELECT Id, Name, CreatedAt, UpdatedAt FROM BookCollections;"))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            while (await ReadIdentityRowAsync(reader, cancellationToken))
             {
                 var collection = new LocalCollectionIdentity(
                     ParseGuid(reader.GetString(0), "BookCollections.Id"),

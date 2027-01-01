@@ -141,20 +141,25 @@ public sealed partial class TtsService : IDisposable
 
     private TtsOptions BuildOptions(TtsSettings settings, string? resolvedLanguage = null)
     {
+        return BuildOptionsForProvider(settings, _engine?.Id, resolvedLanguage);
+    }
+
+    private static TtsOptions BuildOptionsForProvider(TtsSettings settings, string? provider, string? resolvedLanguage = null)
+    {
         var options = settings.ToOptions();
         var language = TtsLanguageDetector.NormalizeTag(
             string.IsNullOrWhiteSpace(resolvedLanguage) ? settings.VoiceCulture : resolvedLanguage);
-        return options with
+        return TtsOptions.Normalize(options with
         {
-            Provider = _engine?.Id ?? options.Provider,
+            Provider = provider ?? options.Provider,
             Language = language,
-            AudioFormat = _engine?.Id switch
+            AudioFormat = provider switch
             {
                 "local-system-tts" => "wav",
                 FishAudioTtsEngine.ProviderId => "mp3",
                 _ => options.AudioFormat
             }
-        };
+        });
     }
 
     /// <summary>
@@ -547,6 +552,7 @@ public sealed partial class TtsService : IDisposable
                         previewToken)
                     .ConfigureAwait(false);
                 temporaryPath = generated.AudioPath;
+                previewToken.ThrowIfCancellationRequested();
                 if (!generated.IsSuccess
                     || string.IsNullOrWhiteSpace(generated.AudioPath))
                 {

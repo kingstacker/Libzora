@@ -1,10 +1,6 @@
 namespace Libzora.Core;
 
-/// <summary>
-/// One optional reader body font. The catalog is code, not a remote manifest,
-/// so the local/remote switch is one constant and the app can render the list
-/// before any network request.
-/// </summary>
+/// <summary>Trusted offline catalog. The server can authorize an ID but cannot supply a URL or change the file digest.</summary>
 public sealed record ReaderFontCatalogEntry(
     string Id,
     string DisplayName,
@@ -18,25 +14,6 @@ public sealed record ReaderFontCatalogEntry(
 
 public static class ReaderFontCatalog
 {
-    /// <summary>
-    /// Local development source. Debug iOS builds bundle this directory from
-    /// <c>src/Libzora.App/Assets/Fonts/catalog</c> when the fetch script has
-    /// populated it. Keep it in sync with <see cref="RemoteBaseUrl"/>.
-    /// </summary>
-    public const string LocalBaseUrl = "local://Assets/Fonts/catalog/";
-
-    /// <summary>
-    /// Production font host. Set this once the files are uploaded, for example
-    /// <c>https://cdn.example.com/libzora/reader-fonts/</c>. The remote
-    /// directory must contain the exact file names below plus the license
-    /// files under <c>licenses/</c>.
-    /// </summary>
-    public const string RemoteBaseUrl = "";
-
-    public static string BaseUrl => string.IsNullOrWhiteSpace(RemoteBaseUrl)
-        ? LocalBaseUrl
-        : RemoteBaseUrl;
-
     public static IReadOnlyList<ReaderFontCatalogEntry> Entries { get; } =
     [
         new(
@@ -85,32 +62,4 @@ public static class ReaderFontCatalog
         string.IsNullOrWhiteSpace(id)
             ? null
             : Entries.FirstOrDefault(entry => string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
-
-    public static string ResolveUrl(ReaderFontCatalogEntry entry) => BaseUrl + entry.FileName;
-
-    /// <summary>
-    /// Resolves <c>local://</c> URLs to the app bundle. The path is constrained
-    /// to the bundle root so a catalog entry can never escape it.
-    /// </summary>
-    public static string? ResolveLocalPath(string url)
-    {
-        const string prefix = "local://";
-        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var relative = url[prefix.Length..].Replace('/', Path.DirectorySeparatorChar);
-        if (string.IsNullOrWhiteSpace(relative)
-            || Path.IsPathRooted(relative)
-            || relative.Split(Path.DirectorySeparatorChar).Any(part => part == ".."))
-        {
-            return null;
-        }
-
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
-        var rootWithSeparator = root + Path.DirectorySeparatorChar;
-        var path = Path.GetFullPath(Path.Combine(root, relative));
-        return path.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase) ? path : null;
-    }
 }

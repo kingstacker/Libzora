@@ -18,7 +18,9 @@ internal sealed partial class IOSNativeFrontend
         if (command.StartsWith("txt.", StringComparison.Ordinal)) return await DispatchTxtAsync(command, args, token);
         if (command.StartsWith("backup.", StringComparison.Ordinal))
         {
-            await BackupAsync(command == "backup.restore", token);
+            await BackupAsync(command == "backup.restore", token,
+                command is "backup.betaExport" or "backup.cloudExport" ? ExpectedAccountScope(args) : null,
+                betaOnly: command == "backup.betaExport");
             return Data();
         }
         using var operation = BeginOperation();
@@ -54,6 +56,9 @@ internal sealed partial class IOSNativeFrontend
                     await library.DeleteAsync(deleteBook.Id, token);
                     await DeleteBookTtsCacheBestEffortAsync(deleteFiles, token);
                 }
+                break;
+            case "book.removeICloudDownload":
+                await RemoveICloudDownloadAsync(args, token);
                 break;
             case "book.deleteBatch":
                 return await DeleteBooksBatchAsync(args, token);
@@ -96,8 +101,6 @@ internal sealed partial class IOSNativeFrontend
                 return await DeleteBookReflectionAsync(args, token);
             case "reflection.citations":
                 return await GetReflectionCitationsAsync(args, token);
-            case "reflection.pickImage":
-                return await PickReflectionImageAsync(token);
             case "dashboard.get":
                 var period = (ReadingPeriod)Number(args, "period");
                 if (!Enum.IsDefined(period)) throw new InvalidOperationException(UiText.Get("无效的阅读周期。"));
@@ -113,6 +116,16 @@ internal sealed partial class IOSNativeFrontend
                 return (await library.GetTrashItemsAsync(token)).Select(item => Data(
                     ("id", item.Id), ("title", item.DisplayTitle), ("detail", UiText.Localize(item.KindLabel) + " · " + UiText.Localize(item.SizeLabel)),
                     ("deletedAt", item.DeletedAt))).ToArray();
+            case "trash.status":
+            {
+                var pending = await library.GetPendingCloudPurgeCountAsync(token);
+                var settings = pending > 0 && _shell.Modules.Sync.Service is S3SyncService service
+                    ? (await service.LoadLocalConnectionProfileAsync(token)).Settings : null;
+                var provider = settings is { Enabled: true, HasChosenCustomProvider: true } ? settings.Provider : (SyncProvider?)null;
+                return Data(("pendingCloudPurgeCount", pending),
+                    ("retainsCloudFiles", provider is SyncProvider.S3 or SyncProvider.WebDav),
+                    ("canReclaimCloudFiles", provider is SyncProvider.ICloud or SyncProvider.OfficialCloud));
+            }
             case "trash.restore":
                 await library.RestoreTrashItemAsync(Id(args, "id"), token);
                 break;
@@ -131,13 +144,49 @@ internal sealed partial class IOSNativeFrontend
                 {
                     foreach (var item in trashItems)
                         await library.PurgeTrashItemAsync(item.Id, token);
-                    _shell.ShowToast(UiText.Get("已清空回收站，共永久清理 {0} 项。", trashItems.Count));
+                    PublishSuccessToast(UiText.Get("已清空回收站，共永久清理 {0} 项。", trashItems.Count));
                 }
                 break;
             }
             default: throw new InvalidOperationException(UiText.Get("未知书库操作：{0}", command));
         }
         return Data();
+    }
+
+    private async Task<bool> MayOfferICloudDownloadRemovalAsync(CancellationToken token)
+    {
+        if (!_shell.Preferences.Current.OnboardingAccepted
+            || _shell.Services.NetworkPermit.IsCancellationRequested
+            || _shell.Modules.Sync.Service is not S3SyncService service)
+            return false;
+        try
+        {
+            var current = await service.LoadLocalConnectionProfileAsync(token);
+            var settings = S3SyncSettings.Normalize(current.Settings);
+            return settings is { Enabled: true, Provider: SyncProvider.ICloud, ProviderChosenByUser: true, DownloadBookFilesOnSync: false }
+                && string.Equals(settings.EffectiveProviderId, SyncProviderIds.ICloud, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(settings.EncryptionKey);
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or System.Security.Cryptography.CryptographicException)
+        {
+            return false;
+        }
+    }
+
+    private async Task RemoveICloudDownloadAsync(JsonElement args, CancellationToken token)
+    {
+        if (_reader is not null)
+            throw new InvalidOperationException(UiText.Get("当前正在阅读书籍，请先关闭阅读器。"));
+        if (_shell.Modules.Sync.Service is not S3SyncService service)
+            throw new InvalidOperationException(UiText.Get("当前平台不支持此同步方式。"));
+        var book = await GetBookAsync(args, token);
+        var current = await service.LoadLocalConnectionProfileAsync(token);
+        if (!await ConfirmAsync(UiText.Get("移除本机下载"),
+            UiText.Get("先校验 iCloud 副本，再移除这本书在本机的下载。书籍、封面和阅读记录会保留，可以重新下载。"),
+            UiText.Get("移除本机下载"))) return;
+        token.ThrowIfCancellationRequested();
+        var removed = await service.RemoveICloudBookLocalCopiesAsync(current, book, token);
+        PublishSuccessToast(removed == 0 ? UiText.Get("没有可移除的本机下载。") : UiText.Get("已移除本机下载，iCloud 副本未改变。"));
     }
 
     private async Task<Book> GetBookAsync(JsonElement args, CancellationToken token) =>
@@ -183,10 +232,16 @@ internal sealed partial class IOSNativeFrontend
         if (ids.Count == 0)
             return Data(("cancelled", false), ("deletedCount", 0), ("failedCount", 0));
 
-        var message = ids.Count == 1
-            ? UiText.Get("选中的这本书将移到回收站。")
-            : UiText.Get("选中的 {0} 本书将移到回收站。", ids.Count);
-        if (!await ConfirmAsync(UiText.Get("删除所选书籍"), message, UiText.Get("移到回收站")))
+        var seriesTitle = OptionalText(args, "seriesTitle")?.Trim();
+        var title = !string.IsNullOrEmpty(seriesTitle) && ids.Count > 1
+            ? UiText.Get("删除系列书籍")
+            : UiText.Get("删除所选书籍");
+        var message = !string.IsNullOrEmpty(seriesTitle) && ids.Count > 1
+            ? UiText.Get("《{0}》中的 {1} 本书将移到回收站。", seriesTitle, ids.Count)
+            : ids.Count == 1
+                ? UiText.Get("选中的这本书将移到回收站。")
+                : UiText.Get("选中的 {0} 本书将移到回收站。", ids.Count);
+        if (!await ConfirmAsync(title, message, UiText.Get("移到回收站")))
             return Data(("cancelled", true), ("deletedCount", 0), ("failedCount", 0));
 
         var showBusy = ids.Count > 5;
@@ -212,7 +267,7 @@ internal sealed partial class IOSNativeFrontend
                     await DeleteBookTtsCacheBestEffortAsync(files, token);
             }
             if (result.DeletedIds.Count > 0 && result.Failures.Count == 0)
-                _shell.ShowToast(UiText.Get("已将 {0} 本书移到回收站。", result.DeletedIds.Count));
+                PublishSuccessToast(UiText.Get("已将 {0} 本书移到回收站。", result.DeletedIds.Count));
             else if (result.Failures.Count > 0)
             {
                 var error = UiText.Localize(result.Failures[0].ErrorMessage);
@@ -248,7 +303,7 @@ internal sealed partial class IOSNativeFrontend
         book.PublishDate = Optional("publishDate"); book.Isbn = Optional("isbn");
         book.PageCount = Optional("pageCount"); book.Binding = Optional("binding");
         book.Tags = Text(fields, "tags").Trim(); book.Category = Text(fields, "category").Trim();
-        book.Description = Optional("description");
+        IOSNativeBookLibraryPolicy.ApplyDescription(book, Optional("description"));
         if (book.OnlineRating != rating) book.OnlineRatingCount = null;
         book.OnlineRating = rating;
         if (Optional("cover") is { } encoded)
@@ -289,8 +344,9 @@ internal sealed partial class IOSNativeFrontend
             ?? throw new InvalidOperationException(UiText.Get("Kindle 邮箱只接收 EPUB 或 PDF。"));
         var path = _shell.Modules.Library.Books.GetAbsoluteFilePath(file);
         if (!File.Exists(path)) throw new InvalidOperationException(UiText.Get("书籍文件不在本机，请先打开一次以下载。"));
-        await _shell.Modules.Integrations.KindleEmail.SendAsync(settings, path, book.Title, cancellationToken: token);
-        _shell.ShowToast(UiText.Get("已发送到 {0}", settings.KindleEmailAddress));
+        if (await IOSNativeBookLibraryPolicy.SendKindleAfterConfirmationAsync(
+                settings, path, book.Title, ConfirmAsync, _shell.Modules.Integrations.KindleEmail.SendAsync, token))
+            PublishSuccessToast(UiText.Get("已发送到 {0}", settings.KindleEmailAddress));
     }
 
     private string? ResolveExistingCoverPath(string? coverPath)
@@ -314,7 +370,8 @@ internal sealed partial class IOSNativeFrontend
         };
     }
 
-    private async Task<NativeMaterial[]> GetMaterialsAsync(CancellationToken token)
+    private async Task<NativeMaterial[]> GetMaterialsAsync(CancellationToken token,
+        Action<int, int, string>? readingFile = null)
     {
         var entries = new List<NativeMaterial>();
         var books = await _shell.Modules.Library.Books.SearchAsync(cancellationToken: token);
@@ -353,9 +410,12 @@ internal sealed partial class IOSNativeFrontend
                 BookCoverPath: coverPath)
             { ExportLocation = UiText.Get("书籍级") });
         }
+        var totalFiles = readingFile is null ? 0 : books.Sum(book => book.Files.Count);
+        var readFiles = 0;
         foreach (var book in books)
         foreach (var file in book.Files)
         {
+            readingFile?.Invoke(readFiles++, totalFiles, book.Title);
             foreach (var mark in await _shell.Modules.Reader.Data.GetBookmarksAsync(file.Id, token))
                 entries.Add(new NativeMaterial(mark.Id.ToString(), book.Id, book.Title, "bookmark", mark.DisplayQuote,
                     string.Empty, mark.DisplayTitle, mark.CreatedAt,
@@ -367,41 +427,19 @@ internal sealed partial class IOSNativeFrontend
                 var chapter = note.ChapterPath.StartsWith("pdf:page:", StringComparison.Ordinal)
                     && int.TryParse(note.ChapterPath[9..], out var page) ? page - 1 : -1;
                 var location = chapter >= 0 ? UiText.Get("第 {0} 页", chapter + 1) : note.ChapterPath;
+                var imageNote = chapter < 0 && MangaPointAnchor.TryParse(note.Fragment, out _);
                 // An EPUB chapter path is a file name inside the package. Like the
                 // legacy page, the list shows the date and exports keep the path.
                 entries.Add(new NativeMaterial(note.Id.ToString(), book.Id, book.Title,
                     string.IsNullOrWhiteSpace(note.Note) ? "highlight" : "note", note.DisplayQuote, note.Note,
                     chapter >= 0 ? location : $"{note.UpdatedAt.LocalDateTime:yyyy/MM/dd}", note.UpdatedAt,
-                    new ReaderProgressRow(book.Id, file.Id, note.ChapterPath, null, chapter, 0, 0, 1, note.UpdatedAt)
-                    { ContentPosition = new ReaderContentPosition { TextOffset = note.StartOffset } },
+                    new ReaderProgressRow(book.Id, file.Id, note.ChapterPath, chapter >= 0 || imageNote ? note.Fragment : null, chapter, 0, 0, 1, note.UpdatedAt)
+                    { ContentPosition = imageNote ? null : new ReaderContentPosition { TextOffset = note.StartOffset } },
                     note.Color, note.UnderlineStyle)
                 { ExportLocation = location });
             }
         }
         return entries.OrderByDescending(entry => entry.UpdatedAt).ToArray();
-    }
-
-    private async Task ExportMaterialsAsync(JsonElement args, CancellationToken token)
-    {
-        var ids = args.GetProperty("ids").EnumerateArray()
-            .Select(id => id.GetString() ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var entries = (await GetMaterialsAsync(token)).Where(entry => ids.Contains(entry.Id)).ToArray();
-        var records = entries.Select(entry => new ReadingMaterialRecord(ReadingMaterialSource.Local, entry.BookTitle,
-            entry.Kind switch
-            {
-                "note" => UiText.Get("笔记"),
-                "bookmark" => UiText.Get("书签"),
-                "reflection" => UiText.Get("读后思考"),
-                _ => UiText.Get("划线")
-            },
-            entry.ExportLocation, entry.Quote, entry.Note, entry.UpdatedAt)).ToArray();
-        var markdown = Flag(args, "markdown", true);
-        await using var output = new MemoryStream();
-        if (markdown) await ReadingMaterialsExport.WriteMarkdownAsync(output, records, token);
-        else await ReadingMaterialsExport.WritePlainTextAsync(output, records, token);
-        var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
-        if (await share.ShareAsync(UiText.Get("Libzora-阅读资料-{0:yyyyMMdd-HHmmss}.{1}", DateTime.Now, markdown ? "md" : "txt"), output.ToArray()))
-            _shell.ShowToast(UiText.Get("已分享 {0} 条阅读资料", entries.Length));
     }
 
     private async Task<object> DeleteMaterialAsync(JsonElement args, CancellationToken token)
@@ -449,7 +487,7 @@ internal sealed partial class IOSNativeFrontend
         var bookId = Id(args, "bookId");
         var content = Text(args, "content");
         var saved = await _shell.Modules.Reader.Reflections.SaveAsync(bookId, content, token);
-        _shell.ShowToast(string.IsNullOrWhiteSpace(saved.Content)
+        PublishSuccessToast(string.IsNullOrWhiteSpace(saved.Content)
             ? UiText.Get("读后思考已清空。")
             : UiText.Get("读后思考已保存。"));
         return ToNativeReflection(bookId, saved);
@@ -462,7 +500,7 @@ internal sealed partial class IOSNativeFrontend
             UiText.Get("删除后无法恢复，确定删除这篇读后思考吗？"), UiText.Get("删除")))
             return Data(("deleted", false));
         await _shell.Modules.Reader.Reflections.DeleteAsync(bookId, token);
-        _shell.ShowToast(UiText.Get("读后思考已清空。"));
+        PublishSuccessToast(UiText.Get("读后思考已清空。"));
         return Data(("deleted", true));
     }
 
@@ -483,22 +521,6 @@ internal sealed partial class IOSNativeFrontend
             .ToArray();
     }
 
-    private async Task<object> PickReflectionImageAsync(CancellationToken token)
-    {
-        var files = await _shell.Services.ImportSource.PickFilesAsync(token);
-        try
-        {
-            if (files.Count == 0) return Data(("dataUrl", null));
-            var bytes = await File.ReadAllBytesAsync(files[0], token);
-            using var input = new MemoryStream(bytes);
-            using var image = new Bitmap(input);
-            using var output = new MemoryStream();
-            image.Save(output, PngBitmapEncoderOptions.Default);
-            return Data(("dataUrl", "data:image/png;base64," + Convert.ToBase64String(output.ToArray())));
-        }
-        finally { _shell.Services.ImportSource.ReleaseFiles(files); }
-    }
-
     private static NativeBookReflection ToNativeReflection(Guid bookId, ReaderBookReflection? reflection)
     {
         var content = reflection is null
@@ -515,13 +537,14 @@ internal sealed partial class IOSNativeFrontend
             hasContent);
     }
 
-    private async Task BackupAsync(bool restore, CancellationToken token)
+    private async Task BackupAsync(bool restore, CancellationToken token, AccountChangeScope? exportScope = null,
+        bool betaOnly = false)
     {
         string? directory = null;
         IReadOnlyList<string> files = [];
-        await PauseReaderCacheMaintenanceAsync();
         try
         {
+            await PauseReaderCacheMaintenanceAsync();
             await _shell.EnsureBackupEncryptionAsync(token);
             if (restore)
             {
@@ -529,24 +552,46 @@ internal sealed partial class IOSNativeFrontend
                 if (files.Count == 0) return;
                 if (files.Count != 1) throw new InvalidOperationException(UiText.Get("请选择一个 .libzora 备份文件。"));
                 if (!await ConfirmAsync(UiText.Get("恢复 Libzora 备份"), UiText.Get("恢复将覆盖当前整个书库，包括书籍、封面和阅读记录。建议先导出备份。恢复成功后需要完全关闭并重新打开应用。"), UiText.Get("覆盖并恢复"))) return;
-                Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在恢复备份…"))));
-                await _shell.RestoreBackupAsync(files[0], token);
+                using var restoreProgress = new TransferProgress(UiText.Get("导入备份"), Path.GetFileName(files[0]), importing: true);
+                restoreProgress.Start(UiText.Get("正在恢复备份…"));
+                await _shell.RestoreBackupAsync(files[0], token, restoreProgress);
+                restoreProgress.Dispose();
+                PublishSuccessToast(UiText.Get("备份导入完成。"));
+                return;
+            }
+
+            var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
+            directory = Path.Combine(Path.GetTempPath(), "libzora-native-backup-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            var name = exportScope is null
+                ? UiText.Get("Libzora-备份-{0:yyyyMMdd-HHmmss}{1}", DateTime.Now, AppBackupService.FileExtension)
+                : $"Libzora-Cloud-{DateTime.Now:yyyyMMdd-HHmmss}.libzora";
+            var path = Path.Combine(directory, name);
+            using var exportProgress = new TransferProgress(UiText.Get("导出备份"), name);
+            exportProgress.Start(exportScope is not null ? UiText.Get("正在准备官方云备份…") : UiText.Get("正在导出备份…"));
+            if (exportScope is not null)
+            {
+                if (_shell.Modules.Sync.Service is not S3SyncService cloud)
+                    throw new InvalidOperationException(UiText.Get("官方云同步暂不可用，请稍后重试。"));
+                var service = _shell.Modules.Accounts.Service;
+                var initialWindow = await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token);
+                if (betaOnly) await cloud.ExportBetaCloudAsync(exportScope, path, token, exportProgress);
+                else await cloud.ExportReadOnlyCloudAsync(exportScope, path, token, exportProgress);
+                // Recheck the exact account and active-vs-retention window immediately before sharing.
+                if (await service.GetCurrentOfficialCloudExportWindowAsync(exportScope, token) != initialWindow)
+                    throw new InvalidOperationException(UiText.Get("导出保留期已变化，请刷新后重试。"));
+                exportProgress.Dispose();
             }
             else
             {
-                Publish(Data(("type", "dataBusy"), ("busy", true), ("message", UiText.Get("正在导出备份…"))));
-                directory = Path.Combine(Path.GetTempPath(), "libzora-native-backup-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(directory);
-                var path = Path.Combine(directory, UiText.Get("Libzora-备份-{0:yyyyMMdd-HHmmss}{1}", DateTime.Now, AppBackupService.FileExtension));
-                await _shell.ExportBackupAsync(path, token);
-                Publish(Data(("type", "dataBusy"), ("busy", false)));
-                if (_shell.Services.FileShare is { } share && await share.ShareFileAsync(path))
-                    _shell.ShowToast(UiText.Get("备份已分享。"));
+                await _shell.ExportBackupAsync(path, token, exportProgress);
+                await exportProgress.FinishExportAsync(token);
             }
+            token.ThrowIfCancellationRequested();
+            if (await share.ShareFileAsync(path)) PublishSuccessToast(UiText.Get("备份导出完成。"));
         }
         finally
         {
-            Publish(Data(("type", "dataBusy"), ("busy", false)));
             _shell.Services.ImportSource.ReleaseFiles(files);
             await ResumeReaderCacheMaintenanceAsync();
             if (directory is not null)

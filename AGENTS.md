@@ -10,7 +10,24 @@ Instructions for human contributors and AI coding agents (Claude Code, Codex, Cu
   - Personal, low-risk changes (such as copy, comments, small styling changes, or a single small bug fix) may be committed and pushed directly to `dev`.
   - Features, larger changes or refactors, any changes to CI workflows, dependencies (`*.csproj`, `Directory.Build.*`, `nuget.config`, or lockfiles), signing, or releases, and all agent- or bot-generated changes must start on a branch created from `dev` and be merged into `dev` through a PR.
   - Batch related small requests on one branch and in one PR instead of opening a separate PR for each request.
-  - **`master`** is the protected release branch (triggers `.github/workflows/release.yml`). Only merge `dev` into `master` when preparing a release.
+  - **`master`** is the protected release branch (stable release requires a separate manual dispatch of `.github/workflows/release.yml`; see [the release guide](docs/client-release.md)). Only merge `dev` into `master` when preparing a release.
+
+## Current development scope (until the version is stable)
+
+- **Defer Android work and Android-specific builds, tests, installation and screenshots.**
+  Keep shared contracts compatible, but focus implementation and validation on the
+  requested iOS / desktop targets. Resume Android work only when the maintainer asks.
+- **Maintain Simplified Chinese (`zh-CN`), English (`en-US`) and Traditional Chinese
+  (`zh-Hant`) only during development.** Preserve existing catalogs for the other
+  languages without extending or retranslating them; complete those translations
+  after the version is stable.
+- The localization checklists below apply to these three active languages. Missing
+  or outdated translations in deferred languages do not block development. Keep
+  source keys, placeholders and catalog structure valid; do not claim deferred
+  languages were updated or verified.
+- This scope overrides broader platform/localization defaults below and in
+  `CONTRIBUTING.md` / `docs/code-map.md`, but never relaxes security review,
+  account-region isolation or validation for the targets being changed.
 
 ## 2. Architecture & layer rules
 
@@ -32,6 +49,8 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
 ## 3. Security, encryption & privacy invariants
 
 - **Never commit secrets or local machine data**: no API keys, tokens, passwords, signing certificates, provisioning profiles, real user databases, or personal paths/device UDIDs. Always inspect diffs before committing.
+- Apple signing credentials may be stored in GitHub Actions Secrets for the maintainer-authorized automated release workflow. Keep local originals and offline backups protected. Never commit `.p12`, `.p8`, `.key`, private-key PEM data, passwords, or their encrypted/Base64 representations. Never include credential contents in Markdown, source code, issues, PRs, agent messages, logs, screenshots, or build artifacts. CI imports credentials into a temporary private keychain and directory, uses them only on trusted release events and reviewed refs, and removes them even on failure. Apple receives the CSR and signed application packages through its certificate, notarization, and TestFlight services.
+- Before every commit, inspect the complete staged diff and file list, including binary files and renamed files, for secrets, local signing assets, unexpected execution, unauthorized network calls, and credential or user-data exfiltration. Before every GitHub push, review all commits being pushed and their complete diffs, especially workflows, scripts, dependencies, package sources, MSBuild events, application code, tests, and archive/upload paths. Resolve any finding before committing or pushing. A request to skip builds or tests still requires this security review.
 - **PR & release CI security review**: before merging any PR into `dev` or `master`, review the full diff for malicious code, supply-chain tampering, and CI secret exposure — inspect `.github/workflows/`, `scripts/`, dependency/package-source changes (`*.csproj`, `Directory.Build.*`, `nuget.config`, lockfiles, MSBuild build events), and application/test code for hidden command execution, obfuscated payloads, unauthorized network calls, or exfiltration of user data/sync keys/env vars. Never introduce `pull_request_target` workflows that expose secrets to untrusted forks, never echo, exfiltrate, or archive CI secrets or temporary signing files (`$RUNNER_TEMP`, `.p12`, `.p8`, `.provisionprofile`, `APPLE_*`) into logs or artifacts, and verify external PRs target `dev` rather than `master`.
 - **Zero-knowledge sync & backups**:
   - Sync keys remain protected on the user's device only — never upload them, write them to logs/backups/cloud paths, or add server-side key recovery.
@@ -40,8 +59,35 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
   - Account regions (CN / International) are strictly isolated: never copy, merge, or fall back across regions.
 - **No sensitive/internal copy in public docs**: keep READMEs and user-facing pages focused on product features, installation, and usage — omit internal workflows or operational copy.
 
+### Account environments and credentials
+
+- Public API and upload Worker origins and CloudKit container identifiers belong in
+  client source. Pin real R2 bucket names by SHA-256 digest only. Keep credentials,
+  signing material and server secrets out of source and client bundles.
+- Keep Beta and production sessions, entitlements, purchase receipts and official
+  cloud data separate within each region. Never retry against the other environment
+  or add a runtime environment switch. Preserve the server-side access checks.
+- Beta uses `account-session-full-beta.json` and production uses
+  `account-session-production.json`. Keep existing credentials readable only in
+  their original scope when changing storage. On macOS these separate files
+  currently share a local Keychain protection key. Do not delete or rotate it
+  during a rebuild or upgrade.
+- Preserve local books, reading progress, dictionaries and sync settings across
+  builds. Never migrate account data or enable sync as a side effect of packaging.
+
 ## 4. Cross-layer checklists (common pitfalls)
 
+- **Changelogs are maintained only when preparing a stable release**: ordinary
+  feature, bug-fix and other development branches must not edit `CHANGELOG.md` or
+  `CHANGELOG.en.md`, including adding `未发布` / `Unreleased` entries. Development
+  builds and pre-releases neither maintain nor generate change notes, and missing
+  changelog entries must not block them. On a dedicated stable-release preparation
+  branch, summarize the actual changes merged since the previous stable release
+  once, in matching version sections in both files. Preserve historical entries;
+  incorporate any existing unreleased entries into that summary without losing
+  them. Stable releases continue through `.github/workflows/release.yml` on
+  GitHub Actions; development releases retain only build identification and
+  download/checksum instructions, not a changelog.
 - **Adding or changing a mobile/iOS preference**:
   1. `src/Libzora.Mobile/MobilePreferences.cs`
   2. `src/Libzora.Mobile.iOS/IOSNativeFrontend.Preferences.cs` (`NormalizePreferences`)
@@ -66,10 +112,59 @@ Mobile.{iOS,Android,Desktop} → Mobile → Reader / Application / Infrastructur
 
 ## 5. Build, test & known gotchas
 
-The .NET SDK version is pinned in `global.json` (currently **10.0.400**, with
-roll-forward disabled); Avalonia package versions are specified in the project
-files (currently **12.1.1**). Run `dotnet --list-sdks` to check the available
-SDKs and install the pinned SDK if missing. A repository-local `.dotnet`
+### Choose the build channel
+
+Build directly from the current checkout, including pending edits for local previews.
+The client no longer needs `private-beta.json`, `prepare-private-beta.py` or a
+source copy with substituted endpoints. Keep release review and signing requirements
+in [the release guide](docs/client-release.md).
+
+| Request | Default action |
+| --- | --- |
+| “打开最新版” or “运行调试版” | Build and open the host desktop Debug executable using Full Beta. |
+| “生成完整桌面版” or a desktop development package | Use the host packaging script with Release and a prerelease version such as `X.Y.Z-dev.N` or `X.Y.Z-beta.N` for Full Beta. |
+| iOS device development or TestFlight | Use `scripts/build-ios-full-beta.py` and the [iOS signing guide](docs/ios-testflight.md). Both use Beta. Device Debug uses CloudKit Development and TestFlight uses Production in the Beta container. |
+| Explicit stable desktop release | Use the reviewed GitHub Actions release workflow. A plain `X.Y.Z` selects production in desktop packaging scripts. |
+| Explicit iOS App Store build | Follow the separate production signing and review process. Never promote a Beta artifact. |
+
+- Raw desktop builds default to Full Beta even in Release. Production requires
+  Release and `LibzoraProductionAccounts=true`. Never select production for a
+  routine preview. Use `LibzoraDesktopFixture=true` only for explicit local Debug
+  fixtures with isolated test data. Automated tests should use mock services.
+- `AccountServerEndpoints.cs` fixes the International origins at
+  `https://sandbox.libzora.org` (Beta) and `https://api.libzora.org` (production).
+  Run `python3 -I scripts/check-beta-config.py` to check cross-platform configuration
+  offline. Desktop publish runs `scripts/verify-desktop-channel.cs` to check the
+  actual assembly channel and origins. Resolve any mismatch before delivery.
+
+### Complete macOS desktop builds
+
+1. After SDK and workload setup below, run `scripts/build-macos-release.sh` with
+   a prerelease version, a fresh output directory and the host RID (`osx-x64`
+   on Intel or `osx-arm64` on Apple Silicon). Check the self-contained app includes
+   Calibre, MCP, MTP, WidgetKit, TTS and bundled plugins.
+2. Keep the DMG. For a runnable `.app`, mount it read-only and copy the installer's
+   `Contents/Helpers/Libzora.app` with `ditto` to the build output, then unmount.
+   Avoid overwriting an installed copy. Verify `LibzoraAccountDeployment` in
+   `Contents/Info.plist` and run `codesign --verify --deep --strict` on the app.
+3. When asked to open it, check for an existing instance first. Quit it gracefully
+   if needed, respecting unsaved work. Launch the exact new path and verify the
+   running executable and visible window. A second launch can activate an old build.
+4. Report the artifact path, channel, signing identity type and notarization status
+   separately. State when the build lacks iCloud authorization or an actual login
+   was not tested.
+
+### SDK and validation
+
+The .NET SDK and workload set are pinned in `global.json` (currently both
+**10.0.405**, with SDK roll-forward disabled), selecting .NET runtime **10.0.16**
+including the mobile Mono packs; Avalonia package versions are specified in the
+project files (currently **12.1.1**). Run `dotnet --list-sdks` to check the available
+SDKs and install the pinned SDK if missing. Before any build, run
+`dotnet workload restore Libzora.sln` to initialize the pinned manifests without
+installing mobile workloads. For iOS/Android, additionally run
+`dotnet workload restore Libzora.Mobile.sln`; an older installed workload set can
+override the SDK's patched Mono runtime. A repository-local `.dotnet`
 installation is optional and is not present in every checkout.
 
 Choose projects and tests according to the changed code and the requested target,

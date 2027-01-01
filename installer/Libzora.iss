@@ -65,6 +65,12 @@ chinese.StopMcpBeforeUpgradeFailed=安装程序无法确认或结束所有运行
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; Previous releases placed a duplicate self-contained MCP copy in {app}\mcp.
+; Remove that obsolete directory on upgrade now that Libzora.McpServer.exe
+; shares the main runtime directory.
+Type: filesandordirs; Name: "{app}\mcp"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "data\*;backups\*;browser-data\*;regions\*;plugins\*;plugin-data\*;app-root.json;app-root.json.tmp;.libzora-migration.libzora"
 
@@ -73,6 +79,9 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{a
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+; Prepare the compressed converter and KFX Input before offering to launch,
+; including silent upgrades. No network or separate Calibre installer is used.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--install-bundled-converter"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 ; The in-app updater runs the installer silently after the user confirms the
 ; pending update. Start the newly installed version when that installer exits.
@@ -120,7 +129,7 @@ begin
   Script :=
     '$ErrorActionPreference = ''Stop''' + #13#10 +
     '$installPath = [System.IO.Path]::GetFullPath($args[0])' + #13#10 +
-    '$targets = @((Join-Path $installPath ''Libzora.exe''), (Join-Path $installPath ''mcp\Libzora.McpServer.exe''))' + #13#10 +
+    '$targets = @((Join-Path $installPath ''Libzora.exe''), (Join-Path $installPath ''Libzora.McpServer.exe''), (Join-Path $installPath ''mcp\Libzora.McpServer.exe''))' + #13#10 +
     '$deadline = [DateTime]::UtcNow.AddSeconds(10)' + #13#10 +
     'do {' + #13#10 +
     '  $allProcesses = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = ''Libzora.McpServer.exe'' OR Name = ''Libzora.exe''")' + #13#10 +

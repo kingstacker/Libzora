@@ -40,7 +40,6 @@ func requestObject<Value: Encodable>(_ value: Value) throws -> Any {
 
 struct CreatedFolder: Decodable { let id: String; let name: String }
 struct CoverResult: Decodable { let cover: String? }
-struct PickedImageData: Decodable { let dataUrl: String? }
 struct BookReflectionRecord: Decodable, Equatable {
     let bookId: String
     let content: String
@@ -60,7 +59,15 @@ struct ReflectionCitation: Decodable, Identifiable, Equatable {
     let updatedAt: String
     let displayText: String
 }
-struct MessageResult: Decodable { let message: String; let warning: String? }
+struct MessageResult: Decodable {
+    let message: String
+    let warning: String?
+    var retryAfterSeconds: Int? = nil
+    var syncRunId: String?
+    var missingBookIds: [String]?
+    var paused: Bool? = nil
+    var success: Bool? = nil
+}
 struct TextResult: Decodable { let text: String }
 struct AiSource: Decodable, Identifiable, Equatable {
     let id: String
@@ -96,14 +103,31 @@ struct ReaderFontOption: Decodable, Identifiable, Equatable {
     let path: String?
     var id: String { key }
 }
-struct ReaderFontList: Decodable { let current: String; let fonts: [ReaderFontOption] }
+struct ReaderFontList: Decodable { let current: String; let fonts: [ReaderFontOption]; let catalogDownloads: Bool }
 struct ReaderFontInstall: Decodable { let key: String; let path: String; let previewName: String }
 struct ProfileSummary: Decodable { let version: String; let sync: String; let ai: String; let kindle: String; let storage: String; let account: AccountStatus }
-struct AccountUser: Decodable { let id: String; let username: String; let email: String?; let emailVerified: Bool?; let appleLinked: Bool? }
-struct AccountStatus: Decodable {
+struct AccountUser: Decodable, Equatable {
+    let id: String
+    let username: String
+    let email: String?
+    let emailVerified: Bool?
+    let appleLinked: Bool?
+    let hasPassword: Bool?
+    let avatarId: String?
+    var companionNames: [String: String]? = nil
+    var passwordConfigured: Bool { hasPassword ?? true }
+}
+struct AccountStatus: Decodable, Equatable {
     let serverUrl: String; let user: AccountUser?; let expiresAt: String?; let isLoggedIn: Bool
     let region: Int; let requiresDataRestart: Bool
-    var regionName: String { region == 1 ? L("国际区") : L("中国区") }
+    var sessionGeneration: Int64? = nil
+    var supportsAccountUI: Bool { NativeAccountRegionPolicy.isPresented(region) }
+    var regionName: String { supportsAccountUI ? L("国际区") : "" }
+    var scope: NativeAccountScope? {
+        guard supportsAccountUI, isLoggedIn, let user else { return nil }
+        return NativeAccountScope(region: region, accountId: user.id, serverUrl: serverUrl,
+                                  sessionGeneration: sessionGeneration ?? 0)
+    }
 }
 
 struct AccountDevice: Decodable, Identifiable {
@@ -122,6 +146,13 @@ struct AccountMembership: Decodable {
     let plusEarlyDownloadEndsAt: String?
     let metadataDownloadQuotaBytes: Int64?; let metadataDownloadUsedBytes: Int64?
     let metadataDownloadResetsAt: String?
+    let appleStoreKitLifetime: Bool?
+    let manualLifetime: Bool?
+    let storeKitTransactionId: String?
+    let storeKitTransactionRevoked: Bool?
+    let cloudProExpiresAt: String?
+    let independentTrialProExpiresAt: String?
+    let trialDays: Int?
     let trialAvailable: Bool?
     let trialClaimed: Bool?
     let trialClaimedAt: String?
@@ -130,14 +161,24 @@ struct AccountMembership: Decodable {
     var featureExpiresAtDate: Date? { Self.date(featureExpiresAt ?? proExpiresAt ?? trialExpiresAt) }
     var tierName: String { planName }
     /// Historical paid periods retain their expiry, never a permanent buyout.
-    var plan: String {
+    var plan: String { plan(at: .now) }
+    func plan(at now: Date) -> String {
         if tier == "lifetime" { return "lifetime" }
-        if (tier == "trial" || tier == "pro"), let expiry = featureExpiresAtDate, expiry > Date() { return "trial" }
+        if tier == "pro", hasLifetimeFeatures, (featureExpiresAtDate.map { $0 > now } ?? true) { return "pro" }
+        if (tier == "trial" || tier == "pro"), let expiry = featureExpiresAtDate, expiry > now { return "trial" }
         return "free"
     }
-    var planName: String { plan == "trial" ? L("试用订阅") : plan == "lifetime" ? L("买断订阅") : "Free" }
+    var planName: String {
+        switch plan {
+        case "pro": return "Pro"
+        case "trial": return L("免费试用")
+        case "lifetime": return L("永久会员")
+        default: return L("免费版")
+        }
+    }
     var planSummary: String {
-        if plan == "lifetime" { return L("永久买断") }
+        if plan == "lifetime" { return L("永久会员") }
+        if plan == "pro" { return "Pro" }
         if plan == "trial" {
             if let expiry = featureExpiresAtDate {
                 let remaining = expiry.timeIntervalSinceNow
@@ -150,32 +191,21 @@ struct AccountMembership: Decodable {
         }
         return "Free"
     }
-    var isTrialExpired: Bool { plan != "lifetime" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
-    var trialRenewalMessage: String? {
-        guard plan == "trial", let expiry = featureExpiresAtDate else { return nil }
-        let remaining = expiry.timeIntervalSinceNow
-        guard remaining > 0 && remaining <= 30 * 86_400 else { return nil }
-        let days = max(1, Int(ceil(remaining / 86_400)))
-        let duration = days <= 1 ? L("不足 1 天") : L("剩余 {0} 天", days)
-        return L("试用订阅将于 {0} 到期（{1}）。到期后 S3 / WebDAV 多端同步将停用，本地书库及自备存储中的数据不会删除。购买买断订阅可永久使用。", Self.day(expiry), duration)
+    // Never reconstruct an expiry from a mutable offer.
+    var claimedTrialEnd: Date? {
+        guard trialClaimed == true,
+              let start = Self.date(trialClaimedAt), let end = Self.date(trialExpiresAt),
+              end > start else { return nil }
+        return Self.date(featureExpiresAt).map { min($0, end) } ?? end
     }
-    var isTrialExpiringSoon: Bool { trialRenewalMessage != nil }
-    var trialExpiresAtDate: Date? { Self.date(trialExpiresAt) }
-    var isTrialActive: Bool { plan == "trial" && trialClaimed == true && (trialExpiresAtDate.map { $0 > Date() } ?? false) }
-    var canClaimTrial: Bool { trialAvailable == true && trialClaimed != true && plan == "free" }
-    var trialStatusMessage: String {
-        guard isTrialActive, let end = trialExpiresAtDate else {
-            return L("每账号主动领取一次，连续 7 天。到期只停用同步，不删除本地或自备存储数据。")
-        }
-        return L("试用期至 {0}，到期只停用同步，不删除本地或自备存储数据。可购买买断订阅继续使用。", Self.day(end))
-    }
+    var isTrialExpired: Bool { plan != "lifetime" && plan != "pro" && (featureExpiresAtDate.map { $0 <= Date() } ?? false) }
     var planExpiryText: String {
+        if plan == "pro" {
+            if let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }
+            return L("长期有效")
+        }
         if plan == "trial", let expiry = featureExpiresAtDate { return L("有效至 ") + Self.day(expiry) }
-        return plan == "lifetime" ? L("永久有效") : isTrialExpired ? L("试用订阅已到期") : L("永久免费")
-    }
-    var trialExpiryMessage: String? {
-        guard isTrialExpired, let expiry = featureExpiresAtDate else { return nil }
-        return L("试用订阅已于 {0} 到期，S3 / WebDAV 多端同步已停用。本地书库及自备存储中的数据不会删除；购买买断订阅可永久恢复同步功能。", Self.day(expiry))
+        return plan == "lifetime" ? L("永久有效") : isTrialExpired ? L("试用已到期") : L("永久免费")
     }
     private static func date(_ text: String?) -> Date? {
         guard let text else { return nil }
@@ -197,9 +227,11 @@ struct DeviceFeatureStatus: Decodable {
     let membership: AccountMembership; let devices: [AccountDevice]; let currentDeviceId: String
     let isCurrentDeviceActive: Bool; let canUseFeatures: Bool
     let canUseAccountCloudSync: Bool?
+    let syncUntil: Int64?
 }
-struct SyncForm: Codable {
+struct SyncForm: Codable, Equatable {
     var provider = 0
+    var providerId: String?
     var providerChosenByUser = false
     var enabled = false
     var automaticSyncEnabled = true
@@ -215,20 +247,53 @@ struct SyncForm: Codable {
     var pathStyle = false
     var skipTlsVerify = false
     var prefix = "libzora"
-    var encryptionKey = ""
-    var accountRegion = 0
-    var accountServerUrl = ""
-    var accountUserId = "00000000-0000-0000-0000-000000000000"
+}
+extension SyncForm {
+    var selectedProviderID: String { providerId ?? NativeSyncProviderKind(rawValue: provider)?.bridgeID ?? String(provider) }
+    var providerKind: NativeSyncProviderKind? {
+        guard let kind = NativeSyncProviderKind(rawValue: provider), selectedProviderID == kind.bridgeID else { return nil }
+        return kind
+    }
+
+    var hasSavedPersonalConfiguration: Bool {
+        !endpoint.isEmpty || !accessKey.isEmpty || !secretKey.isEmpty
+            || !webDavEndpoint.isEmpty || !webDavUsername.isEmpty || !webDavPassword.isEmpty
+            || !bucket.isEmpty || (!prefix.isEmpty && prefix != "libzora")
+            || pathStyle || skipTlsVerify
+    }
+
+    /// Never bridge dormant provider secrets when operating another connection.
+    func connectionArguments() throws -> [String: Any] {
+        guard let all = try requestObject(self) as? [String: Any] else { throw CocoaError(.coderInvalidValue) }
+        let keys = Set(["provider", "providerId", "enabled", "automaticSyncEnabled", "downloadBookFilesOnSync"]
+            + (providerKind?.connectionFields ?? []))
+        return all.filter { keys.contains($0.key) }
+    }
 }
 struct NativeSyncProviderOption: Decodable, Identifiable {
     let provider: Int
     let displayName: String
-    var id: Int { provider }
+    let providerId: String?
+    var id: String { providerId ?? NativeSyncProviderKind(rawValue: provider)?.bridgeID ?? String(provider) }
 }
+struct NativeSyncReadiness: Decodable {
+    var state = 1
+    var title = L("正在检查 iCloud…")
+    var message: String?
+    var canSync = false
+    var canSaveEnabled = false
+}
+
 struct SyncFormSnapshot: Decodable {
+    let hasKey: Bool
+    let enabled: Bool
+    let sessionGeneration: Int64
+    let access: NativeSyncAccess?
     let settings: SyncForm
     let summary: String
     let providers: [NativeSyncProviderOption]?
+    let officialCandidate: Bool?
+    let suspended: Bool?
 }
 
 struct AiForm: Codable {
@@ -297,6 +362,8 @@ struct ReadingDashboard: Decodable {
     let booksFinished: Int
     let totalSeconds: Int64
     let listeningSeconds: Int64?
+    let totalWords: Int64?
+    let averageWordsPerMinute: Double?
     let averageProgress: Double
     let bookmarkCount: Int
     let annotationCount: Int
@@ -304,6 +371,18 @@ struct ReadingDashboard: Decodable {
     let dailyReading: [ReadingDay]
     let books: [DashboardBook]
     let mostReadBooks: [DashboardBook]
+
+    var totalWordsText: String {
+        let words = max(0, totalWords ?? 0)
+        // Round to hundreds of words before formatting, including exact half steps.
+        let value = (Double(words) / 100).rounded() / 100
+        return L("{0}w 字", (1..<100).contains(words) ? "<0.01" : String(format: "%.2f", value))
+    }
+
+    var averageSpeedText: String {
+        guard let speed = averageWordsPerMinute, speed.isFinite, speed > 0 else { return "—" }
+        return L("{0} 字/分钟", speed < 1 ? "<1" : String(format: "%.0f", speed.rounded()))
+    }
 }
 struct Medal: Decodable, Identifiable {
     let name: String
@@ -350,12 +429,14 @@ struct SpeechVoice: Decodable, Identifiable {
         return label
     }
 }
-struct SpeechForm: Decodable { var voice: String; var speed: Double; var autoAdvance: Bool }
+struct SpeechForm: Decodable { var voice: String; var speed: Double; var autoAdvance: Bool; var systemMediaControls: Bool? }
 struct SpeechSnapshot: Decodable {
     let settings: SpeechForm; let voices: [SpeechVoice]; let detectedLanguage: String?
     let provider: String; let fishVoices: [SpeechVoice]; let fishVoice: String; let systemVoice: String
     let hasApiKey: Bool; let customVoices: [SpeechVoice]
+    let fishModel: String; let fishModels: [SpeechModel]
 }
+struct SpeechModel: Decodable, Identifiable { let id: String; let name: String; let description: String }
 struct SpeechCustomVoices: Decodable { let customVoices: [SpeechVoice] }
 struct DictionaryRecord: Decodable, Identifiable { let id: String; let name: String; let entryCount: Int; let enabled: Bool; let sourceFormat: String? }
 struct DictionaryEntry: Decodable { let term: String; let definition: String; let dictionaryName: String }
@@ -366,12 +447,12 @@ struct TxtRules: Codable, Equatable { var encoding = 0; var headingPreset = 0; v
 struct TxtChapter: Decodable, Identifiable { let number: Int; let title: String; let isVolume: Bool; var id: Int { number } }
 struct TxtPreview: Decodable { let chapterCount: Int; let detectedEncoding: String; let chapters: [TxtChapter]; let hasPreviousPage: Bool; let hasNextPage: Bool }
 
-/// Account storage and transfer sizes in the desktop's format, such as "1.5 GB".
+/// Account storage and transfer sizes in decimal units, such as "1.5 GB".
 func memberSize(_ bytes: Int64) -> String {
     let value = max(0, bytes)
-    let (amount, unit): (Double, String) = value >= 1_073_741_824 ? (Double(value) / 1_073_741_824, "GB")
-        : value >= 1_048_576 ? (Double(value) / 1_048_576, "MB")
-        : value >= 1024 ? (Double(value) / 1024, "KB") : (Double(value), "B")
+    let (amount, unit): (Double, String) = value >= 1_000_000_000 ? (Double(value) / 1_000_000_000, "GB")
+        : value >= 1_000_000 ? (Double(value) / 1_000_000, "MB")
+        : value >= 1_000 ? (Double(value) / 1_000, "KB") : (Double(value), "B")
     let formatter = NumberFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.numberStyle = .decimal

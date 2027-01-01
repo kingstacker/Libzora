@@ -11,7 +11,7 @@ on:
         default: ""
         type: string
       platform:
-        description: "构建平台；仅 all 会发布完整的开发版 Release"
+        description: "仅构建预览，发布请使用 Release"
         required: true
         default: all
         type: choice
@@ -21,11 +21,11 @@ on:
           - linux
           - macos
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: development-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -42,18 +42,18 @@ jobs:
           BASE_VERSION: ${{ inputs.base_version }}
         with:
           script: |
+            const { data: stable } = await github.rest.repos.getLatestRelease({
+              owner: context.repo.owner, repo: context.repo.repo
+            });
+            const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(stable.tag_name);
+            if (stable.draft || stable.prerelease || !match) {
+              throw new Error(`Invalid stable release: ${stable.tag_name}`);
+            }
             let base = process.env.BASE_VERSION?.trim();
             if (!base) {
-              const { data: stable } = await github.rest.repos.getLatestRelease({
-                owner: context.repo.owner, repo: context.repo.repo
-              });
-              const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(stable.tag_name);
-              if (stable.draft || stable.prerelease || !match) {
-                throw new Error(`Invalid stable release: ${stable.tag_name}`);
-              }
               base = `${match[1]}.${match[2]}.${BigInt(match[3]) + 1n}-dev`;
-              core.info(`Latest stable release: ${stable.tag_name}; development base: ${base}`);
             }
+            core.info(`Latest stable release: ${stable.tag_name}; development base: ${base}`);
             if (!/^\d+\.\d+\.\d+-dev$/.test(base || '')) {
               throw new Error('base_version must look like 1.0.7-dev');
             }
@@ -75,45 +75,10 @@ jobs:
     name: Build Windows installer package
     if: inputs.platform == 'all' || inputs.platform == 'windows'
     needs: prepare
-    runs-on: windows-2022
-    timeout-minutes: 45
-    env:
-      DEV_VERSION: ${{ needs.prepare.outputs.version }}
-      OUTPUT_DIR: ${{ github.workspace }}\artifacts\development-windows
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-          check-latest: false
-          skip-lts-prepass: true
-      - name: Cache NuGet packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.nuget/packages
-          key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Install release toolchain
-        shell: pwsh
-        run: |
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "Chocolatey 安装 Inno Setup 失败：$LASTEXITCODE" }
-      - name: Build installer and portable package
-        shell: pwsh
-        run: |
-          .\scripts\Build-Release.ps1 `
-            -Version $env:DEV_VERSION `
-            -OutputRoot $env:OUTPUT_DIR
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Libzora-${{ needs.prepare.outputs.version }}-windows
-          path: |
-            ${{ env.OUTPUT_DIR }}/*.exe
-            ${{ env.OUTPUT_DIR }}/*.zip
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+    uses: ./.github/workflows/windows-release.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      retention: 7
 
   linux:
     name: Build Linux packages
@@ -137,6 +102,13 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache pinned Calibre assets
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/libzora-calibre
+          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Build amd64 packages
         run: bash scripts/build-linux-release.sh "$DEV_VERSION" artifacts/development-linux linux-x64
       - name: Build arm64 packages
@@ -170,7 +142,7 @@ jobs:
     if: inputs.platform == 'all' || inputs.platform == 'macos'
     needs: prepare
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -201,6 +173,13 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache pinned Calibre assets
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/libzora-calibre
+          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+      - name: Restore pinned workload manifests
+        run: dotnet workload restore Libzora.sln
       - name: Check macOS toolchain
         id: xcode
         shell: bash
@@ -220,9 +199,34 @@ jobs:
           key: macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-${{ steps.xcode.outputs.cache-key }}-${{ hashFiles('scripts/build-macos-mtp-deps.sh', 'docs/macos-mtp-corresponding-source.md') }}
           restore-keys: |
             macos-mtp-v1-${{ runner.arch }}-${{ matrix.rid }}-
+      - name: Configure Apple signing and notarization
+        id: signing
+        if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_BETA_ICLOUD_PROVISIONING_PROFILE_BASE64 }}
+        shell: bash
+        run: python3 -I scripts/macos/ci-signing.py
       - name: Build macOS package
         shell: bash
         run: bash scripts/build-macos-release.sh "$DEV_VERSION" artifacts/development-macos "${{ matrix.rid }}"
+      - name: Remove Apple signing credentials
+        if: always()
+        shell: bash
+        run: python3 -I scripts/macos/ci-signing.py cleanup
+      - name: Preserve Apple notarization submission results
+        if: ${{ always() && env.APPLE_NOTARY_RESULTS_DIR != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Apple-notarization-${{ github.run_id }}-${{ matrix.rid }}
+          path: ${{ runner.temp }}/libzora-notary-results/*.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Verify and smoke-test macOS bundle
         shell: bash
         run: |
@@ -281,89 +285,3 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-
-  publish:
-    name: Publish development GitHub Release
-    needs: [prepare, windows, linux, macos]
-    if: ${{ inputs.platform == 'all' && (github.ref_name == 'dev' || github.ref_name == 'develop' || startsWith(github.ref_name, 'dev/')) }}
-    runs-on: ubuntu-24.04
-    env:
-      DEV_VERSION: ${{ needs.prepare.outputs.version }}
-      RELEASE_TAG: v${{ needs.prepare.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: Libzora-${{ needs.prepare.outputs.version }}-*
-          path: artifacts
-          merge-multiple: true
-
-      - name: Create checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd artifacts
-          sha256sum * > SHA256SUMS.txt
-
-      - name: Create development release notes
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/libzora-development-release-notes.md" <<EOF
-          ## Libzora development build
-
-          Automated development build **${RELEASE_TAG}** from commit [${GITHUB_SHA}](https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}).
-
-          This is a development version and may contain unfinished or unstable changes.
-          EOF
-
-      - name: Create update manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          setup_name="Libzora-${DEV_VERSION}-win-x64-setup.exe"
-          mac_arm64_name="Libzora-${DEV_VERSION}-osx-arm64.dmg"
-          mac_x64_name="Libzora-${DEV_VERSION}-osx-x64.dmg"
-          checksum_name="SHA256SUMS.txt"
-          test -f "artifacts/${setup_name}"
-          test -f "artifacts/${mac_arm64_name}"
-          test -f "artifacts/${mac_x64_name}"
-          test -f "artifacts/${checksum_name}"
-          download_base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
-          assets_json="$(
-            for file in artifacts/*; do
-              name="$(basename "$file")"
-              [[ "$name" == "update-manifest.json" ]] && continue
-              jq -n \
-                --arg name "$name" \
-                --arg url "${download_base}/${name}" \
-                --argjson size "$(stat -c%s "$file")" \
-                '{ name: $name, browser_download_url: $url, size: $size }'
-            done | jq -s '.'
-          )"
-          jq -n \
-            --arg tag_name "$RELEASE_TAG" \
-            --arg html_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" \
-            --rawfile body "$RUNNER_TEMP/libzora-development-release-notes.md" \
-            --rawfile body_en "$RUNNER_TEMP/libzora-development-release-notes.md" \
-            --argjson assets "$assets_json" \
-            '{
-              tag_name: $tag_name,
-              html_url: $html_url,
-              body: $body,
-              body_en: $body_en,
-              draft: false,
-              prerelease: true,
-              assets: $assets
-            }' > artifacts/update-manifest.json
-
-      - name: Create GitHub pre-release
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh release create "$RELEASE_TAG" artifacts/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Libzora $RELEASE_TAG (Development)" \
-            --notes-file "$RUNNER_TEMP/libzora-development-release-notes.md" \
-            --prerelease

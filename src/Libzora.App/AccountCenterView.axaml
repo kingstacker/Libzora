@@ -75,6 +75,39 @@
     <Style Selector="Grid.settingsPage Button.accountInlineRetry:disabled">
       <Setter Property="Opacity" Value="0.5" />
     </Style>
+    <Style Selector="Button.appleSignInAction">
+      <Setter Property="MinHeight" Value="40" />
+      <Setter Property="Height" Value="40" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Background" Value="#FFFFFF" />
+      <Setter Property="Foreground" Value="#000000" />
+      <Setter Property="BorderBrush" Value="#000000" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:pointerover">
+      <Setter Property="Background" Value="#FFFFFF" />
+      <Setter Property="Foreground" Value="#000000" />
+      <Setter Property="BorderBrush" Value="#000000" />
+      <Setter Property="Opacity" Value="0.88" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:pressed">
+      <Setter Property="Background" Value="#FFFFFF" />
+      <Setter Property="Foreground" Value="#000000" />
+      <Setter Property="BorderBrush" Value="#000000" />
+      <Setter Property="Opacity" Value="0.76" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
+    </Style>
+    <Style Selector="Button.appleSignInAction:disabled">
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
     <Style Selector="Button.accountTextAction">
       <Setter Property="FontSize" Value="13" />
       <Setter Property="MinHeight" Value="35" />
@@ -126,6 +159,48 @@
       <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
       <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Padding" Value="7,6" />
+      <Setter Property="Margin" Value="4,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="True" />
+      <Setter Property="Template" Value="{StaticResource ReaderToolbarButtonTemplate}" />
+      <Setter Property="AutomationProperties.Name" Value="{DynamicResource Ui.Account.ShowPassword}" />
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Ui.Account.ShowPassword}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:checked">
+      <Setter Property="AutomationProperties.Name" Value="{DynamicResource Ui.Account.HidePassword}" />
+      <Setter Property="ToolTip.Tip" Value="{DynamicResource Ui.Account.HidePassword}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:pointerover">
+      <Setter Property="Background" Value="{DynamicResource SoftHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:pressed">
+      <Setter Property="Background" Value="{DynamicResource PressedBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.accountPasswordVisibility:disabled">
+      <Setter Property="Opacity" Value="0.5" />
+    </Style>
+    <Style Selector="Path.accountPasswordIcon">
+      <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+      <Setter Property="StrokeThickness" Value="1.6" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="Fill" Value="{x:Null}" />
     </Style>
     <Style Selector="Path.accountIcon, Path.accountDeviceIcon">
       <Setter Property="Width" Value="18" />
@@ -212,9 +287,30 @@
     <Style Selector="Path.accountDeviceIcon.current">
       <Setter Property="Stroke" Value="{DynamicResource SuccessBrush}" />
     </Style>
+    <Style Selector="Border.cloudQuotaTrack">
+      <Setter Property="Background" Value="{DynamicResource AccountTrackBrush}" />
+    </Style>
+    <Style Selector="Border.cloudQuotaUsedBar">
+      <Setter Property="Background" Value="{DynamicResource InkBrush}" />
+      <Setter Property="Opacity" Value="0.52" />
+    </Style>
+    <Style Selector="Border.cloudQuotaUsedBar.overQuota">
+      <Setter Property="Background" Value="{DynamicResource AccountWarningBrush}" />
+      <Setter Property="Opacity" Value="0.85" />
+    </Style>
+    <Style Selector="Border.cloudQuotaReservedBar">
+      <Setter Property="Background" Value="{DynamicResource InkBrush}" />
+      <Setter Property="Opacity" Value="0.22" />
+    </Style>
+    <Style Selector="TextBlock.cloudQuotaMetric">
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+    </Style>
+    <Style Selector="TextBlock.cloudQuotaMetric.overQuota">
+      <Setter Property="Foreground" Value="{DynamicResource AccountWarningBrush}" />
+    </Style>
   </UserControl.Styles>
-  <Grid Name="AccountPageLayout" Classes="settingsPage" Margin="30,28,30,18" MaxWidth="1120" RowDefinitions="Auto,*" RowSpacing="14">
-    <Grid Name="HeaderGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" Margin="8,0,8,0">
+  <Grid Name="AccountPageLayout" Classes="settingsPage" Margin="30,28,30,18" RowDefinitions="Auto,*" RowSpacing="14">
+    <Grid Name="HeaderGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="16" Margin="8,0,8,0">
       <StackPanel Spacing="3" VerticalAlignment="Center">
         <TextBlock Name="AccountPageTitle" Text="{DynamicResource Ui.Account.Center}" Classes="pageTitle" />
         <TextBlock Name="AccountPageSubtitle" Classes="pageDescription" />
@@ -232,19 +328,22 @@
         <Button Name="MembershipRefreshButton" Classes="quiet libraryToolbar" VerticalAlignment="Center" IsVisible="False"
                 Click="OnMembershipRefreshClick" ToolTip.Tip="{DynamicResource Ui.Account.Refresh}"
                 AutomationProperties.Name="{DynamicResource Ui.Account.Refresh}">
-          <Path Classes="accountIcon" Data="{StaticResource AccountRefreshGeometry}" />
+          <Path Name="MembershipRefreshIcon" Classes="accountIcon" Data="{StaticResource AccountRefreshGeometry}" />
         </Button>
       </StackPanel>
-      <TextBlock Name="StatusText" Grid.Row="2" Grid.ColumnSpan="2" Classes="pageDescription" Margin="0,8,0,0"
-                 IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
-      <ProgressBar Name="LoadingIndicator" Grid.Row="3" Grid.ColumnSpan="2" Height="2" Margin="0,8,0,0"
-                   IsIndeterminate="True" IsVisible="False" Foreground="{DynamicResource InkBrush}" Background="Transparent" />
+      <TextBlock Name="StatusText" Grid.Row="2" Grid.ColumnSpan="2" Classes="pageDescription" IsVisible="False" />
     </Grid>
     <ScrollViewer Name="AccountScrollViewer" Classes="settingsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto" Padding="0,0,12,20">
       <StackPanel Spacing="0">
-        <TextBlock Name="RestartText" Text="{DynamicResource Ui.Account.Restart}" FontSize="12" TextWrapping="Wrap"
-                   Margin="8,0,8,12" Foreground="{DynamicResource AccountWarningBrush}" IsVisible="False" />
+        <Grid ColumnDefinitions="*,Auto" Margin="8,0,8,12"
+              IsVisible="{Binding IsVisible, ElementName=RestartText}">
+          <TextBlock Name="RestartText" Grid.Column="0" Text="{DynamicResource Ui.Account.Restart}" FontSize="12" TextWrapping="Wrap"
+                     VerticalAlignment="Center" Foreground="{DynamicResource AccountWarningBrush}" IsVisible="False" />
+          <Button Name="RestartAppButton" Grid.Column="1" Margin="10,0,0,0" Content="{DynamicResource Ui.Account.RestartNow}" Classes="accountInlineRetry"
+                  VerticalAlignment="Center" IsVisible="False" Click="OnRestartAppClick"
+                  AutomationProperties.Name="{DynamicResource Ui.Account.RestartNow}" />
+        </Grid>
         <Border Name="AccountCard" Classes="accountSection" Padding="8,14" IsVisible="False">
           <StackPanel Name="AccountPanel" IsVisible="False">
             <Grid Name="AccountIdentityGrid" ColumnDefinitions="44,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="10">
@@ -269,12 +368,18 @@
                   <TextBlock Text="{DynamicResource Ui.Account.SignedIn}" FontSize="12" Foreground="{DynamicResource SuccessBrush}" />
                   <TextBlock Text="·" Classes="accountMuted" />
                   <TextBlock Name="AccountRegionText" Classes="accountMuted" />
+                  <TextBlock Name="EmailVerifiedDot" Text="·" Classes="accountMuted" IsVisible="False" />
+                  <TextBlock Name="EmailVerifiedText" Text="{DynamicResource Ui.Account.EmailVerifiedBadge}" Classes="accountMuted" IsVisible="False" />
                 </StackPanel>
-                <Border Name="TierBadgeBorder" Classes="accountTierBadge free" Padding="8,3" Margin="0,2,0,0"
-                        HorizontalAlignment="Left" ToolTip.Tip="{Binding Text, ElementName=MembershipHintText}">
-                  <TextBlock Name="MembershipSummary" Classes="accountTierName free" FontSize="12" FontWeight="SemiBold"
-                             TextTrimming="CharacterEllipsis" />
-                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                  <Border Name="TierBadgeBorder" Classes="accountTierBadge free" Padding="8,3"
+                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                          ToolTip.Tip="{Binding Text, ElementName=MembershipHintText}">
+                    <TextBlock Name="MembershipSummary" Classes="accountTierName free" FontSize="12" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                  </Border>
+                  <TextBlock Name="MembershipExpiryText" Classes="accountMuted" VerticalAlignment="Center" IsVisible="False" />
+                </StackPanel>
               </StackPanel>
               <StackPanel Name="AccountCardActions" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="10"
                           HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -292,58 +397,110 @@
             <Grid ColumnDefinitions="18,*" ColumnSpacing="10">
               <Path Classes="accountIcon" Data="{StaticResource AccountClockGeometry}" VerticalAlignment="Top"
                     Stroke="{DynamicResource WarningBrush}" Margin="0,2,0,0" />
-              <TextBlock Name="RegistrationNoticeText" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Name="RegistrationNoticeText" FontSize="12" TextWrapping="Wrap" />
+                <Button Name="ContinueLocalReadingButton" Classes="accountInlineRetry" HorizontalAlignment="Left"
+                        Content="{DynamicResource Ui.Account.ContinueLocalReading}" IsVisible="False"
+                        AutomationProperties.Name="{DynamicResource Ui.Account.ContinueLocalReading}" Click="OnContinueLocalReadingClick" />
+              </StackPanel>
             </Grid>
           </Border>
           <Border Classes="accountSection" Padding="8,14,8,0">
-            <StackPanel Spacing="16">
+            <StackPanel Spacing="14">
               <StackPanel Spacing="6">
                 <TextBlock Name="SignInHeading" Text="{DynamicResource Ui.Account.Welcome}" FontSize="20" FontWeight="SemiBold" />
                 <TextBlock Name="RegisterHeading" Text="{DynamicResource Ui.Account.CreateAccount}" FontSize="20" FontWeight="SemiBold" IsVisible="False" />
-                <TextBlock Name="RegisterSubtitle" Classes="accountMuted" IsVisible="False" />
               </StackPanel>
               <local:LocalizedComboBox Name="ModeBox" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="OnModeChanged">
                 <ComboBoxItem Content="{DynamicResource Ui.Account.Login}" />
                 <ComboBoxItem Content="{DynamicResource Ui.Account.Register}" />
               </local:LocalizedComboBox>
-              <StackPanel Name="RegistrationCodePanel" IsVisible="False" Spacing="10">
-                <TextBlock Text="{DynamicResource Ui.Account.RegistrationCodeNotice}" Classes="accountMuted" TextWrapping="Wrap" />
-                <TextBox Name="RegistrationCodeBox" MaxLength="8" PlaceholderText="{DynamicResource Ui.Account.RegistrationCode}"
-                         TextInputOptions.ContentType="Digits" TextInputOptions.IsSensitive="True"
-                         AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationCode}" />
-                <TextBlock Name="RegistrationCountdownText" Classes="accountMuted" TextWrapping="Wrap" />
-                <Button Name="RegistrationConfirmButton" Classes="primary" Content="{DynamicResource Ui.Account.RegistrationConfirm}"
-                        AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationConfirm}" Click="OnRegistrationConfirmClick" />
-                <Button Name="RegistrationResendButton" Classes="quiet" Content="{DynamicResource Ui.Account.RegistrationResend}"
-                        AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationResend}" Click="OnRegistrationResendClick" />
-                <Button Name="RegistrationBackButton" Classes="quiet" Content="{DynamicResource Ui.Account.RegistrationBack}"
-                        AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationBack}" Click="OnRegistrationBackClick" />
+              <StackPanel Name="LoginIdentifierPanel" Spacing="7">
+                <TextBlock Name="LoginIdentifierLabel" Text="{DynamicResource Ui.Account.UsernameOrEmail}" FontSize="13" />
+                <TextBox Name="UsernameBox" MaxLength="254" TextInputOptions.IsSensitive="True"
+                         TextChanged="OnRegistrationCredentialChanged" />
               </StackPanel>
               <StackPanel Name="RegistrationEmailPanel" IsVisible="False" Spacing="7">
                 <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
-                <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email" TextInputOptions.IsSensitive="True" />
-                <TextBlock Text="{DynamicResource Ui.Account.EmailImmutable}" Classes="accountMuted" FontSize="11" />
-              </StackPanel>
-              <StackPanel Name="LoginIdentifierPanel" Spacing="7">
-                <TextBlock Name="LoginIdentifierLabel" Text="{DynamicResource Ui.Account.UsernameOrEmail}" FontSize="13" />
-                <TextBox Name="UsernameBox" MaxLength="254" TextInputOptions.IsSensitive="True" />
-                <TextBlock Name="UsernameHintText" Text="{DynamicResource Ui.Account.LoginIdentifierHint}" Classes="accountMuted" FontSize="11" />
+                <TextBox Name="RegistrationEmailBox" MaxLength="254" TextInputOptions.ContentType="Email" TextInputOptions.IsSensitive="True"
+                         TextChanged="OnRegistrationCredentialChanged" />
               </StackPanel>
               <StackPanel Name="LoginPasswordPanel" Spacing="7">
                 <TextBlock Text="{DynamicResource Ui.Account.LoginPassword}" FontSize="13" />
                 <TextBox Name="PasswordBox" PasswordChar="•" MaxLength="128"
-                         TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
-                <TextBlock Text="{DynamicResource Ui.Account.PasswordHint}" Classes="accountMuted" FontSize="11" />
+                         TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
+                         TextChanged="OnRegistrationCredentialChanged">
+                  <TextBox.InnerRightContent>
+                    <ToggleButton Name="PasswordVisibilityButton" Classes="accountPasswordVisibility" IsChecked="False">
+                      <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                        <Canvas Width="24" Height="24">
+                          <Path Classes="accountPasswordIcon" Data="M2,12 C6,5 18,5 22,12 C18,19 6,19 2,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12" />
+                          <Path Classes="accountPasswordIcon" Data="M3,3 L21,21"
+                                IsVisible="{Binding IsChecked, ElementName=PasswordVisibilityButton}" />
+                        </Canvas>
+                      </Viewbox>
+                    </ToggleButton>
+                  </TextBox.InnerRightContent>
+                </TextBox>
               </StackPanel>
               <StackPanel Name="ConfirmPasswordPanel" IsVisible="False" Spacing="7">
                 <TextBlock Text="{DynamicResource Ui.Account.ConfirmLoginPassword}" FontSize="13" />
                 <TextBox Name="ConfirmPasswordBox" PasswordChar="•" MaxLength="128"
-                         TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
+                         TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True"
+                         TextChanged="OnRegistrationCredentialChanged">
+                  <TextBox.InnerRightContent>
+                    <ToggleButton Name="ConfirmPasswordVisibilityButton" Classes="accountPasswordVisibility" IsChecked="False">
+                      <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                        <Canvas Width="24" Height="24">
+                          <Path Classes="accountPasswordIcon" Data="M2,12 C6,5 18,5 22,12 C18,19 6,19 2,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12" />
+                          <Path Classes="accountPasswordIcon" Data="M3,3 L21,21"
+                                IsVisible="{Binding IsChecked, ElementName=ConfirmPasswordVisibilityButton}" />
+                        </Canvas>
+                      </Viewbox>
+                    </ToggleButton>
+                  </TextBox.InnerRightContent>
+                </TextBox>
+              </StackPanel>
+              <StackPanel Name="RegistrationCodePanel" IsVisible="False" Spacing="7">
+                <TextBlock Text="{DynamicResource Ui.Account.RegistrationCode}" FontSize="13" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Name="RegistrationCodeBox" MaxLength="8"
+                           TextInputOptions.ContentType="Digits" TextInputOptions.AutoCapitalization="False"
+                           TextInputOptions.ShowSuggestions="False" TextInputOptions.IsSensitive="True"
+                           AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationCode}"
+                           TextChanged="OnRegistrationCodeChanged" />
+                  <Button Name="RegistrationResendButton" Grid.Column="1" Classes="quiet" VerticalAlignment="Stretch"
+                          Content="{DynamicResource Ui.Account.SendEmailCode}"
+                          AutomationProperties.Name="{DynamicResource Ui.Account.SendEmailCode}"
+                          Click="OnRegistrationResendClick" />
+                </Grid>
+                <TextBlock Name="RegistrationCountdownText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" IsVisible="False" />
+                <Button Name="RegistrationBackButton" Content="{DynamicResource Ui.Account.RegistrationBack}"
+                        Classes="accountTextAction" HorizontalAlignment="Left" IsVisible="False"
+                        AutomationProperties.Name="{DynamicResource Ui.Account.RegistrationBack}" Click="OnRegistrationBackClick" />
               </StackPanel>
               <Button Name="SubmitButton" Content="{DynamicResource Ui.Account.Login}" Classes="settingsActionCancel"
                       HorizontalAlignment="Left" Click="OnSubmitClick" IsEnabled="False" />
               <Button Name="ForgotPasswordButton" Content="{DynamicResource Ui.Account.ForgotPassword}" Classes="accountTextAction"
                       HorizontalAlignment="Left" Click="OnForgotPasswordClick" />
+              <StackPanel Name="AppleSignInPanel" IsVisible="False" Spacing="8">
+                <TextBlock Name="AppleInvitationHint" Text="{DynamicResource Ui.Account.AppleInvitationHint}"
+                           Classes="accountMuted" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+                <!-- Unmodified Apple logo artwork with original 24x44 padding; see src/Libzora.Mobile.iOS/Assets/SignInWithApple-LICENSE.txt. -->
+                <Button Name="AppleSignInButton" Classes="appleSignInAction"
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="{Binding Text, ElementName=AppleSignInButtonText}"
+                        Click="OnAppleSignInClick">
+                  <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Image Name="AppleSignInIcon" Source="avares://Libzora.App/Assets/Icons/apple-logo-black.png"
+                           Width="20.73" Height="38" Stretch="Uniform" VerticalAlignment="Center"
+                           IsHitTestVisible="False" />
+                    <TextBlock Name="AppleSignInButtonText" Text="{DynamicResource Ui.Account.AppleSignIn}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <TextBlock Name="AppleSignInHint" Text="{DynamicResource Ui.Account.AppleSignInHint}" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
+              </StackPanel>
               <StackPanel Name="ResetPanel" Spacing="7" IsVisible="False">
                 <TextBlock Text="{DynamicResource Ui.Account.EmailCode}" FontSize="13" />
                 <TextBox Name="ResetCodeBox" MaxLength="8" Width="180" HorizontalAlignment="Left"
@@ -366,16 +523,95 @@
             </StackPanel>
           </Border>
         </StackPanel>
-        <StackPanel Name="MembershipPanel" IsVisible="False" Spacing="0">
-          <ProgressBar Name="MembershipLoadingBar" Height="2" IsIndeterminate="True" IsVisible="False"
-                       Foreground="{DynamicResource InkBrush}" Background="Transparent" />
-          <Border Name="ExpiryNoticeBorder" Classes="accountNoticeBanner" Margin="8,0,8,12" IsVisible="False">
-            <Grid ColumnDefinitions="20,*" ColumnSpacing="12">
-              <Path Classes="accountIcon" Data="{StaticResource AccountClockGeometry}" VerticalAlignment="Top"
-                    Stroke="{DynamicResource WarningBrush}" Margin="0,2,0,0" />
-              <TextBlock Name="ExpiryNoticeText" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+        <Border Name="ExpiryNoticeBorder" Classes="accountNoticeBanner" Margin="8,0,8,12" IsVisible="False">
+          <Grid ColumnDefinitions="20,*" ColumnSpacing="12">
+            <Path Classes="accountIcon" Data="{StaticResource AccountClockGeometry}" VerticalAlignment="Top"
+                  Stroke="{DynamicResource WarningBrush}" Margin="0,2,0,0" />
+            <TextBlock Name="ExpiryNoticeText" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+          </Grid>
+        </Border>
+        <Border Name="OfficialCloudStorageCard" Classes="accountSection" IsVisible="False">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="accountGroupHeading" Text="{DynamicResource Ui.Account.OfficialCloudStorage}" />
+            <StackPanel Name="OfficialCloudQuotaPanel" Spacing="0" Margin="8,0" IsVisible="False">
+              <Grid Name="OfficialCloudQuotaContentGrid" ColumnDefinitions="*,Auto,300" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="24" RowSpacing="0">
+                <StackPanel Name="OfficialCloudStorageColumn" Grid.Row="0" Grid.Column="0" Spacing="10" VerticalAlignment="Center">
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left">
+                      <TextBlock Text="{DynamicResource Ui.Account.CloudUsed}" Classes="accountMuted" />
+                      <TextBlock Name="OfficialCloudUsedText" Classes="cloudQuotaMetric" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2" HorizontalAlignment="Right">
+                      <TextBlock Text="{DynamicResource Ui.Account.CloudRemaining}" Classes="accountMuted" HorizontalAlignment="Right" />
+                      <TextBlock Name="OfficialCloudRemainingText" Classes="cloudQuotaMetric" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Right" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Grid>
+                  <Border Name="OfficialCloudQuotaTrack" Classes="cloudQuotaTrack" Height="4" CornerRadius="0" ClipToBounds="True">
+                    <Grid Name="OfficialCloudQuotaBarGrid" ColumnDefinitions="0*,0*,1*">
+                      <Border Name="OfficialCloudUsedBar" Classes="cloudQuotaUsedBar" Grid.Column="0" CornerRadius="0" IsVisible="False" />
+                      <Border Name="OfficialCloudReservedBar" Classes="cloudQuotaReservedBar" Grid.Column="1" CornerRadius="0" IsVisible="False" />
+                    </Grid>
+                  </Border>
+                </StackPanel>
+                <Border Name="OfficialCloudQuotaDivider" Grid.Row="0" Grid.Column="1" Width="1"
+                        Background="{DynamicResource HairlineBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
+                <StackPanel Name="OfficialCloudUsageColumn" Grid.Row="0" Grid.Column="2" Spacing="7" VerticalAlignment="Center">
+                  <StackPanel Name="OfficialCloudUsagePanel" Spacing="7" IsVisible="False">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <TextBlock Name="OfficialCloudDownloadLabel" FontSize="13" TextWrapping="Wrap"
+                                 Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center">
+                        <TextBlock.Styles>
+                          <Style Selector="TextBlock">
+                            <Setter Property="Text" Value="{DynamicResource Ui.Account.CloudDownloadTraffic}" />
+                          </Style>
+                          <Style Selector="TextBlock.measuredOnly">
+                            <Setter Property="Text" Value="{DynamicResource Ui.Account.CloudMeasuredDownloadTraffic}" />
+                          </Style>
+                        </TextBlock.Styles>
+                      </TextBlock>
+                      <TextBlock Name="OfficialCloudDownloadBytesText" Grid.Column="1" FontSize="13" FontWeight="Medium"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <TextBlock Text="{DynamicResource Ui.Account.CloudRequestCount}" FontSize="13"
+                                 Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                      <TextBlock Name="OfficialCloudTotalRequestsText" Grid.Column="1" FontSize="13" FontWeight="Medium"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock Name="OfficialCloudUsagePeriodText" Classes="accountMuted" />
+                  </StackPanel>
+                  <TextBlock Name="OfficialCloudUsageUnavailableText"
+                             Text="{DynamicResource Ui.Account.CloudUsageUnavailable}"
+                             Classes="accountMuted" IsVisible="False" />
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+            <StackPanel Name="OfficialCloudRetentionPanel" Spacing="6" Margin="8,0" IsVisible="False">
+              <Grid Name="OfficialCloudRetainedUsedRow" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{DynamicResource Ui.Account.CloudUsedSpace}" FontSize="13"
+                           Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" />
+                <TextBlock Name="OfficialCloudRetainedUsedText" Grid.Column="1" FontSize="14" FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Name="OfficialCloudRetentionText" FontSize="13" TextWrapping="Wrap" />
+              <TextBlock Name="OfficialCloudRetentionDeadlineText" Classes="accountMuted" IsVisible="False" />
+            </StackPanel>
+            <Grid Name="OfficialCloudStateRow" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="8,0" IsVisible="False">
+              <TextBlock Name="OfficialCloudStateText" Classes="accountMuted" VerticalAlignment="Center" />
+              <Button Name="OfficialCloudRetryButton" Grid.Column="1" Content="{DynamicResource Ui.Account.Retry}"
+                      Classes="accountInlineRetry" VerticalAlignment="Center" IsVisible="False"
+                      Click="OnOfficialCloudRetryClick" AutomationProperties.Name="{DynamicResource Ui.Account.Retry}" />
             </Grid>
-          </Border>
+            <TextBlock Name="OfficialCloudBetaStatusText" Margin="8,0" Classes="accountMuted" IsVisible="False" />
+            <StackPanel Name="OfficialCloudActionsPanel" Orientation="Horizontal" Spacing="8" Margin="8,4,8,0" IsVisible="False">
+              <Button Name="OfficialCloudBetaTrialButton" Classes="accountInlineRetry" IsVisible="False"
+                      Click="OnBetaTrialClaimClick" />
+              <Button Name="OfficialCloudBetaExportButton" Classes="accountInlineRetry" IsVisible="False"
+                      Click="OnBetaCloudExportClick" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <StackPanel Name="MembershipPanel" IsVisible="False" Spacing="0">
           <Border Name="DevicesCard" Classes="accountSection expanderSection">
             <Grid>
               <TextBlock Name="DevicesTitleText" Text="{DynamicResource Ui.Account.SignedInDevices}" IsVisible="False" />
@@ -422,9 +658,15 @@
                   <StackPanel Name="ProfileEmailFieldPanel" Grid.Row="0" Grid.Column="1" Spacing="6">
                     <TextBlock Text="{DynamicResource Ui.Account.Email}" FontSize="13" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                      <TextBox Name="ProfileEmailBox" IsReadOnly="True" PlaceholderText="{DynamicResource Ui.Account.NoEmail}"
-                               TextInputOptions.IsSensitive="True" Background="{DynamicResource SoftHoverBrush}"
-                               Foreground="{DynamicResource MutedInkBrush}" />
+                      <Border Name="ProfileEmailDisplay" MinHeight="38" VerticalAlignment="Center">
+                        <Grid VerticalAlignment="Center">
+                          <TextBlock Name="ProfileEmailText" FontSize="14" Foreground="{DynamicResource MutedInkBrush}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsVisible="False" />
+                          <TextBlock Name="ProfileEmailPlaceholderText" Text="{DynamicResource Ui.Account.NoEmail}"
+                                     FontSize="14" Foreground="{DynamicResource MutedInkBrush}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </Grid>
+                      </Border>
                       <Button Name="SendEmailCodeButton" Grid.Column="1" Content="{DynamicResource Ui.Account.SendEmailCode}"
                               Classes="accountInlineRetry" VerticalAlignment="Center" Click="OnSendEmailCodeClick" IsVisible="False"
                               AutomationProperties.Name="{DynamicResource Ui.Account.SendEmailCode}" />
@@ -440,10 +682,12 @@
                   </StackPanel>
                 </Grid>
                 <Grid Name="ProfileSubmitGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="10">
-                  <StackPanel Spacing="6">
+                  <StackPanel Name="ProfilePasswordPanel" Spacing="6">
                     <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
                     <TextBox Name="ProfilePasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
                   </StackPanel>
+                  <TextBlock Name="ProfileNoPasswordHintText" Grid.Row="0" Grid.Column="0" Classes="accountMuted"
+                             TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="False" />
                   <Button Name="ProfileSaveButton" Grid.Row="0" Grid.Column="1" Content="{DynamicResource Ui.Account.SaveProfile}"
                           Classes="settingsActionSave" HorizontalAlignment="Left" VerticalAlignment="Bottom" Click="OnProfileSaveClick" />
                 </Grid>
@@ -452,22 +696,45 @@
             <Expander Name="PasswordExpander" Classes="settingsExpander accountExpander compactHeader"
                       Header="{DynamicResource Ui.Account.ChangePassword}" IsExpanded="False">
               <StackPanel Spacing="10" Margin="0,4,0,0">
-                <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
-                <TextBox Name="CurrentPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
+                <StackPanel Name="CurrentPasswordPanel" Spacing="6">
+                  <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
+                  <TextBox Name="CurrentPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
+                </StackPanel>
                 <Grid Name="PasswordFieldsGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="10">
                   <StackPanel Spacing="6"><TextBlock Text="{DynamicResource Ui.Account.NewPassword}" FontSize="13" /><TextBox Name="NewPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" /></StackPanel>
                   <StackPanel Name="ConfirmNewPasswordFieldPanel" Grid.Row="0" Grid.Column="1" Spacing="6"><TextBlock Text="{DynamicResource Ui.Account.ConfirmNewPassword}" FontSize="13" /><TextBox Name="ConfirmNewPasswordBox" PasswordChar="•" MaxLength="128" TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" /></StackPanel>
                 </Grid>
-                <TextBlock Text="{DynamicResource Ui.Account.PasswordChangeHint}" Classes="accountMuted" />
+                <TextBlock Name="PasswordChangeHintText" Text="{DynamicResource Ui.Account.PasswordChangeHint}" Classes="accountMuted" />
                 <Button Name="PasswordSaveButton" Content="{DynamicResource Ui.Account.ChangePassword}" Classes="settingsActionSave" HorizontalAlignment="Left" Click="OnPasswordSaveClick" />
               </StackPanel>
             </Expander>
+            <Border Name="AppleLinkBorder" Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4" IsVisible="False">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Name="AppleLinkTitleText" Text="{DynamicResource Ui.Account.AppleId}" FontSize="14" FontWeight="Medium" />
+                    <TextBlock Name="AppleLinkStatusText" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Name="AppleBindButton" Content="{DynamicResource Ui.Account.BindApple}" Classes="settingsActionSave"
+                            Click="OnAppleBindClick" IsVisible="False" />
+                    <Button Name="AppleUnbindButton" Content="{DynamicResource Ui.Account.UnbindApple}" Classes="settingsActionCancel"
+                            Click="OnAppleUnbindClick" IsVisible="False" />
+                  </StackPanel>
+                </Grid>
+                <StackPanel Name="AppleLinkPasswordPanel" Spacing="6" IsVisible="False" MaxWidth="320" HorizontalAlignment="Left">
+                  <TextBlock Text="{DynamicResource Ui.Account.CurrentPassword}" FontSize="13" />
+                  <TextBox Name="AppleLinkPasswordBox" PasswordChar="•" MaxLength="128"
+                           TextInputOptions.ContentType="Password" TextInputOptions.IsSensitive="True" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
             <Border Classes="accountSection" Margin="0,10,0,0" Padding="8,14,8,4">
               <Grid Name="CloseAccountRow">
                 <Button Name="CloseAccountButton" Content="{DynamicResource Ui.Account.CloseAccount}"
-                        ToolTip.Tip="{DynamicResource Ui.Account.CloseAccountSummary}"
-                        ToolTip.Placement="TopEdgeAlignedRight"
-                        ToolTip.VerticalOffset="-6"
+                      ToolTip.Tip="{DynamicResource Ui.Account.CloseAccountSummary}"
+                      ToolTip.Placement="TopEdgeAlignedRight"
+                      ToolTip.VerticalOffset="-6"
                         Classes="destructive" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCloseAccountClick" />
               </Grid>
             </Border>

@@ -26,6 +26,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         || Math.Abs(settings.LineHeight - _settings.LineHeight) > 0.001
         || Math.Abs(settings.MaxWidth - _settings.MaxWidth) > 0.001
         || settings.VerticalWriting != _settings.VerticalWriting
+        || settings.TypographyMode != _settings.TypographyMode
         || settings.ParagraphIndent != _settings.ParagraphIndent
         || Math.Abs(settings.ParagraphSpacing - _settings.ParagraphSpacing) > 0.001
         || settings.ParagraphSpacingMatchesLineHeight != _settings.ParagraphSpacingMatchesLineHeight
@@ -42,6 +43,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         || settings.TwoPageMode != _settings.TwoPageMode
         || settings.MangaMode != _settings.MangaMode
         || settings.MangaAutoCrop != _settings.MangaAutoCrop
+        || settings.MangaRightToLeft != _settings.MangaRightToLeft
+        || settings.MangaCoverAlone != _settings.MangaCoverAlone
+        || settings.MangaSmartSpread != _settings.MangaSmartSpread
+        || settings.MangaSpreadOffset != _settings.MangaSpreadOffset
+        || settings.MangaImageGap != _settings.MangaImageGap
         || Math.Abs(settings.BodyPadding - _settings.BodyPadding) > 0.001
         || settings.BodyBottomPadding != _settings.BodyBottomPadding;
 
@@ -128,8 +134,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         var (paginatedChapter, paginatedWork) = TakePaginatedChapter(paginatedIdentity,
             allowPartialCompose, composeTextOffset, readingAnchor);
         var companionChapterPath = _spreadCompanionChapterPath;
-        var scrollNextChapterPath = _scrollNextChapterPath;
-        var isSpread = IsSpread;
+        var scrollNextChapterPaths = _scrollNextChapterPaths.Length > 0
+            ? _scrollNextChapterPaths
+            : string.IsNullOrWhiteSpace(_scrollNextChapterPath) ? Array.Empty<string>() : [_scrollNextChapterPath];
+        var reusablePreviews = SnapshotContinuousPreviews(outgoingChapter);
+        var spreadDocument = _spreadDocument;
         _ = Dispatcher.UIThread.InvokeAsync(async () =>
         {
             TypesetEngine? navigationEngine = null;
@@ -159,20 +168,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                         PaginatedComposeStarting?.Invoke(chapterPath, !stopAfter.HasValue, navigationToken);
                     var layout = paginatedChapter?.Layout ?? cachedChapter?.Layout ?? navigationEngine.Compose(content, options, navigationToken,
                         anchorPageStart ? readingAnchor?.TextOffset : null, stopAfter);
-                    var companionLayout = ComposeSpreadCompanion(
-                        isSpread,
-                        companionChapterPath,
-                        options,
-                        layout,
-                        navigationEngine,
-                        navigationToken);
-                    var scrollNextLayout = outgoingChapter?.Matches(scrollNextChapterPath ?? "", settings, width, height) == true
-                        ? outgoingChapter
-                        : ComposeScrollNextChapter(scrollNextChapterPath, options, settings,
-                            navigationEngine, navigationToken);
+                    var spread = MangaSpreadPlan.Create(spreadDocument, companionChapterPath, settings,
+                        content, layout, navigationEngine, navigationToken);
+                    var scrollNext = ComposeScrollNextChapters(scrollNextChapterPaths, options, settings,
+                        navigationEngine, navigationToken, reusablePreviews);
                     var paginatedWeight = paginatedIdentity is null ? 0
                         : paginatedChapter?.Weight ?? EstimatePaginatedWeight(content, layout);
-                    return (content, options, layout, companionLayout, scrollNextLayout, paginatedWeight);
+                    return (content, options, layout, spread, scrollNext, paginatedWeight);
                 }, navigationToken);
 
                 navigationToken.ThrowIfCancellationRequested();
@@ -187,13 +189,13 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
                 double? resolvedCarryDown = null;
                 double? resolvedCarryUp = null;
-                if (handoffDown && IsContinuousProseScroll)
+                if (handoffDown && UsesContinuousChapterScroll)
                 {
                     // Include every signed finger/inertia delta while loading,
                     // including direction reversals and motion beyond the runway.
                     resolvedCarryDown = (handoffScrollOffset ?? 0.0) + _activeHandoffScrollDelta;
                 }
-                else if (handoffFromNextDelta.HasValue && IsContinuousProseScroll)
+                else if (handoffFromNextDelta.HasValue && UsesContinuousChapterScroll)
                 {
                     resolvedCarryUp = handoffFromNextDelta.Value - _activeHandoffScrollDelta;
                 }
@@ -220,13 +222,32 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 _loadedFootnoteFragment = string.IsNullOrWhiteSpace(fragment) ? null : NormalizeFragment(fragment);
                 _options = composed.options;
                 _layout = composed.layout;
-                _spreadCompanionLayout = composed.companionLayout;
-                _scrollNextChapterPreview = composed.scrollNextLayout;
-                _scrollNextChapterLayout = composed.scrollNextLayout?.Layout;
-                _scrollNextChapterLayoutPath = composed.scrollNextLayout?.Path;
-                _scrollPreviousChapterPreview = handoffDown
-                    && outgoingChapter?.Matches(_scrollPreviousChapterPath ?? "", settings, width, height) == true
-                    ? outgoingChapter : null;
+                _spread = composed.spread;
+                ApplyMangaSpreadNeighbors();
+                _scrollNextChapterPreview = composed.scrollNext.First;
+                _scrollNextChapterLayout = composed.scrollNext.First?.Layout;
+                _scrollNextChapterLayoutPath = composed.scrollNext.First?.Path;
+                _scrollTrailingChapterPreviews = composed.scrollNext.Trailing;
+                if (handoffDown && outgoingChapter?.Matches(_scrollPreviousChapterPath ?? "", settings, width, height) == true)
+                {
+                    _scrollPreviousChapterPreview = outgoingChapter;
+                    var leading = new List<ContinuousChapterPreview>();
+                    for (var i = 1; i < _scrollPreviousChapterPaths.Length; i++)
+                    {
+                        if (FindMatchingContinuousPreview(reusablePreviews, _scrollPreviousChapterPaths[i],
+                                settings, width, height, requireComplete: true) is { } prevLead)
+                            leading.Add(prevLead);
+                        else
+                            break;
+                    }
+                    _scrollLeadingChapterPreviews = leading;
+                }
+                else
+                {
+                    _scrollPreviousChapterPreview = null;
+                    _scrollLeadingChapterPreviews = [];
+                }
+                ++_continuousRunwayVersion;
                 _installedLayoutSettings = settings;
                 _loadedPaginatedSource = paginatedIdentity;
                 RememberInstalledPaginatedChapter(paginatedIdentity, composed.paginatedWeight);
@@ -240,7 +261,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 {
                     InstallContinuousScrollOffset(carryDown);
                 }
-                else if (resolvedCarryUp is { } carryUp && IsContinuousProseScroll)
+                else if (resolvedCarryUp is { } carryUp && UsesContinuousChapterScroll)
                 {
                     var targetOffset = ContinuousNextChapterStartY - carryUp;
                     InstallContinuousScrollOffset(targetOffset);
@@ -250,7 +271,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     _scrollOffset = 0;
                 }
                 _lastPrefetchedSlice = -1;
-                ResetMangaZoom();
+                RestoreMangaZoom();
                 var (currentWidth, currentHeight) = ResolveComposeViewportSize();
                 if (Math.Abs(width - currentWidth) > 0.01
                     || Math.Abs(height - currentHeight) > 0.01)
@@ -268,6 +289,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 if (_disposed || version != Volatile.Read(ref _navigationVersion)) return;
                 ApplyPendingPosition();
                 PrefetchVisibleImages();
+                if (_settings.MangaMode)
+                {
+                    await PrepareMangaFrameAsync(navigationToken);
+                    if (_disposed || version != Volatile.Read(ref _navigationVersion)) return;
+                }
                 InvalidateVisual();
                 EmitScroll();
                 NavigationCompleted?.Invoke(this, new ReaderNavigationCompletedEventArgs(navigationSource, true));
@@ -324,66 +350,133 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
     }
 
+    private static readonly object SharedFontLibraryPoolGate = new();
+    private static readonly Stack<TypesetFontLibrary> SharedFontLibraryPool = new();
+    private const int MaxPooledFontLibraries = 2;
+
+    /// <summary>
+    /// Pre-creates one warm font library in the idle pool so the first book
+    /// opened in a session avoids cold typeface/HarfBuzz table loading.
+    /// </summary>
+    public static void WarmSharedFontLibrary()
+    {
+        lock (SharedFontLibraryPoolGate)
+        {
+            if (SharedFontLibraryPool.Count > 0) return;
+        }
+        try
+        {
+            var created = CreateFontLibrary();
+            ReturnFontLibrary(created);
+        }
+        catch
+        {
+            // Warmup is optional; opening a book still reports missing bundled fonts.
+        }
+    }
+
+    private static TypesetFontLibrary AcquireFontLibrary()
+    {
+        lock (SharedFontLibraryPoolGate)
+        {
+            if (SharedFontLibraryPool.Count > 0)
+                return SharedFontLibraryPool.Pop();
+        }
+        return CreateFontLibrary();
+    }
+
+    private static void ReturnFontLibrary(TypesetFontLibrary fonts)
+    {
+        try
+        {
+            var bundled = GetBundledFontPath();
+            fonts.SetRetainedFontPaths([]);
+            fonts.TrySetLatinFont(null);
+            fonts.TrySetMainFont(bundled);
+            fonts.ReleaseSystemFontsExcept(bundled);
+        }
+        catch
+        {
+            fonts.Dispose();
+            return;
+        }
+
+        lock (SharedFontLibraryPoolGate)
+        {
+            if (SharedFontLibraryPool.Count < MaxPooledFontLibraries)
+            {
+                SharedFontLibraryPool.Push(fonts);
+                return;
+            }
+        }
+        fonts.Dispose();
+    }
+
     internal TypesetFontLibrary FontLibrary
     {
         get
         {
             lock (_fontLibraryGate)
             {
-                return _fontLibrary ??= CreateFontLibrary();
+                return _fontLibrary ??= AcquireFontLibrary();
             }
         }
     }
 
-    private static ChapterLayout? ComposeSpreadCompanion(
-        bool isSpread,
-        string? companionPath,
-        TypesetLayoutOptions options,
-        ChapterLayout primaryLayout,
-        TypesetEngine engine,
-        CancellationToken cancellationToken)
-    {
-        if (!isSpread
-            || !options.MangaMode
-            || primaryLayout.Pages.Count != 1
-            || string.IsNullOrWhiteSpace(companionPath)
-            || !File.Exists(companionPath))
-        {
-            return null;
-        }
-
-        var content = NativeReaderChapterContentCache.Shared.Load(companionPath, options.ParagraphIndent, null, cancellationToken);
-        return engine.Compose(content, options, cancellationToken);
-    }
-
-    private static ContinuousChapterPreview? ComposeScrollNextChapter(
-        string? nextChapterPath,
+    private (ContinuousChapterPreview? First, List<ContinuousChapterPreview> Trailing) ComposeScrollNextChapters(
+        IReadOnlyList<string> nextChapterPaths,
         TypesetLayoutOptions options,
         ReaderLayoutSettings settings,
         TypesetEngine engine,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<ContinuousChapterPreview>? existingPreviews = null)
     {
-        if (!options.ContinuousScroll
-            || string.IsNullOrWhiteSpace(nextChapterPath)
-            || !File.Exists(nextChapterPath))
+        if (!(options.ContinuousScroll || (SeamlessWebtoonChapters && options.SeamlessImageScroll))
+            || nextChapterPaths.Count == 0)
         {
-            return null;
+            return (null, []);
         }
 
-        try
+        ContinuousChapterPreview? ComposeOne(string path)
         {
-            var content = NativeReaderChapterContentCache.Shared.Load(nextChapterPath, options.ParagraphIndent, null, cancellationToken);
-            return new ContinuousChapterPreview(nextChapterPath, content,
-                engine.Compose(content, options, cancellationToken, stopAfterTextOffset: 6000), settings);
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+            if (FindMatchingContinuousPreview(existingPreviews, path, settings,
+                    options.ViewportWidth, options.ViewportHeight, requireComplete: false) is { } reused)
+            {
+                return reused;
+            }
+            try
+            {
+                var content = NativeReaderChapterContentCache.Shared.Load(path, options.ParagraphIndent, null, cancellationToken);
+                var stopAfter = options.SeamlessImageScroll ? (int?)null : 6000;
+                return new ContinuousChapterPreview(path, content,
+                    engine.Compose(content, options, cancellationToken, stopAfterTextOffset: stopAfter), settings);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return null;
+            }
         }
-        catch (OperationCanceledException)
+
+        var first = ComposeOne(nextChapterPaths[0]);
+        if (first is null) return (null, []);
+        var trailing = new List<ContinuousChapterPreview>();
+        var cumulativeHeight = MeasureContinuousContentHeight(first.Layout, options.ViewportHeight);
+        var targetHeight = options.ViewportHeight * 2.0;
+        for (var index = 1; index < nextChapterPaths.Count && cumulativeHeight < targetHeight; index++)
         {
-            throw;
+            cancellationToken.ThrowIfCancellationRequested();
+            var next = ComposeOne(nextChapterPaths[index]);
+            if (next is null) break;
+            trailing.Add(next);
+            cumulativeHeight += (options.MangaMode ? options.MangaImageGap : 52.0)
+                + MeasureContinuousContentHeight(next.Layout, options.ViewportHeight);
         }
-        catch
-        {
-            return null;
-        }
+        return (first, trailing);
     }
 
     private ChapterLayout Compose(
@@ -405,8 +498,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     /// <summary>
     /// Faces bundled next to the reading font for glyphs the CJK face does not
-    /// cover. iOS cannot read the system font directory, so these are the only
-    /// fallbacks available on device.
+    /// cover. Try these before asking the platform to match missing glyphs.
     /// </summary>
     private static readonly string[] BundledFallbackFontFileNames =
     [
@@ -585,7 +677,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             }
         }
 
-        return new TypesetFontLibrary(main, fonts);
+        return new TypesetFontLibrary(main, fonts, enableSystemFallback: true);
     }
 
     private void SelectReaderMainFont(string? family)
@@ -698,11 +790,14 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             WritingMode = vertical ? TypesetWritingMode.VerticalRl : TypesetWritingMode.HorizontalTb,
             BaseFontSize = 16f * (float)settings.FontScale,
             LineHeight = (float)settings.LineHeight,
+            TypographyMode = settings.TypographyMode,
             ParagraphIndent = settings.ParagraphIndent,
             ParagraphSpacingEm = (float)settings.ParagraphSpacing,
             ParagraphSpacingMatchesLineHeight = settings.ParagraphSpacingMatchesLineHeight,
             OverridePublisherLineHeight = settings.OverridePublisherLineHeight,
             OverridePublisherParagraphSpacing = settings.OverridePublisherParagraphSpacing,
+            CompactQuoteSpacing = OperatingSystem.IsIOS() && !mangaMode && !vertical
+                && settings.TypographyMode == ReaderTypographyMode.Smart,
             NaturalLatinTypography = settings.NaturalLatinTypography,
             HyphenateEnglish = settings.HyphenateEnglish,
             AvoidWidowsAndOrphans = settings.AvoidWidowsAndOrphans,
@@ -710,6 +805,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             CjkLatinSpacing = settings.CjkLatinSpacing,
             MangaMode = mangaMode,
             MangaAutoCrop = mangaMode && settings.MangaAutoCrop,
+            MangaImageGap = mangaMode && settings.FlowMode == 0 ? Math.Clamp(settings.MangaImageGap, 0, 40) : 0,
             SeamlessImageScroll = mangaMode && settings.FlowMode == 0,
             ContinuousScroll = continuousScroll,
             ViewportWidth = (float)width,

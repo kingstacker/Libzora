@@ -2,20 +2,47 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="using:Libzora.Mobile.Controls"
              x:Class="Libzora.Mobile.Views.Sheets.SpeechSettingsSheet">
-  <StackPanel Margin="20,4,20,24" Spacing="12">
-    <TextBlock Classes="label" Text="系统语音" />
-    <ComboBox Name="VoiceBox" HorizontalAlignment="Stretch" PlaceholderText="正在获取系统语音…" />
-    <TextBlock Name="VoiceHint" Classes="muted" FontSize="12" TextWrapping="Wrap"
-               Text="语音由设备提供，可以在系统设置中下载更多语音。" />
-    <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
-      <TextBlock Classes="label" Text="语速" />
-      <TextBlock Grid.Column="1" Name="SpeedText" Classes="muted" />
-    </Grid>
-    <c:NativeSliderGroup>
-      <Slider Name="SpeedSlider" Minimum="0.5" Maximum="2" TickFrequency="0.1"
-              IsSnapToTickEnabled="True" ValueChanged="OnSpeedChanged" />
-    </c:NativeSliderGroup>
-    <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="保存后，下次开始朗读时生效。" />
-    <Button Name="SaveButton" Classes="primary" Content="保存" Click="OnSaveClick" Margin="0,8,0,0" />
-  </StackPanel>
+  <ScrollViewer MaxHeight="620">
+    <StackPanel Margin="20,4,20,24" Spacing="12">
+      <StackPanel Name="ProviderPanel" Spacing="8" IsVisible="False">
+        <TextBlock Classes="label" Text="朗读引擎" />
+        <ComboBox Name="ProviderBox" HorizontalAlignment="Stretch" SelectedIndex="0" AutomationProperties.Name="朗读引擎"
+                  SelectionChanged="OnConfigurationChanged">
+          <ComboBoxItem Content="系统语音" />
+          <ComboBoxItem Content="Fish Audio" />
+        </ComboBox>
+      </StackPanel>
+      <StackPanel Name="FishPanel" Spacing="8" IsVisible="False">
+        <TextBlock Classes="label" Text="Fish Audio 模型" />
+        <ComboBox Name="FishModelBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Fish Audio 模型"
+                  SelectionChanged="OnConfigurationChanged" />
+        <TextBlock Name="FishModelHint" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                   Text="模型可用性与费用取决于 Fish Audio 账号；无法使用时不会自动切换。" />
+        <TextBlock Classes="label" Text="语音" />
+        <ComboBox Name="FishVoiceBox" HorizontalAlignment="Stretch" AutomationProperties.Name="语音" />
+        <TextBlock Text="Fish Audio API Key" />
+        <TextBox Name="ApiKeyBox" PasswordChar="●" AutomationProperties.Name="Fish Audio API Key" />
+        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                   Text="朗读文本会发送到 Fish Audio 云端合成。" />
+      </StackPanel>
+      <StackPanel Name="SystemPanel" Spacing="8">
+        <TextBlock Classes="label" Text="系统语音" />
+        <ComboBox Name="VoiceBox" HorizontalAlignment="Stretch" PlaceholderText="正在获取系统语音…" AutomationProperties.Name="系统语音" />
+        <TextBlock Name="VoiceHint" Classes="muted" FontSize="12" TextWrapping="Wrap"
+                   Text="语音由设备提供，可以在系统设置中下载更多语音。" />
+      </StackPanel>
+      <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+        <TextBlock Classes="label" Text="语速" />
+        <TextBlock Grid.Column="1" Name="SpeedText" Classes="muted" />
+      </Grid>
+      <c:NativeSliderGroup>
+        <Slider Name="SpeedSlider" Minimum="0.5" Maximum="2" TickFrequency="0.1"
+                IsSnapToTickEnabled="True" ValueChanged="OnSpeedChanged" />
+      </c:NativeSliderGroup>
+      <Button Name="PreviewButton" Content="试听声音" Click="OnPreviewClick" IsVisible="False" />
+      <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="保存后，下次开始朗读时生效。" />
+      <Button Name="SaveButton" Classes="primary" Content="保存" Click="OnSaveClick" Margin="0,8,0,0" />
+    </StackPanel>
+  </ScrollViewer>
 </UserControl>

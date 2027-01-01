@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#626055" opacity=".31"/>
+    </pattern>
+  </defs>
+  <path d="M0 0H640V360H0z" fill="#f2f1ec"/>
+  <path d="M25 26H615V333H25z" fill="url(#grid)"/>
+  <path d="M164 75h204a14 14 0 0 1 14 14v193a14 14 0 0 1-14 14H164a14 14 0 0 1-14-14V89a14 14 0 0 1 14-14z" fill="#c9c4b5" stroke="#898375"/>
+  <path d="M157 64h193a14 14 0 0 1 14 14v193a14 14 0 0 1-14 14H157a14 14 0 0 1-14-14V78a14 14 0 0 1 14-14z" fill="#fdfbf3" stroke="#38352c" stroke-width="1.7"/>
+  <path d="M172 111h95m-95 31h145m-145 20h124m-124 46h138m-138 21h120m-120 21h145" stroke="#98917e" stroke-width="2" stroke-linecap="round"/>
+  <rect x="168" y="174" width="126" height="20" rx="4" fill="#d9d2b9"/>
+  <path d="M173 184h116" stroke="#605844" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M295 182q49 0 79-34" fill="none" stroke="#8c8778" stroke-dasharray="2 6" stroke-width="1.7"/>
+  <path d="M390 119h112a13 13 0 0 1 13 13v55a13 13 0 0 1-13 13h-76l-42 24 4-24h-2a13 13 0 0 1-13-13v-55a13 13 0 0 1 13-13z" fill="#2b2922"/>
+  <path d="M403 147h83m-83 16h62m-62 16h42" stroke="#ddd6c4" stroke-width="2" stroke-linecap="round"/>
+  <path d="M464 67q3 17 19 19-16 3-19 19-2-16-19-19 17-2 19-19zM535 106q2 10 12 12-10 2-12 12-2-10-12-12 10-2 12-12z" fill="#7d7664"/>
+</svg>

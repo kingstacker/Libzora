@@ -10,16 +10,17 @@
 
   <ItemGroup>
     <Compile Include="..\Libzora.App\ReaderTransitionPlayer.cs" Link="ReaderTransitionPlayer.cs" />
+    <Compile Include="..\Libzora.App\AccountCaptchaPresenter.cs" Link="AccountCaptchaPresenter.cs" />
     <EmbeddedResource Include="..\Libzora.App\Resources\Strings.zh-CN.axaml" LogicalName="Libzora.Mobile.Localization.Shared.zh-CN.axaml" WithCulture="false" />
     <EmbeddedResource Include="..\Libzora.App\Resources\Strings.en-US.axaml" LogicalName="Libzora.Mobile.Localization.Shared.en-US.axaml" WithCulture="false" />
     <EmbeddedResource Include="Localization\*.json" LogicalName="Libzora.Mobile.Localization.%(Filename)%(Extension)" WithCulture="false" />
-    <AvaloniaResource Include="..\Libzora.App\Assets\Fonts\KingHwaOldSong-v3.0.ttf" Link="Assets\Fonts\KingHwaOldSong-v3.0.ttf" />
     <ProjectReference Include="..\Libzora.Core\Libzora.Core.csproj" />
     <ProjectReference Include="..\Libzora.Application\Libzora.Application.csproj" />
     <ProjectReference Include="..\Libzora.Infrastructure\Libzora.Infrastructure.csproj" />
     <ProjectReference Include="..\Libzora.Layout\Libzora.Layout.csproj" />
     <ProjectReference Include="..\Libzora.Reader\Libzora.Reader.csproj" />
     <PackageReference Include="Avalonia" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.0" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>

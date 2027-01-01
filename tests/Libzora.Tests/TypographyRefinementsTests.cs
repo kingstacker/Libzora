@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Libzora.Tests;
 
-public sealed class TypographyRefinementsTests : IDisposable
+public sealed partial class TypographyRefinementsTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "libzora-typo-" + Guid.NewGuid().ToString("N"));
     private readonly string _fontPath;

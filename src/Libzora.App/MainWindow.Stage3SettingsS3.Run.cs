@@ -11,6 +11,8 @@ namespace Libzora;
 /// </summary>
 public partial class MainWindow
 {
+    private long _promptedCloudRestoreEpoch;
+
     private async Task<bool> RunS3SyncAsync(bool silent, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -50,15 +52,23 @@ public partial class MainWindow
             }
             return false;
         }
-        if (_readerDocument is not null || _readerIsPdf || _bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+        if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
         {
             if (!silent) SetS3SyncStatus(() => T("请先返回书库，再执行同步。"), silent: false);
             return false;
         }
+        if (!silent && (_readerDocument is not null || _readerIsPdf))
+        {
+            SetS3SyncStatus(() => T("请先返回书库，再执行同步。"), silent: false);
+            return false;
+        }
 
-        var localChangeVersionAtStart = _localSyncChanges.CaptureVersion();
+        var scheduledFor = _s3SyncStoredSettings;
+        var localChangeVersionAtStart = _localSyncChanges.BeginPass();
         var succeeded = false;
         var refreshAfterFailure = false;
+        string? syncFinalLogMessage = null;
+        var syncFinalLogIsError = false;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token, cancellationToken);
         var token = cancellation.Token;
         // Claim the sync slot before the first await. Saving/loading settings
@@ -71,10 +81,37 @@ public partial class MainWindow
         if (!silent) _s3SyncCancelledByUser = false;
         _s3SyncCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         SetS3SyncControlsBusy(true);
+        long? cloudRestoreRequiredEpoch = null;
         try
         {
             if (_s3SettingsSaveTask is { IsCompleted: false } saving && !await saving) return false;
-            _s3SyncStoredSettings = await _s3SyncService.LoadSettingsAsync(token);
+            var current = await _s3SyncService.LoadSettingsAsync(token);
+            if (silent && (current.Suspended || !SyncScheduleTarget.Same(scheduledFor, current)
+                || !current.Settings.Enabled || !current.Settings.AutomaticSyncEnabled
+                || !_appSettings.NetworkEnabled)) return false;
+            if (!SyncScheduleTarget.Same(_s3SyncStoredSettings, current))
+            {
+                _localSyncChanges.SwitchTarget();
+                _lastS3SyncAt = null;
+                ClearS3SyncHistory();
+            }
+            _s3SyncStoredSettings = current;
+            if (!IsDesktopCloudSyncAllowed(current.Settings.Provider))
+            {
+                if (!silent) SetS3SyncStatus(() => AccountService.BetaSyncRequirement, silent: false);
+                return false;
+            }
+            if (silent) _localSyncChanges.AutomaticStarted(DateTimeOffset.UtcNow);
+            if (_s3SyncStoredSettings.Settings.Provider == SyncProvider.ICloud)
+            {
+                var readiness = await _s3SyncService.CheckProviderReadinessAsync(_s3SyncStoredSettings.Settings, token);
+                _iCloudReadiness = readiness;
+                if (!readiness.CanSync)
+                {
+                    if (!silent) SetS3SyncStatus(() => UiText.Localize(readiness.Message ?? readiness.Title), silent: false);
+                    return false;
+                }
+            }
 
             var settings = _s3SyncStoredSettings.Settings;
             if (!settings.HasChosenCustomProvider)
@@ -103,29 +140,85 @@ public partial class MainWindow
 
             UpdateS3SyncIndicator(S3SyncIndicatorState.Syncing);
             SetS3SyncStatus(() => T("正在同步到 {0}…", settings.ProviderName), silent);
-            var progress = new Progress<string>(message =>
-            {
-                if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
-                    return;
-
-                void ApplyProgressOnUiThread()
+            BeginS3SyncLiveTracking(settings.ProviderName);
+            Guid? earlyRefreshedReaderBookFileId = null;
+            var progress = new DesktopSyncProgress(
+                message =>
                 {
-                    if (ReferenceEquals(_s3SyncCancellation, cancellation) && !token.IsCancellationRequested)
-                        SetS3SyncStatus(() => UiText.Localize(message), silent);
-                }
+                    if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                        return;
 
-                // S3 progress can be reported by an SDK worker thread. Both
-                // localization (it resolves Avalonia resources) and the
-                // status controls must therefore run on the UI thread.
-                if (Dispatcher.UIThread.CheckAccess())
-                    ApplyProgressOnUiThread();
-                else
-                    Dispatcher.UIThread.Post(ApplyProgressOnUiThread);
-            });
+                    void ApplyProgressOnUiThread()
+                    {
+                        if (ReferenceEquals(_s3SyncCancellation, cancellation) && !token.IsCancellationRequested)
+                        {
+                            SetS3SyncStatus(() => UiText.Localize(message), silent);
+                            UpdateS3SyncLiveMessage(message);
+                        }
+                    }
+
+                    // S3 progress can be reported by an SDK worker thread. Both
+                    // localization (it resolves Avalonia resources) and the
+                    // status controls must therefore run on the UI thread.
+                    if (Dispatcher.UIThread.CheckAccess())
+                        ApplyProgressOnUiThread();
+                    else
+                        Dispatcher.UIThread.Post(ApplyProgressOnUiThread);
+                },
+                fileProgress =>
+                {
+                    if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                        return;
+                    void ApplyBookProgress()
+                    {
+                        if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                            return;
+                        UpdateS3SyncLiveFileProgress(fileProgress);
+                        ApplyBookSyncProgress(fileProgress);
+                    }
+                    if (Dispatcher.UIThread.CheckAccess())
+                        ApplyBookProgress();
+                    else
+                        Dispatcher.UIThread.Post(ApplyBookProgress);
+                },
+                remoteApplied =>
+                {
+                    if (!remoteApplied.Changed
+                        || !ReferenceEquals(_s3SyncCancellation, cancellation)
+                        || token.IsCancellationRequested)
+                        return;
+                    void ApplyEarlyReaderRefresh()
+                    {
+                        if (!ReferenceEquals(_s3SyncCancellation, cancellation) || token.IsCancellationRequested)
+                            return;
+                        if (_bookOpenInProgress > 0)
+                        {
+                            _pendingOpenReaderRefreshAfterS3Sync = true;
+                        }
+                        else if (ReaderRoot.IsVisible && _readerBookFile is { } openFile)
+                        {
+                            earlyRefreshedReaderBookFileId = openFile.Id;
+                            _ = RefreshOpenReaderAfterS3SyncAsync();
+                        }
+                    }
+                    if (Dispatcher.UIThread.CheckAccess())
+                        ApplyEarlyReaderRefresh();
+                    else
+                        Dispatcher.UIThread.Post(ApplyEarlyReaderRefresh);
+                });
             refreshAfterFailure = true;
+            var deferredProgressBookFileId = !UseDeltaReadingSync && !_s3SyncExitInProgress && ReaderRoot.IsVisible
+                ? _readerBookFile?.Id
+                : null;
             var result = await SyncDeletionCoordinator.RunAsync(
                 (options, syncToken) => _s3SyncService.SyncAsync(
-                    _s3SyncStoredSettings.DeviceId, settings, progress, syncToken, options),
+                    _s3SyncStoredSettings.DeviceId,
+                    settings,
+                    progress,
+                    syncToken,
+                    deferredProgressBookFileId is { } deferredId
+                        ? (options ?? new S3SyncOptions()) with { DeferredProgressBookFileId = deferredId }
+                        : options),
                 async (exception, syncToken) =>
                 {
                     _s3DeletionConfirmationPending = true;
@@ -146,27 +239,7 @@ public partial class MainWindow
                     return true;
                 }, token);
             if (result is null) return false;
-            _s3DeletionConfirmationPending = false;
-            _lastS3SyncAt = DateTimeOffset.UtcNow;
-            _lastS3SyncResult = result;
-
-            if (result.SettingsApplied > 0 || _s3RemoteSettingsChanged)
-                await RefreshSettingsAfterS3SyncAsync(token);
-
-            if (result.Changed)
-            {
-                await RefreshLibraryAfterS3SyncAsync(token);
-            }
-            else
-            {
-                // A local book can become synced without changing any SQLite
-                // rows. Refresh just the badges in that case.
-                await RefreshBookSyncStatusesAsync(token);
-            }
-            // Sync applies remote reading data directly to SQLite, so the
-            // ReaderDataService change event is not raised. Refresh the
-            // visible reader-facing views after every completed sync.
-            await RefreshS3AffectedViewsAsync();
+            await RefreshAfterS3SyncAsync(result, token, earlyRefreshedReaderBookFileId);
             refreshAfterFailure = false;
             var warningMessage = result.Warning;
             var isPartial = result.IsPartial;
@@ -185,6 +258,8 @@ public partial class MainWindow
                 return status;
             }
             SetS3SyncStatus(BuildStatus, silent);
+            syncFinalLogMessage = BuildStatus().Trim();
+            syncFinalLogIsError = isPartial;
             succeeded = !isPartial;
             if (succeeded)
                 _localSyncChanges.MarkSynced(localChangeVersionAtStart);
@@ -202,17 +277,35 @@ public partial class MainWindow
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             Func<string> statusFactory = () => T("云端同步已取消。");
+            syncFinalLogMessage = statusFactory();
             SetS3SyncStatus(statusFactory, silent);
             UpdateS3SyncIndicator(S3SyncIndicatorState.Warning, statusFactory);
         }
         catch (Exception exception)
         {
+            if (exception is CloudRestoreRequiredException restoreRequired)
+                cloudRestoreRequiredEpoch = restoreRequired.CloudEpoch;
+            if (exception is SyncRateLimitedException { RetryAfter: { } delay })
+                _localSyncChanges.Throttle(DateTimeOffset.UtcNow, delay);
+            else if (exception is AccountApiException { RetryAfterSeconds: int seconds })
+                _localSyncChanges.Throttle(DateTimeOffset.UtcNow, TimeSpan.FromSeconds(seconds));
             SoftwareLog.ErrorWithoutMessage("sync.run", exception, ("silent", silent));
             var errorMessage = exception.Message;
             Func<string> errorFactory = () => UiText.Localize(errorMessage);
+            syncFinalLogMessage = cloudRestoreRequiredEpoch is not null
+                ? errorFactory()
+                : T("云端同步失败：{0}", errorFactory());
+            syncFinalLogIsError = true;
             SetS3SyncStatus(
-                () => T("云端同步失败：{0}", errorFactory()), silent);
-            UpdateS3SyncIndicator(S3SyncIndicatorState.Failed, errorFactory);
+                () => cloudRestoreRequiredEpoch is not null
+                    ? errorFactory()
+                    : T("云端同步失败：{0}", errorFactory()),
+                silent);
+            UpdateS3SyncIndicator(
+                cloudRestoreRequiredEpoch is not null
+                    ? S3SyncIndicatorState.ConfirmationRequired
+                    : S3SyncIndicatorState.Failed,
+                errorFactory);
         }
         finally
         {
@@ -233,14 +326,94 @@ public partial class MainWindow
             // Cover delayed WAL/checkpoint notifications from our own sync.
             // Real service DataChanged events still advance the pending version.
             _lastInProcessDataChangeUtc = DateTime.UtcNow;
+            ClearAllBookSyncTransferProgress();
             _s3SyncBusy = false;
             _s3SyncCancellation = null;
+            EndS3SyncLiveTracking(syncFinalLogMessage, syncFinalLogIsError);
             _s3SyncCompletion?.TrySetResult(succeeded);
             _s3SyncCompletion = null;
             SetS3SyncControlsBusy(false);
+            // A write or remote SSE signal that landed while the network
+            // operation was running needs one follow-up pass. Never acknowledge
+            // a newer version on partial success.
+            if (cloudRestoreRequiredEpoch is not null)
+            {
+                _pendingRemoteSyncAfterCurrentSync = false;
+                _s3LocalChangeSyncTimer.Stop();
+            }
+            else if (_pendingRemoteSyncAfterCurrentSync && !_lifetimeCancellation.IsCancellationRequested && IsAutomaticS3SyncReady())
+            {
+                if (_bookOpenInProgress > 0 || _readerCloseInProgress != 0)
+                {
+                    _pendingRemoteSyncAfterCurrentSync = false;
+                    _pendingRemoteSyncAfterReader = true;
+                }
+                else
+                {
+                    var remoteDelay = _localSyncChanges.RemotePushDelay(DateTimeOffset.UtcNow);
+                    if (remoteDelay == TimeSpan.Zero)
+                    {
+                        _pendingRemoteSyncAfterCurrentSync = false;
+                        Dispatcher.UIThread.Post(() => _ = RunRemotePushS3SyncAsync());
+                    }
+                    else
+                    {
+                        ScheduleS3LocalChangeSync(remoteDelay);
+                    }
+                }
+            }
+            else
+            {
+                ScheduleS3LocalChangeSync(S3LocalChangeSyncDebounce);
+            }
+        }
+
+        if (cloudRestoreRequiredEpoch is { } restoreEpoch
+            && !_s3SyncExitInProgress
+            && !_lifetimeCancellation.IsCancellationRequested
+            && (!silent || _promptedCloudRestoreEpoch != restoreEpoch))
+        {
+            _promptedCloudRestoreEpoch = restoreEpoch;
+            await ShowMessageAsync(
+                T("云端书库已恢复"),
+                T("其他设备已将云端书库回退到历史快照。为避免覆盖已恢复的数据，当前设备的同步已暂停。请打开历史快照应用云端版本。"),
+                secondaryActionText: T("历史快照"),
+                secondaryAction: () => CloudHistory_Click(null, new Avalonia.Interactivity.RoutedEventArgs()));
         }
 
         return succeeded;
+    }
+
+    private async Task RefreshAfterS3SyncAsync(S3SyncResult result, CancellationToken token,
+        Guid? earlyRefreshedReaderBookFileId = null)
+    {
+        _s3DeletionConfirmationPending = false;
+        _lastS3SyncAt = DateTimeOffset.UtcNow;
+        _lastS3SyncResult = result;
+
+        // Refresh the active reader before heavier library-wide work unless
+        // the early remote merge has already updated it.
+        var skipOpenReader = earlyRefreshedReaderBookFileId is { } refreshedFileId
+            && _readerBookFile?.Id == refreshedFileId;
+        if (!skipOpenReader)
+        {
+            if (_bookOpenInProgress > 0)
+                _pendingOpenReaderRefreshAfterS3Sync = true;
+            else if (ReaderRoot.IsVisible)
+                await RefreshOpenReaderAfterS3SyncAsync();
+        }
+
+        if (result.SettingsApplied > 0 || _s3RemoteSettingsChanged)
+            await RefreshSettingsAfterS3SyncAsync(token);
+
+        if (result.Changed)
+            await RefreshLibraryAfterS3SyncAsync(token);
+        else
+            // A local book can become synced without changing any SQLite rows.
+            await RefreshBookSyncStatusesAsync(token);
+
+        // Remote writes bypass the ReaderDataService change event.
+        await RefreshS3AffectedViewsAsync(skipOpenReader: true);
     }
 
     private async Task RefreshLibraryAfterS3SyncAsync(CancellationToken cancellationToken)
@@ -251,11 +424,18 @@ public partial class MainWindow
         UpdateLibraryUi();
     }
 
-    private async Task RefreshS3AffectedViewsAsync()
+    private async Task RefreshS3AffectedViewsAsync(bool skipOpenReader = false)
     {
         // S3 merges write the reader database directly, so ReaderDataService
-        // does not emit its local change event. Keep both reader-facing
-        // collections in sync even when the page was already open.
+        // does not emit its local change event. Keep every reader-facing view
+        // and the open reader itself in sync even when already visible.
+        if (!skipOpenReader)
+        {
+            if (_bookOpenInProgress > 0)
+                _pendingOpenReaderRefreshAfterS3Sync = true;
+            else if (ReaderRoot.IsVisible)
+                await RefreshOpenReaderAfterS3SyncAsync();
+        }
         MarkReadingMaterialsDirty();
         if (ReadingDashboardPage.IsVisible)
             await RefreshReadingDashboardAsync();
@@ -263,6 +443,8 @@ public partial class MainWindow
             await RefreshReadingMaterialsAsync();
         if (LibraryDetailPane.IsVisible && _selectedCard is not null)
             await RefreshBookReflectionDetailsAsync(_selectedCard.Book.Id);
+        if (SettingsTrashExpander.IsExpanded)
+            await RefreshTrashItemsAsync();
     }
 
     private async Task RefreshSettingsAfterS3SyncAsync(CancellationToken cancellationToken)
@@ -285,6 +467,50 @@ public partial class MainWindow
         PopulateSettingsControlsCore(_s3SettingsDirty, preserveEmail);
         ApplyReaderAiSettingsToControls();
         _s3RemoteSettingsChanged = false;
+    }
+
+    internal void ApplyBookSyncProgress(S3SyncFileProgress progress)
+    {
+        if (progress.BookId is not { } bookId) return;
+        if (progress.BookUploadRatio is { } upload)
+            UpdateBookSyncTransferProgress(bookId, upload, isDownload: false);
+        else if (progress.TotalBytes > 0 && progress.Stage is S3SyncFileStage.Downloading or S3SyncFileStage.Downloaded)
+        {
+            var ratio = Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0d, 1d);
+            UpdateBookSyncTransferProgress(bookId, ratio, isDownload: true);
+        }
+    }
+
+    private void UpdateBookSyncTransferProgress(Guid bookId, double? progress, bool isDownload)
+    {
+        foreach (var card in ViewModel.Books)
+            if (card.Book.Id == bookId) card.SetSyncTransferProgress(progress, isDownload);
+        foreach (var shelfItem in ViewModel.ShelfBooks)
+        {
+            if (shelfItem.Book.Id == bookId)
+                shelfItem.SetSyncTransferProgress(progress, isDownload);
+            else if (shelfItem.IsSeriesStack && shelfItem.SeriesMembers.Any(m => m.Book.Id == bookId))
+                shelfItem.NotifySeriesTransferProgressChanged();
+        }
+    }
+
+    private void ClearAllBookSyncTransferProgress()
+    {
+        foreach (var card in ViewModel.Books)
+            if (card.HasSyncTransferProgress) card.SetSyncTransferProgress(null);
+        foreach (var shelfItem in ViewModel.ShelfBooks)
+            if (shelfItem.HasSyncTransferProgress) shelfItem.SetSyncTransferProgress(null);
+    }
+
+    private sealed class DesktopSyncProgress(
+        Action<string> onMessage,
+        Action<S3SyncFileProgress> onFile,
+        Action<S3SyncRemoteApplied>? onRemoteApplied = null)
+        : IProgress<string>, IProgress<S3SyncFileProgress>, IProgress<S3SyncRemoteApplied>
+    {
+        public void Report(string value) => onMessage(value);
+        public void Report(S3SyncFileProgress value) => onFile(value);
+        public void Report(S3SyncRemoteApplied value) => onRemoteApplied?.Invoke(value);
     }
 
     // Basic settings auto-save (WinUI reference MainWindow.Productivity.cs):

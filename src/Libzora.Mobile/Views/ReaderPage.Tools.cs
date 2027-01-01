@@ -225,12 +225,12 @@ public partial class ReaderPage
             await EnsureLayoutCompleteAsync(token);
             token.ThrowIfCancellationRequested();
             if (_disposed) return;
-            var settings = await _modules.Reader.TtsSettings.LoadAsync(token);
+            var settings = await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, token);
             token.ThrowIfCancellationRequested();
             if (_disposed) return;
             _speechSpeed = settings.Speed;
             // Engine construction binds platform speech services and can throw.
-            _tts ??= CreateSpeech(createEngine(), createPlayer());
+            _tts ??= CreateSpeech(await MobileSpeechConfiguration.CreateEngineAsync(_shell.Services, token), createPlayer());
             SetChromeVisible(false);
             _speechExpanded = true;
             SpeechBar.IsVisible = !_usesNativeFrontend;
@@ -410,12 +410,12 @@ public partial class ReaderPage
             if (_shell.Services is not { CreateTtsEngine: { } createEngine, CreateTtsPlayer: { } createPlayer })
                 return;
 
-            var settings = await _modules.Reader.TtsSettings.LoadAsync(token);
+            var settings = await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, token);
             token.ThrowIfCancellationRequested();
             if (_disposed || revision != _speechNavigationRestartRevision) return;
 
             _speechSpeed = settings.Speed;
-            _tts ??= CreateSpeech(createEngine(), createPlayer());
+            _tts ??= CreateSpeech(await MobileSpeechConfiguration.CreateEngineAsync(_shell.Services, token), createPlayer());
             settings.AudioFormat = "wav";
             SpeechStatusText.Text = UiText.Get("正在准备朗读…");
             NotifyNativeState();
@@ -461,6 +461,14 @@ public partial class ReaderPage
             token => Dispatcher.UIThread.InvokeAsync(AdvanceForSpeechAsync).WaitAsync(token),
             prefetchDocumentAccessor: BuildNextSpeechDocumentAsync,
             networkMonitor: _ttsNetworkMonitor);
+        if (_usesNativeFrontend && player is INativeSpeechMediaClock clock)
+        {
+            _speechMediaClock = clock;
+            clock.AudioStarted += () => Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(tts, _tts)) NotifyNativeState();
+            });
+        }
         tts.StateChanged += (_, e) => Dispatcher.UIThread.Post(() => PresentSpeech(e));
         return tts;
     }
@@ -614,7 +622,8 @@ public partial class ReaderPage
             }).GetTask(),
             Language: _epubDocument?.Language ?? speech.Language,
             ParagraphEndOffsets: speech.ParagraphEndOffsets,
-            HasNextChapter: ResolveReadingChapter(chapterIndex + 1, 1) >= 0);
+            HasNextChapter: ResolveReadingChapter(chapterIndex + 1, 1) >= 0,
+            OfflineCacheRevision: _bookFile.Sha256);
     }
 
     private async Task<bool> AdvanceForSpeechAsync()
@@ -647,6 +656,7 @@ public partial class ReaderPage
         var now = DateTimeOffset.UtcNow;
         var isPlaying = e.State == TtsPlaybackState.Playing;
         var listeningDelta = _listeningClock.SetPlaying(isPlaying, now);
+        ObserveReadingWords();
         AddCountedReadingTime(listeningDelta, _listeningClock.LastSlice, listening: true);
         if (isPlaying)
         {
@@ -741,14 +751,12 @@ public partial class ReaderPage
         if (_shell.Services.CreateTtsEngine is not { } createEngine) return;
         try
         {
-            var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
-            using var engine = createEngine();
-            var voices = await engine.GetVoicesAsync(_lifetime.Token);
-            if (_disposed) return;
-            _shell.ShowSheet(UiText.Get("朗读设置"), new SpeechSettingsSheet(
-                _modules.Reader.TtsSettings, settings, voices,
+            var sheet = await SpeechSettingsSheet.CreateAsync(_shell.Services, _modules.Reader.TtsSettings,
+                () => NativeReloadSpeechSettingsAsync(recreateEngine: true),
                 () => { _shell.HideSheet(); _shell.ShowToast(UiText.Get("朗读设置已保存")); },
-                message => _shell.ShowToast(UiText.Localize(message))), ThemeScope.RequestedThemeVariant);
+                message => _shell.ShowToast(UiText.Localize(message)), _lifetime.Token);
+            if (_disposed) return;
+            _shell.ShowSheet(UiText.Get("听书设置"), sheet, ThemeScope.RequestedThemeVariant);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -796,10 +804,11 @@ public partial class ReaderPage
         if (_disposed) return;
         var clamped = double.IsFinite(speed) ? Math.Clamp(Math.Round(speed, 1), 0.5, 2.0) : 1.0;
         var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
+        if (settings.Speed != clamped) NativeCancelSpeechCache();
         settings.Speed = clamped;
         await _modules.Reader.TtsSettings.SaveAsync(settings, _lifetime.Token);
         _speechSpeed = settings.Speed;
-        _tts?.UpdateSettings(settings);
+        _tts?.UpdateSettings(await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, _lifetime.Token));
         NotifyNativeState();
     }
 
@@ -836,15 +845,18 @@ public partial class ReaderPage
     public async Task NativeReloadSpeechSettingsAsync(bool recreateEngine = false)
     {
         if (_disposed) return;
+        // A job may have been admitted while the settings write was awaiting I/O.
+        NativeCancelSpeechCache();
         if (recreateEngine)
         {
             await NativeStopSpeechAsync();
             _tts?.Dispose();
             _tts = null;
+            _speechMediaClock = null;
         }
         var settings = await _modules.Reader.TtsSettings.LoadAsync(_lifetime.Token);
         _speechSpeed = settings.Speed;
-        _tts?.UpdateSettings(settings);
+        _tts?.UpdateSettings(await MobileSpeechConfiguration.LoadSettingsAsync(_shell.Services, _modules.Reader.TtsSettings, _lifetime.Token));
         NotifyNativeState();
     }
 
@@ -1007,12 +1019,15 @@ public partial class ReaderPage
         else if (IsMangaMode && _readerHost is NativeReaderHost manga)
         {
             manga.SetMangaZoom(zoom);
+            // The final rounded value may already be the host's zoom, so no event fires.
+            OnMangaZoomChanged(manga.MangaZoom);
         }
         return true;
     }
 
     private void OnSurfaceCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
+        if (_selectionDrag?.Pointer == e.Pointer.Id) _selectionDrag = null;
         var hadTouch = _touches.Remove(e.Pointer.Id);
         // Normal pointer release already finalized the gesture before freeing
         // host capture; keep _tapConsumed untouched so single taps still fire.
@@ -1033,7 +1048,9 @@ public partial class ReaderPage
     private void ResetTouches()
     {
         _touches.Clear();
+        var wasPinching = _pinching;
         _pinching = false;
+        if (wasPinching && _readerHost is NativeReaderHost manga) OnMangaZoomChanged(manga.MangaZoom);
     }
 
     private double TouchDistance()

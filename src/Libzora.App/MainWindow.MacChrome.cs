@@ -69,6 +69,8 @@ public partial class MainWindow
         WindowShadowHost.BorderThickness = new Thickness(0);
         WindowFrameOverlay.BorderThickness = new Thickness(0);
         OnboardingFrame.BorderThickness = new Thickness(0);
+        if (WindowResizeLayer is not null)
+            WindowResizeLayer.IsVisible = false;
 
         // The native red button closes the window the dock way: keep the app
         // in the menu bar. An actual application quit must still exit.

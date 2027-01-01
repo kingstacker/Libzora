@@ -6,7 +6,7 @@ struct NativeRecentReadingBooks: View {
     @ObservedObject var store: NativeStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let items: [DashboardBook]
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private var reorderAnimation: Animation? {
         reduceMotion ? nil : .easeInOut(duration: 0.4)
     }

@@ -5,8 +5,18 @@ namespace Libzora.Infrastructure;
 public sealed partial class AppBackupService
 {
     internal const string ImportJournalFileName = "import-journal.json";
+    private const string AppSettingsPath = "app-settings.json";
     private static readonly string[] ManagedImportPaths =
-        ["library", "covers", ReadingMaterialCoversDirectory, "trash", AiSettingsPath, KindleEmailSettingsPath, S3SyncSettingsPath];
+        ["library", "covers", ReadingMaterialCoversDirectory, "trash", AiSettingsPath, KindleEmailSettingsPath, S3SyncSettingsPath, AppSettingsPath];
+
+    private static IEnumerable<string> ReplacementPaths(ImportJournal journal) => ManagedImportPaths.Where(name => name switch
+    {
+        ReadingMaterialCoversDirectory => journal.ReplaceReadingMaterialCovers,
+        AiSettingsPath or KindleEmailSettingsPath => !journal.PreserveConnections,
+        S3SyncSettingsPath => !journal.PreserveConnections && !journal.PreserveSyncSettings,
+        AppSettingsPath => journal.ReplaceAppSettings,
+        _ => true
+    });
 
     internal enum ImportPhase { Preparing, Replacing, Committed, Restored }
 
@@ -18,6 +28,10 @@ public sealed partial class AppBackupService
         public List<string> OriginalPaths { get; set; } = [];
         // Missing in journals created before reading-material covers were managed.
         public bool ReplaceReadingMaterialCovers { get; set; }
+        // Absent in older journals, which never touched app-settings.json.
+        public bool ReplaceAppSettings { get; set; }
+        public bool PreserveConnections { get; set; }
+        public bool PreserveSyncSettings { get; set; }
         public string? PreviousBaselineResetMarker { get; set; }
     }
 
@@ -65,10 +79,9 @@ public sealed partial class AppBackupService
         ValidateWorkingDirectory(paths, root, ".libzora-rollback-");
         var database = Path.Combine(root, "libzora.db");
         if (!File.Exists(database)) throw new IOException($"Backup recovery database is missing: {root}");
-        foreach (var name in ManagedImportPaths)
+        foreach (var name in ReplacementPaths(journal))
         {
             token.ThrowIfCancellationRequested();
-            if (name == ReadingMaterialCoversDirectory && !journal.ReplaceReadingMaterialCovers) continue;
             var backup = Path.Combine(root, name);
             var target = Path.Combine(paths.Data, name);
             if (PathExists(backup))
@@ -78,6 +91,7 @@ public sealed partial class AppBackupService
                 // Keep recovery originals until the entire rollback commits,
                 // so another interruption can safely repeat the copy.
                 await CopyRecoveryPathAsync(backup, target, token);
+                if (name == AppSettingsPath) File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(backup));
             }
             else if (!journal.OriginalPaths.Contains(name))
             {

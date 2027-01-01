@@ -31,6 +31,7 @@ public sealed class AccountServerEndpointTests
     [InlineData(" ")]
     [InlineData("not-a-url")]
     [InlineData("http://deployment.example.invalid")]
+    [InlineData("http://10.0.2.2:59000")]
     [InlineData("https://fictional-user:fictional-password@deployment.example.invalid")]
     [InlineData("https://deployment.example.invalid/?token=fictional-value")]
     [InlineData("https://deployment.example.invalid/#fragment")]
@@ -48,7 +49,6 @@ public sealed class AccountServerEndpointTests
     [InlineData("http://localhost:59000")]
     [InlineData("http://127.0.0.1:59000")]
     [InlineData("http://[::1]:59000")]
-    [InlineData("http://10.0.2.2:59000")]
     public void PlainHttpRemainsRestrictedToDevelopmentHosts(string value) =>
         Assert.Equal(value, AccountServerEndpoints.Resolve(AccountRegion.International, value));
 

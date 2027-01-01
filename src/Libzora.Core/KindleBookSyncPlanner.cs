@@ -22,11 +22,6 @@ public static class KindleBookSyncPlanner
         "epub", "pdf", "mobi", "azw3", "kfx"
     };
 
-    private static readonly HashSet<string> TransferableLocalFormats = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "azw3", "mobi", "azw", "prc", "epub", "pdf", "txt"
-    };
-
     public static KindleBookSyncPlan Plan(
         IReadOnlyList<Book> localBooks,
         IReadOnlyList<KindleBook> deviceBooks,
@@ -43,7 +38,7 @@ public static class KindleBookSyncPlanner
         {
             if (comparison.BooksOnKindle.Contains(book.Id))
                 continue;
-            if (HasTransferableFormat(book, profile))
+            if (DeviceTransferPolicy.GetCandidates(profile ?? ReaderDeviceProfiles.Kindle, book.Files).Count > 0)
                 booksToDevice.Add(book);
             else
                 skippedLocal++;
@@ -68,20 +63,6 @@ public static class KindleBookSyncPlanner
             comparison.KindleBooksOnComputer.Count,
             skippedLocal,
             skippedDevice);
-    }
-
-    private static bool HasTransferableFormat(Book book, ReaderDeviceProfile? profile)
-    {
-        foreach (var file in book.Files)
-        {
-            var format = NormalizeFormat(file.Format);
-            if (string.IsNullOrEmpty(format)) continue;
-            if (profile is not null && profile.BookFormats.Contains(format, StringComparer.OrdinalIgnoreCase))
-                return true;
-            if (TransferableLocalFormats.Contains(format))
-                return true;
-        }
-        return false;
     }
 
     private static string NormalizeFormat(string? format) =>

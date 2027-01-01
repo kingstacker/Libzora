@@ -388,11 +388,6 @@ struct NativeAssistant: View {
         }) {
             NavigationView {
                 NativeAiSettings(store: store)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(L("完成")) { showingSettings = false }
-                        }
-                    }
             }
             .navigationViewStyle(.stack)
         }
@@ -448,34 +443,30 @@ struct NativeAssistant: View {
 
     private var reasoningMenuButton: some View {
         Menu {
-            ForEach(chat.reasoningOptions, id: \.id) { option in
-                Button {
-                    chat.reasoningDepth = option.id
-                } label: {
-                    if chat.reasoningDepth == option.id {
-                        Label(option.label, systemImage: "checkmark")
-                    } else {
-                        Text(option.label)
-                    }
+            Picker(L("思考深度"), selection: $chat.reasoningDepth) {
+                ForEach(chat.reasoningOptions, id: \.id) { option in
+                    Text(option.label).tag(option.id)
                 }
             }
-            Divider()
-            Button {
-                showingSettings = true
-            } label: {
-                Label(L("AI 接口设置"), systemImage: "slider.horizontal.3")
-            }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
-            HStack(spacing: 4) {
+            let label = HStack(spacing: 4) {
                 Image(systemName: "brain")
                     .font(.system(size: 12, weight: .regular))
                 Text(chat.activeReasoningLabel)
                     .font(NativeTheme.font(12, relativeTo: .caption))
             }
-            .foregroundStyle(NativeTheme.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(NativeTheme.sunk, in: Capsule())
+
+            if #available(iOS 26.0, *), !isSidebar {
+                label.contentShape(Rectangle())
+            } else {
+                label
+                    .foregroundStyle(NativeTheme.secondary)
+                    .background(NativeTheme.sunk, in: Capsule())
+            }
         }
         .accessibilityLabel(L("思考深度"))
         .accessibilityIdentifier("reader.assistant.options")

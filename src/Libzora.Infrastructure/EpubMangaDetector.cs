@@ -12,8 +12,13 @@ public readonly record struct EpubMangaDetectionResult(bool IsManga, bool IsRigh
 /// </summary>
 public static partial class EpubMangaDetector
 {
-    private const int FastSampleThresholdBytes = 32 * 1024;
+    internal const int FastSampleThresholdBytes = 32 * 1024;
     private const int FastSampleProseTextStopChars = 12_000;
+
+    // Skip the likely cover. Progressive preparation must use the same window,
+    // even when resuming from a chapter near the end of the book.
+    internal static IEnumerable<string> SampleChapters(IReadOnlyList<string> chapters) =>
+        chapters.Skip(chapters.Count > 2 ? 1 : 0).Take(6);
 
     public static EpubMangaDetectionResult Detect(EpubReaderDocument document)
     {
@@ -23,16 +28,14 @@ public static partial class EpubMangaDetector
             return new EpubMangaDetectionResult(false, rtl, ltr);
         }
 
-        var start = document.Chapters.Count > 2 ? 1 : 0;
-        var count = Math.Min(6, document.Chapters.Count - start);
         var imageBlocks = 0;
         var textChars = 0;
-        for (var i = 0; i < count; i++)
+        foreach (var chapter in SampleChapters(document.Chapters))
         {
             try
             {
                 var (chapterImages, chapterText) = CountChapterMediaFast(
-                    document.Chapters[start + i],
+                    chapter,
                     earlyExitOnProse: !prePaginated);
                 imageBlocks += chapterImages;
                 textChars += chapterText;
@@ -42,6 +45,12 @@ public static partial class EpubMangaDetector
                 {
                     return new EpubMangaDetectionResult(false, rtl, ltr);
                 }
+            }
+            catch (IOException) when (!prePaginated)
+            {
+                // Large prose chapters may still be waiting for Stage 2. Never
+                // classify a book from just its small illustrated front matter.
+                return new EpubMangaDetectionResult(false, rtl, ltr);
             }
             catch
             {
@@ -177,6 +186,29 @@ public static partial class EpubMangaDetector
         }
         return (imageBlocks, textChars);
     }
+
+    // RTL alone also describes horizontal Arabic and Hebrew. Only an explicit
+    // publisher writing-mode declaration should select vertical CJK layout.
+    public static bool PrefersVerticalText(EpubReaderDocument document)
+    {
+        try
+        {
+            var package = TryResolveOpfFromContainer(document.RootPath);
+            foreach (var file in new[] { package }.Concat(SampleChapters(document.Chapters).Take(2)))
+            {
+                if (file is null || !File.Exists(file)) continue;
+                using var reader = File.OpenText(file);
+                var buffer = new char[16 * 1024];
+                var sample = new string(buffer, 0, reader.ReadBlock(buffer, 0, buffer.Length));
+                if (VerticalWritingRegex().IsMatch(sample)) return true;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or XmlException) { }
+        return false;
+    }
+
+    [GeneratedRegex(@"primary-writing-mode[^>]{0,100}(?:vertical-rl|>\s*vertical-rl)|(?:body|html)\s*\{[^}]{0,512}writing-mode\s*:\s*vertical-rl|<(?:body|html)\b[^>]{0,512}style\s*=[""'][^""']{0,512}writing-mode\s*:\s*vertical-rl", RegexOptions.IgnoreCase)]
+    private static partial Regex VerticalWritingRegex();
 
     private static (bool PrePaginated, bool Rtl, bool Ltr) InspectOpf(string rootPath)
     {

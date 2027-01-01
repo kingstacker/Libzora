@@ -23,6 +23,19 @@ public sealed class ReaderLayoutDefaultsTests
         Assert.Equal(0, defaults.ParagraphSpacing);
     }
 
+    [Theory]
+    [InlineData(ReaderTypographyMode.Smart)]
+    [InlineData(ReaderTypographyMode.Original)]
+    public void TypographyModeRoundTripsAndUnknownValuesUseSmart(ReaderTypographyMode mode)
+    {
+        var layout = new ReaderLayoutSettings { TypographyMode = mode };
+        var json = System.Text.Json.JsonSerializer.Serialize(layout);
+        Assert.Equal(mode, System.Text.Json.JsonSerializer.Deserialize<ReaderLayoutSettings>(json)!.TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Smart, System.Text.Json.JsonSerializer.Deserialize<ReaderLayoutSettings>("{}")!.TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Smart, ReaderLayoutDefaults.Normalize(layout with { TypographyMode = (ReaderTypographyMode)2 }).TypographyMode);
+        Assert.Equal(ReaderTypographyMode.Smart, ReaderLayoutDefaults.Normalize(layout with { TypographyMode = (ReaderTypographyMode)99 }).TypographyMode);
+    }
+
     [Fact]
     public void NormalizeClampsOutOfRangeValuesBackToSupportedRanges()
     {

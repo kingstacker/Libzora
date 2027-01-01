@@ -40,9 +40,9 @@ public sealed partial class SettingsTests
             Id = "txt-bookmark", BookTitle = fallback, Type = KindleClippingType.Bookmark, Content = "书签"
         }, new()
         {
-            Id = "kindle-db:unknown:bookmark", BookTitle = "Kkindle USB Pi Zhu Yan Zheng 2:3800FB00",
+            Id = "kindle-db:unknown:bookmark", BookTitle = "Libzora USB Pi Zhu Yan Zheng 2:3800FB00",
             Type = KindleClippingType.Bookmark, IsReadOnly = true,
-            SourceBook = new("unknown", null, "Kkindle USB Pi Zhu Yan Zheng 2:3800FB00")
+            SourceBook = new("unknown", null, "Libzora USB Pi Zhu Yan Zheng 2:3800FB00")
         }]);
         scope.Call("RequestKindleClippingReload", scenario.Device, false);
         await scope.Call<Task>("RefreshReadingMaterialsAsync");
@@ -54,7 +54,7 @@ public sealed partial class SettingsTests
         Assert.Same(databaseBookmark, Assert.Single(group.Items, item => item.Source == ReadingMaterialSource.Device).KindleClipping);
         Assert.Equal(fallback, databaseBookmark.BookTitle);
         Assert.Single(Assert.Single(scope.Window.ReadingMaterialGroups, item => item.BookTitle == fallback).Items);
-        Assert.Single(Assert.Single(scope.Window.ReadingMaterialGroups, item => item.BookTitle == "Kkindle USB Pi Zhu Yan Zheng 2").Items);
+        Assert.Single(Assert.Single(scope.Window.ReadingMaterialGroups, item => item.BookTitle == "Libzora USB Pi Zhu Yan Zheng 2").Items);
 
         group.IsExpanded = true;
         await Render();

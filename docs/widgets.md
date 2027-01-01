@@ -162,11 +162,13 @@ find ~/Library/Developer/CoreSimulator/Devices/$SIMULATOR_ID/data/Containers/Sha
 ```
 
 小组件扩展是沙盒进程，通过 `FileManager.containerURL(forSecurityApplicationGroupIdentifier:)`
-读取同一目录。使用 Developer ID 分发时，macOS 通常要求 App Group 标识以团队
-ID 开头（例如 `TEAMID.group.com.kingstacker.libzora`），并在签名 profile 中
-声明该组；如果发布配置使用这种带前缀的组，需要同步修改
-`LibzoraWidgets.macOS.entitlements`、`WidgetModels.swift` 中的 `appGroup`
-以及 `MainWindow.Widgets.cs` 的组目录名。仓库默认值针对本地 ad-hoc 构建。
+读取同一目录。使用 Developer ID 分发时，macOS 要求 App Group 标识以团队 ID
+开头（`<TEAMID>.group.com.kingstacker.libzora`）：`scripts/build-macos-release.sh`
+会自动从签名身份或 iCloud 描述文件提取 Team ID（也可通过 `APPLE_WIDGET_APP_GROUP`
+或 `APPLE_TEAM_ID` 显式覆盖），将该标识写入小组件签名权限及主应用与扩展的
+`Info.plist`（`LibzoraWidgetAppGroup`），`WidgetSnapshotPublisher.ResolveMacAppGroupIdentifier`
+与 `KkSnapshotStore.appGroup` 会在运行时自动对齐读写路径；本地未签名的 ad-hoc
+构建则继续使用默认组名 `group.com.kingstacker.libzora`。
 添加小组件：先启动一次 Libzora 让系统注册扩展，然后在 macOS 桌面空白处右键
 选择「编辑小组件」，搜索 Libzora，再选择尺寸拖到桌面。
 

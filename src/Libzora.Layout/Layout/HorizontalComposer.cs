@@ -65,10 +65,22 @@ internal sealed partial class HorizontalComposer
         var previousBlockWasHeading = false;
         var previousBlockWasParagraph = false;
         var previousBlockWasImage = false;
+        var afterQuote = false;
         var blockIndex = 0;
         foreach (var block in content.Blocks)
         {
             _context.CancellationToken.ThrowIfCancellationRequested();
+            // EPUB epigraphs often stack an attribution, empty <br> paragraphs,
+            // padding and margins. Collapse only unadorned spacing on the way
+            // back to prose; leave the parsed blocks and text offsets intact.
+            var plain = _context.Options.CompactQuoteSpacing && IsPlainQuoteFlow(block);
+            if (afterQuote && plain && block.FragmentIds.Count == 0 && block.ElementId is null
+                && block.Items.All(i => i.Kind == InlineKind.LineBreak || (i.Kind == InlineKind.Text && string.IsNullOrWhiteSpace(i.Text))))
+            {
+                blockIndex++;
+                continue;
+            }
+            var quote = plain && (block.Kind == BlockKind.Blockquote || block.AlignRight);
             switch (block.Kind)
             {
                 case BlockKind.Image:
@@ -91,16 +103,25 @@ internal sealed partial class HorizontalComposer
                         previousBlockWasParagraph,
                         nextKind == BlockKind.Paragraph,
                         nextKind == BlockKind.Heading,
-                        previousBlockWasImage);
+                        previousBlockWasImage,
+                        followsQuote: afterQuote && plain,
+                        compactQuote: quote);
                     break;
             }
 
+            afterQuote = quote;
             previousBlockWasHeading = block.Kind == BlockKind.Heading;
             previousBlockWasParagraph = block.Kind == BlockKind.Paragraph;
             previousBlockWasImage = block.Kind == BlockKind.Image;
             blockIndex++;
         }
     }
+
+    private static bool IsPlainQuoteFlow(ContentBlock block) =>
+        block.Kind is BlockKind.Paragraph or BlockKind.Blockquote
+        && !block.PageBreakBefore && !block.PageBreakAfter && !block.IsCaption && !block.Style.PreserveWhitespace
+        && block.Style.BlockBackground is null && block.BorderLeftEm == 0 && block.Box.BorderRightEm == 0
+        && block.Box.BorderTopEm == 0 && block.Box.BorderBottomEm == 0;
 
     private static bool IsLatinProse(ContentBlock block)
     {
@@ -129,7 +150,9 @@ internal sealed partial class HorizontalComposer
         bool followsImage = false,
         bool allowHyphenation = true,
         bool compactNavigationEntry = false,
-        ContentBlock? tablePreview = null)
+        ContentBlock? tablePreview = null,
+        bool followsQuote = false,
+        bool compactQuote = false)
     {
         var isHeading = block.Kind == BlockKind.Heading;
         var naturalLatin = _context.Options.NaturalLatinTypography
@@ -162,8 +185,13 @@ internal sealed partial class HorizontalComposer
 
         // Publisher margins and padding narrow the text column. They are
         // stored in em so the reader's font scale keeps the proportions.
-        leftInset += (block.MarginLeftEm + block.PaddingLeftEm) * BaseFontSize;
-        rightInset += (block.MarginRightEm + block.PaddingRightEm) * BaseFontSize;
+        var box = block.Box;
+        var leftBorder = block.BorderLeftEm * BaseFontSize;
+        var rightBorder = box.BorderRightEm * BaseFontSize;
+        var leftPadding = block.PaddingLeftEm * BaseFontSize + leftBorder;
+        var rightPadding = block.PaddingRightEm * BaseFontSize + rightBorder;
+        leftInset += block.MarginLeftEm * BaseFontSize + leftPadding;
+        rightInset += block.MarginRightEm * BaseFontSize + rightPadding;
         if (block.ListLevel > 0)
             leftInset += block.ListLevel * BaseFontSize * 1.4f;
 
@@ -201,6 +229,8 @@ internal sealed partial class HorizontalComposer
             .Sum(cell => cell.Advance);
         var rubyGap = _context.RubyGap;
 
+        var precedingPage = _pages.CurrentPageIndex;
+        var precedingBottom = _cursorY - _previousBlockBottomSpace;
         if (startsAtPageTop)
         {
             // TOC headings are fragment targets. A page that merely contains
@@ -226,7 +256,8 @@ internal sealed partial class HorizontalComposer
                 // or image's bottom space instead of stacking both margins.
                 beforeSpace = Math.Max(0f, beforeSpace - _previousBlockBottomSpace);
             }
-            _cursorY += beforeSpace;
+            // The preceding quote has already paid the entire inter-block gap.
+            if (!followsQuote) _cursorY += beforeSpace;
         }
 
         // True float:left drop cap: extract an initial oversized floated letter
@@ -281,7 +312,14 @@ internal sealed partial class HorizontalComposer
         {
             lines = BreakLines(cells, availWidth, effectiveIndentEm * BaseFontSize,
                 allowPageAnchor: true, continuationIndent: hangingIndent, preferLatinFont: naturalLatin,
-                dropCapWidth: dropCapWidth, dropCapLines: dropCapLines, allowHyphenation: effectiveHyphenation);
+                dropCapWidth: dropCapWidth, dropCapLines: dropCapLines, allowHyphenation: effectiveHyphenation,
+                balanceMixed: block.Justify && !_context.Options.AlignLeft && !block.Center && !block.AlignRight
+                    && !isHeading && !compactNavigationEntry);
+        }
+        if (compactQuote)
+        {
+            while (lines.Count > 1 && lines[^1].Cells.Count == 0 && !lines[^1].StartsAnchoredPage)
+                lines.RemoveAt(lines.Count - 1);
         }
         var anchorLineIndex = lines.FindIndex(line => line.StartsAnchoredPage);
 
@@ -294,6 +332,20 @@ internal sealed partial class HorizontalComposer
         {
             (lineHeights[i], lineRubyShelves[i]) = ComputeLineMetrics(
                 lines[i], block, isHeading, bodyLineHeight, rubyGap);
+        }
+
+        // Reserve the outer edges in fitting calculations only. The actual
+        // line metrics, glyph baselines and selection bounds stay unchanged.
+        var topSpace = (box.PaddingTopEm + box.BorderTopEm) * BaseFontSize;
+        var bottomSpace = (box.PaddingBottomEm + box.BorderBottomEm) * BaseFontSize;
+        if (followsQuote) topSpace = 0;
+        if (compactQuote) bottomSpace = Math.Min(bottomSpace, BaseFontSize * 0.25f);
+        var textHeights = lineHeights;
+        if (lines.Count > 0 && (topSpace > 0 || bottomSpace > 0))
+        {
+            lineHeights = (float[])textHeights.Clone();
+            lineHeights[0] += topSpace;
+            lineHeights[^1] += bottomSpace;
         }
 
         // Keep-with-next: avoid stranding a subheading (or break-after: avoid
@@ -336,11 +388,13 @@ internal sealed partial class HorizontalComposer
                 _context.CancellationToken.ThrowIfCancellationRequested();
                 WrapContinuousScrollPage();
                 var pageSliceTop = _cursorY;
+                var firstSlice = lineIndex == 0;
+                if (firstSlice) _cursorY += topSpace;
                 var pageHeight = Math.Max(1f, _context.Options.ViewportHeight);
                 if (floatedDropCap is not null && !dropCapPlaced && lineIndex == 0)
                 {
                     dropCapPlaced = true;
-                    var firstLineHeight = lineHeights[0];
+                    var firstLineHeight = textHeights[0];
                     var firstBaseline = _cursorY
                         + firstLineHeight / 2f
                         + (lines[0].Ascent - lines[0].Descent) / 2f;
@@ -351,10 +405,10 @@ internal sealed partial class HorizontalComposer
                     PlaceLine(dropLine, blockLeft, capBaseline, capTop, floatedDropCap.Ascent + floatedDropCap.Descent, rubyGap);
                 }
 
-                while (lineIndex < lines.Count && _cursorY < pageHeight - 0.01f)
+                while (lineIndex < lines.Count && (lineIndex == 0 || _cursorY < pageHeight - 0.01f))
                 {
                     var line = lines[lineIndex];
-                    var lineHeight = lineHeights[lineIndex];
+                    var lineHeight = textHeights[lineIndex];
                     var rubyShelf = lineRubyShelves[lineIndex];
                     if (lineIndex == 0)
                     {
@@ -370,7 +424,7 @@ internal sealed partial class HorizontalComposer
                     var lineAvail = Math.Max(BaseFontSize * 2f, availWidth - line.FloatLeftInset);
                     var startX = blockLeft + line.FloatLeftInset + line.Indent;
                     var isLastLine = lineIndex == lines.Count - 1 || line.EndsWithForcedBreak;
-                    if (isHeading || block.Center)
+                    if (block.Center)
                     {
                         startX = blockLeft + line.FloatLeftInset + Math.Max(0f, (lineAvail - line.Used) / 2f);
                     }
@@ -392,17 +446,7 @@ internal sealed partial class HorizontalComposer
                     lineIndex++;
                 }
 
-                RecordTablePreview(pageSliceTop);
-                if (block.BorderLeftEm > 0f && _cursorY > pageSliceTop)
-                {
-                    var barWidth = Math.Clamp(block.BorderLeftEm * BaseFontSize, 2f, 5f);
-                    var barX = Math.Max(InsetH, blockLeft - Math.Max(barWidth + 4f, BaseFontSize * 0.6f));
-                    _pages.AddDecoration(new PlacedRect
-                    {
-                        Kind = DecorationKind.BlockquoteBar,
-                        Rect = new SKRect(barX, pageSliceTop + 2f, barX + barWidth, _cursorY - 2f),
-                    });
-                }
+                RecordBlockSlice(pageSliceTop, firstSlice);
 
                 WrapContinuousScrollPage();
             }
@@ -459,10 +503,12 @@ internal sealed partial class HorizontalComposer
             }
 
             var pageSliceTop = _cursorY;
+            var firstSlice = lineIndex == 0;
+            if (firstSlice) _cursorY += topSpace;
             if (floatedDropCap is not null && !dropCapPlaced && lineIndex == 0)
             {
                 dropCapPlaced = true;
-                var firstLineHeight = lineHeights[0];
+                var firstLineHeight = textHeights[0];
                 var firstBaseline = _cursorY
                     + firstLineHeight / 2f
                     + (lines[0].Ascent - lines[0].Descent) / 2f;
@@ -476,7 +522,7 @@ internal sealed partial class HorizontalComposer
             for (var placed = 0; placed < capacity; placed++, lineIndex++)
             {
                 var line = lines[lineIndex];
-                var lineHeight = lineHeights[lineIndex];
+                var lineHeight = textHeights[lineIndex];
                 var rubyShelf = lineRubyShelves[lineIndex];
                 if (lineIndex == 0)
                 {
@@ -492,7 +538,7 @@ internal sealed partial class HorizontalComposer
                 var lineAvail = Math.Max(BaseFontSize * 2f, availWidth - line.FloatLeftInset);
                 var startX = blockLeft + line.FloatLeftInset + line.Indent;
                 var isLastLine = lineIndex == lines.Count - 1 || line.EndsWithForcedBreak;
-                if (isHeading || block.Center)
+                if (block.Center)
                 {
                     startX = blockLeft + line.FloatLeftInset + Math.Max(0f, (lineAvail - line.Used) / 2f);
                 }
@@ -513,17 +559,7 @@ internal sealed partial class HorizontalComposer
                 _cursorY += lineHeight;
             }
 
-            RecordTablePreview(pageSliceTop);
-            if (block.BorderLeftEm > 0f && _cursorY > pageSliceTop)
-            {
-                var barWidth = Math.Clamp(block.BorderLeftEm * BaseFontSize, 2f, 5f);
-                var barX = Math.Max(InsetH, blockLeft - Math.Max(barWidth + 4f, BaseFontSize * 0.6f));
-                _pages.AddDecoration(new PlacedRect
-                {
-                    Kind = DecorationKind.BlockquoteBar,
-                    Rect = new SKRect(barX, pageSliceTop + 2f, barX + barWidth, _cursorY - 2f),
-                });
-            }
+            RecordBlockSlice(pageSliceTop, firstSlice);
 
             if (lineIndex < lines.Count)
             {
@@ -542,15 +578,46 @@ internal sealed partial class HorizontalComposer
         }
         else
         {
-            var bottomSpace = ComputeBlockBottomSpace(block, precedesParagraph, precedesHeading, paragraphSpacing);
-            _previousBlockBottomSpace = bottomSpace;
-            _cursorY += bottomSpace;
+            var paragraphGap = ComputeBlockBottomSpace(block, precedesParagraph, precedesHeading, paragraphSpacing);
+            // Cap before scroll slicing so even a large CSS margin cannot push
+            // the next block into an empty slice and then rewind its cursor.
+            if (compactQuote && !precedesHeading)
+                paragraphGap = Math.Min(paragraphGap, Math.Max(0.55f * BodyLineHeight, paragraphSpacing * BaseFontSize));
+            _previousBlockBottomSpace = paragraphGap;
+            _cursorY += paragraphGap;
             WrapContinuousScrollPage();
         }
 
-        void RecordTablePreview(float top)
+        void RecordBlockSlice(float top, bool firstSlice)
         {
-            if (tablePreview is null || _cursorY <= top) return;
+            var lastSlice = lineIndex == lines.Count;
+            if (lastSlice) _cursorY += bottomSpace;
+            var left = blockLeft - leftPadding;
+            var right = blockLeft + availWidth + rightPadding;
+            if (_cursorY <= top) return;
+            if (firstSlice && box.ConnectBefore && precedingPage == _pages.CurrentPageIndex)
+                top = Math.Min(top, Math.Max(ContinuousScroll ? 0f : InsetV, precedingBottom));
+            if (block.Style.BlockBackground is { Alpha: > 0 } fill)
+            {
+                // Include padding but not margins, once per page, not once per line.
+                _pages.AddDecoration(new PlacedRect
+                {
+                    Kind = DecorationKind.BlockBackground,
+                    Fill = fill,
+                    Rect = new SKRect(left, top, right, _cursorY),
+                });
+            }
+            if (leftBorder > 0) Border(new(left, top, left + leftBorder, _cursorY), box.Colors.Left, DecorationKind.BlockquoteBar);
+            if (rightBorder > 0) Border(new(right - rightBorder, top, right, _cursorY), box.Colors.Right);
+            if (firstSlice && box.BorderTopEm > 0)
+                Border(new(left + leftBorder, top, right - rightBorder, top + box.BorderTopEm * BaseFontSize), box.Colors.Top);
+            if (lastSlice && box.BorderBottomEm > 0)
+                Border(new(left + leftBorder, _cursorY - box.BorderBottomEm * BaseFontSize, right - rightBorder, _cursorY), box.Colors.Bottom);
+
+            void Border(SKRect rect, SKColor? color, DecorationKind kind = DecorationKind.BlockBorder) =>
+                _pages.AddDecoration(new PlacedRect { Kind = kind, Rect = rect, Fill = color ?? block.Style.BlockInk });
+
+            if (tablePreview is null) return;
             _pages.AddTable(new PlacedTable
             {
                 Rect = new SKRect(blockLeft, top, blockLeft + availWidth, _cursorY),

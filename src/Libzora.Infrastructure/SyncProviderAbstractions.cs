@@ -50,13 +50,15 @@ public static class SyncProviderIds
 /// </param>
 /// <param name="MaxConcurrentRequests">Optional provider-side concurrency cap.</param>
 /// <param name="MaxObjectBytes">Optional per-object size limit; reserved.</param>
+/// <param name="MaxConcurrentDownloads">Optional read concurrency independent of the write cap; null keeps the shared limit.</param>
 public sealed record SyncProviderCapabilities(
     bool SupportsRangeRead = true,
     bool SupportsAtomicReplace = true,
     bool ReliableListing = true,
     bool ReliableLastModified = true,
     int? MaxConcurrentRequests = null,
-    long? MaxObjectBytes = null);
+    long? MaxObjectBytes = null,
+    int? MaxConcurrentDownloads = null);
 
 /// <summary>
 /// Declarative UI hints exposed by each provider so desktop and mobile settings
@@ -113,6 +115,21 @@ public interface ISyncProviderFactory
 public interface ISyncProviderAccountBinding
 {
     S3SyncSettings BindAccount(S3SyncSettings settings, bool allowAccountChange = false);
+}
+
+/// <summary>The provider requires the logged-in, entitled Libzora account on every platform.</summary>
+public interface ISyncProviderVerifiedMembership { }
+
+/// <summary>Explicit activation can require an asynchronous provider identity probe.</summary>
+public interface ISyncProviderAsyncActivation
+{
+    Task<S3SyncSettings> BindOnEnableAsync(S3SyncSettings settings, CancellationToken cancellationToken);
+}
+
+/// <summary>Purely local guard for replacing a provider's transport without auto-enrolling old profiles.</summary>
+public interface ISyncProviderLocalActivation
+{
+    bool IsLocallyActivated(S3SyncSettings settings);
 }
 
 /// <summary>

@@ -34,6 +34,10 @@ internal sealed class S3SyncSnapshot : S3SyncExtensibleData
     public List<S3SyncBookmark> Bookmarks { get; set; } = [];
     public List<S3SyncLayout> Layouts { get; set; } = [];
     public List<S3SyncReadingStats> ReadingStats { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncTrashItem[]? TrashItems { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncTerminalPurge[]? TerminalPurges { get; set; }
     public List<S3SyncTombstone> Tombstones { get; set; } = [];
     public DateTimeOffset? TombstonesPrunedBefore { get; set; }
 
@@ -46,10 +50,30 @@ internal sealed class S3SyncSnapshot : S3SyncExtensibleData
     [JsonIgnore]
     public Dictionary<Guid, string> LocalCoverPaths { get; } = [];
 
+    [JsonIgnore]
+    public Dictionary<string, string> LocalTrashFilePaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public Dictionary<Guid, string> LocalTrashCoverPaths { get; } = [];
+
     // Captured in the same SQLite transaction as the reset generation and
     // reader rows, so a concurrent reset cannot re-label an old deletion.
     [JsonIgnore]
     public Dictionary<string, DateTimeOffset> LocalDeletionTimes { get; set; } = [];
+
+    // SQLite trigger revision observed inside the capture transaction. A
+    // write after this transaction commits bumps the stored revision and
+    // prevents the next idle pass from trusting this capture.
+    [JsonIgnore]
+    public long? LocalMutationRevision { get; set; }
+    [JsonIgnore]
+    public string? LocalMutationEpoch { get; set; }
+    [JsonIgnore]
+    public Guid? DeferredProgressBookFileId { get; set; }
+    [JsonIgnore]
+    public bool OnlyProgressChanged { get; set; }
+    [JsonIgnore]
+    public CloudDeltaHead? PublishedDeltaHead { get; set; }
 }
 
 internal sealed class S3SyncBook : S3SyncVersionedData
@@ -195,6 +219,17 @@ internal sealed class S3SyncLayout : S3SyncVersionedData
     public string? LayoutPartVersion { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ProfilePartVersion { get; set; }
+
+    // Missing v6 fields carry no edit. Emit explicit zero/false resets, after the
+    // inherited fields so v7 readers treating them as extension data hash the same JSON.
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReaderTypographyMode? TypographyMode { get; set; }
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? ParagraphSpacing { get; set; }
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AlignLeft { get; set; }
+
+    internal bool NeedsTypographyCapture => TypographyMode is null || ParagraphSpacing is null || AlignLeft is null;
 }
 
 internal sealed class S3SyncReadingStats : S3SyncVersionedData
@@ -214,7 +249,23 @@ internal sealed class S3SyncReadingStats : S3SyncVersionedData
     public int CompletedChapters { get; set; }
     public int TotalChapters { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, S3SyncPaceCounter>? PaceByDevice { get; set; }
+
+    // A counter update can advance SyncVersion without editing progress.
+    // An older client can retain this field opaquely while changing UpdatedAt.
+    [JsonPropertyOrder(1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncReadingProgressStamp? ProgressStamp { get; set; }
+
+    internal string? EffectiveProgressVersion => ProgressStamp is { } stamp && stamp.UpdatedAt == UpdatedAt
+        ? stamp.Version : SyncVersion;
 }
+
+internal readonly record struct S3SyncReadingProgressStamp(DateTimeOffset UpdatedAt, string? Version);
+
+internal readonly record struct S3SyncPaceCounter(
+    long TotalWords, long SampleMilliseconds, long SampleWords, long KindleMilliseconds);
 
 internal sealed class S3SyncTombstone : S3SyncVersionedData
 {
@@ -232,31 +283,57 @@ internal sealed class S3SyncSettingsSnapshot : S3SyncExtensibleData
     public DateTimeOffset? AiUpdatedAt { get; set; }
     public DateTimeOffset? KindleEmailUpdatedAt { get; set; }
     public S3SyncAppSettings App { get; set; } = new();
-    public S3SyncAiSettings Ai { get; set; } = new();
-    public S3SyncKindleEmailSettings KindleEmail { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, S3AppSettingStamp>? AppFieldVersions { get; set; }
+    // Known only for decoding legacy v6 data; never constructed for new captures.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncAiSettings? Ai { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncKindleEmailSettings? KindleEmail { get; set; }
 }
 
+// Missing fields in a pre-upgrade snapshot mean "no opinion", not a
+// request to replace newer preferences with CLR defaults. Captures are full.
 internal sealed class S3SyncAppSettings : S3SyncExtensibleData
 {
-    public string UiLanguage { get; set; } = string.Empty;
-    public string PreferredOpenFormat { get; set; } = "epub";
-    public bool AutoBackupEnabled { get; set; }
-    public bool AutoGenerateEpubAndAzw3OnImport { get; set; }
-    public bool CollectionsMutuallyExclusive { get; set; } = true;
-    public int AutoBackupRetention { get; set; } = 5;
-    public bool AiEnabled { get; set; } = true;
-    public bool AutoUpdateCheckEnabled { get; set; } = true;
-    public bool DevelopmentUpdateCheckEnabled { get; set; }
-    public bool CompareKindleLibraryEnabled { get; set; } = true;
-    public bool GridGalleryDisplay { get; set; }
-    public bool ShowSyncStatusIcon { get; set; } = true;
-    public bool ShowLibraryPresenceIcon { get; set; } = true;
-    public bool ShowUnearnedReadingMedals { get; set; }
-    public bool ReadingMaterialsCollapsedByDefault { get; set; } = true;
-    public bool PinyinContextMenuEnabled { get; set; }
-    public bool PinyinLocalOnly { get; set; }
-    public string PinyinEngineId { get; set; } = string.Empty;
-    public ReaderLayoutSettings DefaultReaderLayout { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UiLanguage { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreferredOpenFormat { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoBackupEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoGenerateEpubAndAzw3OnImport { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CollectionsMutuallyExclusive { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AutoBackupRetention { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AiEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoUpdateCheckEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DevelopmentUpdateCheckEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CompareKindleLibraryEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? GridGalleryDisplay { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowSyncStatusIcon { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowLibraryPresenceIcon { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowUnearnedReadingMedals { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReadingMaterialsCollapsedByDefault { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PinyinContextMenuEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PinyinLocalOnly { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PinyinEngineId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReaderLayoutSettings? DefaultReaderLayout { get; set; }
 }
 
 internal sealed class S3SyncAiSettings : S3SyncExtensibleData
@@ -278,10 +355,28 @@ internal sealed class S3SyncKindleEmailSettings : S3SyncExtensibleData
 
 internal sealed class S3SyncState
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? DeltaCursor { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeltaHeadETag { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CloudDeltaHead? DeltaHead { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte[]? DeltaHeadSeal { get; set; }
     public string DeviceId { get; set; } = string.Empty;
     public string StorageIdentity { get; set; } = string.Empty;
     public DateTimeOffset? LastSyncAt { get; set; }
+    // Derived, device-local knowledge for this exact storage identity only.
+    public HashSet<string> KnownUploadedBlobKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public DateTimeOffset? LastRemoteCleanupAt { get; set; }
     public S3SyncSnapshot? LastUploadedSnapshot { get; set; }
+    // Device-local retry state, not a successful baseline. Keeps encrypted
+    // uploads addressable before the first snapshot publishes their random salt.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? PendingBlobNamingSalts { get; set; }
+    // Provenance of a merge applied to disk before snapshot publication.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, S3AppSettingStamp>? PendingAppVersions { get; set; }
     public List<S3SyncTombstone> Tombstones { get; set; } = [];
     // Local-only knowledge used by the lazy book-file download flow. These
     // fields are intentionally kept out of S3SyncSnapshot: the wire format
@@ -302,6 +397,53 @@ internal sealed class S3SyncState
     // snapshot is not re-uploaded, so other devices do not download it again (official cloud traffic is metered).
     public string? LastSnapshotContentHash { get; set; }
     public DateTimeOffset? LastSnapshotUploadAt { get; set; }
+    // Only a read-back that matched the published content can attest an S3 LIST version.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerifiedOwnSnapshotVersion { get; set; }
+    // Fingerprint of all remote peer snapshot objects (key + LastModified + size) after the last clean sync.
+    // When both remote peers and local snapshot are unchanged, OfficialCloud syncs can short-circuit cleanly.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LastRemoteSnapshotsFingerprint { get; set; }
+    // Device-local proof that the SQLite rows, projected synced settings and
+    // upload-relevant files still match LastUploadedSnapshot. Older state
+    // files omit it and therefore use the full sync path once. It never
+    // crosses the sync boundary.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public S3SyncLocalProof? LocalProof { get; set; }
+    public long? LocalSnapshotRevision { get; set; }
+    public string? LocalSnapshotEpoch { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DeferredProgressBookFileId { get; set; }
+    public Dictionary<Guid, string> LocalReadingMaterialCoverPaths { get; set; } = [];
+    public Dictionary<string, string> LocalTrashFilePaths { get; set; } = [];
+    public Dictionary<Guid, string> LocalTrashCoverPaths { get; set; } = [];
+}
+
+internal sealed class S3SyncLocalProof
+{
+    public int Version { get; set; } = 1;
+    public string DeviceId { get; set; } = string.Empty;
+    public string StorageIdentity { get; set; } = string.Empty;
+    public long DatabaseRevision { get; set; }
+    public string DatabaseEpoch { get; set; } = string.Empty;
+    public string SettingsDigest { get; set; } = string.Empty;
+    public string SnapshotContentHash { get; set; } = string.Empty;
+    public string BaselineHash { get; set; } = string.Empty;
+    public List<S3SyncLocalFileProof> Files { get; set; } = [];
+
+    [JsonIgnore]
+    public bool BindBaselineOnSave { get; set; }
+}
+
+internal sealed class S3SyncLocalFileProof
+{
+    public string Kind { get; set; } = string.Empty;
+    public string Key { get; set; } = string.Empty;
+    public string RelativePath { get; set; } = string.Empty;
+    public bool Exists { get; set; }
+    public string? ChangeStamp { get; set; }
+    public long Size { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
 }
 
 // Hybrid logical clock version for a portable row or tombstone. Older clients
@@ -327,4 +469,31 @@ internal abstract class S3SyncExtensibleData
     // Preserve the original field clock when an older client republishes it.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, DateTimeOffset>? ExtensionDataVersions { get; set; }
+}
+
+internal sealed class S3SyncTrashItem : S3SyncVersionedData
+{
+    public Guid Id { get; set; }
+    public LibraryTrashItemKind Kind { get; set; }
+    public Guid BookId { get; set; }
+    public Guid? BookFileId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string? Format { get; set; }
+    public long Size { get; set; }
+    public DateTimeOffset DeletedAt { get; set; }
+    public S3SyncBook? Book { get; set; }
+    public List<S3SyncBookFile>? Files { get; set; }
+    public List<Guid>? CollectionIds { get; set; }
+    public S3SyncBookFile? File { get; set; }
+    public string? CoverHash { get; set; }
+    public string? CoverFileName { get; set; }
+}
+
+internal sealed class S3SyncTerminalPurge : S3SyncExtensibleData
+{
+    public string EntityKey { get; set; } = string.Empty;
+    public Guid BookId { get; set; }
+    public Guid? BookFileId { get; set; }
+    public DateTimeOffset PurgedAt { get; set; }
+    public List<string> CandidateBlobHashes { get; set; } = [];
 }

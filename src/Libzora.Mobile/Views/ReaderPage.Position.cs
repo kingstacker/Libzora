@@ -67,14 +67,17 @@ public partial class ReaderPage
     {
         if (_pdfPageCount <= 0) return;
         _overallProgress = Math.Clamp((double)_pdfPage / _pdfPageCount, 0, 1);
-        PresentPosition(FormatPdfPageTitle(_pdfPage), $"{_pdfPage} / {_pdfPageCount}");
+        var first = _readerHost is NativePdfReaderHost { DisplayMode: PdfReaderDisplayMode.TwoPage }
+            ? (_pdfPage - 1) / 2 * 2 + 1 : 0;
+        var pages = first > 0 && first < _pdfPageCount ? $"{first}–{first + 1}" : _pdfPage.ToString();
+        PresentPosition(FormatPdfPageTitle(_pdfPage), $"{pages} / {_pdfPageCount}");
     }
 
     private void PresentPosition(string title, string position, bool deferNativePresentation = false)
     {
         _positionTitle = title;
         _positionPages = position;
-        if (deferNativePresentation && _usesNativeFrontend && IsEpubScrollMode && _ready)
+        if (deferNativePresentation && _usesNativeFrontend && UsesContinuousChapterScroll && _ready)
         {
             ScheduleScrollPositionPresentation();
             return;
@@ -96,7 +99,7 @@ public partial class ReaderPage
 
     private void RefreshPositionUiText()
     {
-        var title = _isPdf ? UiText.Get("第 {0} 页", _pdfPage) : _positionTitle;
+        var title = _isPdf ? FormatPdfPageTitle(_pdfPage) : _positionTitle;
         var percent = $"{_overallProgress * 100:0}%";
         FooterChapter.Text = title;
         FooterPosition.Text = $"{ProgressDetail(_positionPages)}  ·  {percent}";
@@ -106,6 +109,7 @@ public partial class ReaderPage
 
     private void BuildEpubToc()
     {
+        _navigationFragmentsByDocument = null;
         _tocEntries.Clear();
         if (_epubDocument is null) return;
         var items = _epubDocument.Navigation.Count > 0
@@ -140,14 +144,13 @@ public partial class ReaderPage
                     item.Title,
                     Math.Max(0, item.PageNumber - 1),
                     null,
-                    item.Level));
+                    item.Level) { PdfTop = item.Top });
             }
             return;
         }
 
         var pdf = _readerHost as NativePdfReaderHost;
-        var limit = Math.Min(_pdfPageCount, 2000);
-        for (var page = 1; page <= limit; page++)
+        for (var page = 1; page <= _pdfPageCount; page++)
         {
             var label = pdf?.GetPageLabel(page);
             var hasCustomLabel = !string.IsNullOrWhiteSpace(label) && !string.Equals(label, page.ToString(), StringComparison.Ordinal);
@@ -175,7 +178,7 @@ public partial class ReaderPage
         {
             if (_isPdf)
             {
-                await GoToPdfPageAsync(item.ChapterIndex + 1);
+                await GoToPdfPageAsync(item.ChapterIndex + 1, item.PdfTop);
                 ScheduleSpeechRestartAfterNavigation();
             }
             else if (_readerHost is NativeReaderHost epub && _epubDocument is not null)
@@ -207,7 +210,8 @@ public partial class ReaderPage
         }
     }
 
-    private async Task GoToPdfPageAsync(int page, double? top = null, CancellationToken cancellationToken = default)
+    private async Task GoToPdfPageAsync(int page, double? top = null, CancellationToken cancellationToken = default,
+        bool spreadTurn = false, ReaderAnnotation? annotation = null, double? left = null, string? viewState = null)
     {
         if (_readerHost is not NativePdfReaderHost pdf) return;
         using var linked = cancellationToken.CanBeCanceled
@@ -225,8 +229,21 @@ public partial class ReaderPage
         var fragment = top is { } t && double.IsFinite(t)
             ? $"#page={page}&top={Math.Clamp(t, 0, 1).ToString(System.Globalization.CultureInfo.InvariantCulture)}"
             : $"#page={page}";
-        if (!await pdf.NavigateAsync(new Uri(new Uri(path).AbsoluteUri + fragment), token))
-            return;
+        HideSelectionBar();
+        var delta = spreadTurn && page > _pdfPage ? _readingWords?.CaptureTurn() ?? default : default;
+        if (!await pdf.NavigateAsync(new Uri(new Uri(path).AbsoluteUri + fragment), token,
+                preserveVerticalPosition: spreadTurn && pdf.DisplayMode == PdfReaderDisplayMode.TwoPage)) return;
+        if (annotation is not null)
+            await RevealPdfAnchorAsync(pdf, annotation.Fragment, annotation.StartOffset, token);
+        else if (viewState is not null)
+            await pdf.RestoreMobilePositionAsync(viewState);
+        else if (left is { } x && top is { } y)
+        {
+            pdf.ScrollToPdfPoint(x, y);
+            await pdf.RefreshViewportAsync(token);
+        }
+        if (_disposed || token.IsCancellationRequested || pdf.PageNumber != page) return;
+        _readingWords?.Commit(delta);
         // NavigateAsync clears hand-tool mode; restore panning when zoomed or scrolling.
         pdf.SetHandToolMode(IsPdfPannable);
         _pdfPage = pdf.PageNumber;

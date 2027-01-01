@@ -26,12 +26,15 @@ struct NativeStoragePage: View {
     @State private var clearing = false
     @State private var message: String?
 
-    private var cardOuterInset: CGFloat { sizeClass == .regular ? NativeAdaptiveLayout.pageInset : 16 }
-    private var detailColor: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    private var secondaryColor: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
+    private var cardOuterInset: CGFloat {
+        NativeAdaptiveLayout.cardInset(isTablet: UIDevice.current.userInterfaceIdiom == .pad,
+                                       isRegularWidth: sizeClass == .regular)
+    }
+    private var detailColor: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryColor: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
 
     private var cardDividerColor: Color {
-        if store.preferences.colorfulMode {
+        if store.isColorfulModeActive {
             return scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
         }
         return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
@@ -50,9 +53,22 @@ struct NativeStoragePage: View {
                 } else if let breakdown {
                     overviewCard(breakdown)
 
-                    sectionLabel(L("存储明细"))
-                    breakdownCard(breakdown)
+                    if breakdown.totalBytes > 0 {
+                        sectionLabel(L("存储明细"))
+                        breakdownCard(breakdown)
+                    }
+                } else {
+                    Text(L("暂无存储数据"))
+                        .font(NativeTheme.font(15))
+                        .foregroundStyle(secondaryColor)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 48)
+                }
 
+                sectionLabel(L("阅读缓存策略"))
+                readerCachePicker
+
+                if let breakdown {
                     sectionLabel(L("可清理缓存"))
                     cacheCard(breakdown)
 
@@ -63,12 +79,6 @@ struct NativeStoragePage: View {
                             .padding(.horizontal, 12)
                             .padding(.top, 10)
                     }
-                } else {
-                    Text(L("暂无存储数据"))
-                        .font(NativeTheme.font(15))
-                        .foregroundStyle(secondaryColor)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 48)
                 }
             }
             .padding(.horizontal, cardOuterInset)
@@ -76,15 +86,13 @@ struct NativeStoragePage: View {
             .padding(.bottom, 28)
         }
         .background {
-            if store.preferences.colorfulMode {
+            if store.isColorfulModeActive {
                 NativeAmbientBackground()
             } else {
                 Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
             }
         }
-        .navigationTitle(L("存储占用"))
-        .navigationBarTitleDisplayMode(.inline)
-        .nativeBackButton()
+        .nativePageBar(title: L("存储占用"))
         .task { await loadBreakdown() }
         .refreshable { await loadBreakdown() }
     }
@@ -132,7 +140,7 @@ struct NativeStoragePage: View {
     }
 
     private func breakdownCard(_ data: StorageBreakdown) -> some View {
-        let sorted = data.categories.sorted { lhs, rhs in
+        let sorted = data.categories.filter { $0.bytes > 0 }.sorted { lhs, rhs in
             if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
             return lhs.key < rhs.key
         }
@@ -161,7 +169,7 @@ struct NativeStoragePage: View {
                         Spacer(minLength: 8)
                         Text(item.sizeText)
                             .font(NativeTheme.font(13.5))
-                            .foregroundStyle(item.bytes > 0 ? NativeTheme.ink : detailColor)
+                            .foregroundStyle(NativeTheme.ink)
                             .monospacedDigit()
                     }
                     .padding(.horizontal, 16)
@@ -171,12 +179,37 @@ struct NativeStoragePage: View {
         }
     }
 
+    private var readerCachePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker(L("阅读缓存策略"), selection: Binding(
+                get: {
+                    let mode = store.preferences.readerCacheMode ?? 0
+                    return (0...2).contains(mode) ? mode : 0
+                },
+                set: { mode in
+                    var value = store.preferences
+                    value.readerCacheMode = mode
+                    store.setPreferences(value)
+                })) {
+                Text(L("智能")).tag(0)
+                Text(L("低占用")).tag(1)
+                Text(L("高性能")).tag(2)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("storage.readerCacheMode")
+            Text(L("智能模式兼顾阅读速度和存储空间。"))
+                .font(NativeTheme.font(11.5, relativeTo: .caption))
+                .foregroundStyle(detailColor)
+                .padding(.horizontal, 12)
+        }
+    }
+
     private func cacheCard(_ data: StorageBreakdown) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             card {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("可清理缓存"))
+                        Text(L("阅读缓存与日志"))
                             .font(NativeTheme.font(14))
                             .foregroundStyle(NativeTheme.ink)
                         Text(data.clearableCacheText)
@@ -210,7 +243,7 @@ struct NativeStoragePage: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
-            Text(L("清理阅读排版缓存与日志，不会影响书籍、批注、词典和封面。"))
+            Text(L("清理阅读缓存、格式转换缓存和日志，保留离线听书、书籍、批注、词典和封面。"))
                 .font(NativeTheme.font(11.5, relativeTo: .caption))
                 .foregroundStyle(detailColor)
                 .padding(.horizontal, 12)
@@ -231,7 +264,7 @@ struct NativeStoragePage: View {
         return VStack(spacing: 0) { content() }
             .frame(maxWidth: .infinity)
             .background {
-                if store.preferences.colorfulMode {
+                if store.isColorfulModeActive {
                     shape.fill(.regularMaterial)
                 } else {
                     shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
@@ -240,7 +273,7 @@ struct NativeStoragePage: View {
             .clipShape(shape)
             .overlay {
                 shape.stroke(
-                    store.preferences.colorfulMode
+                    store.isColorfulModeActive
                         ? Color.white.opacity(scheme == .dark ? 0.12 : 0.45)
                         : (scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03)),
                     lineWidth: 0.5
@@ -255,7 +288,10 @@ struct NativeStoragePage: View {
         case "books": return L("书籍")
         case "dictionaries": return L("词典")
         case "fonts": return L("字体")
-        case "cache": return L("缓存与封面")
+        case "cache": return L("阅读缓存与日志")
+        case "audio": return L("听书缓存")
+        case "covers": return L("封面")
+        case "conversions": return L("格式转换")
         case "backupsTrash": return L("备份与回收站")
         default: return L("数据库与其他")
         }
@@ -268,20 +304,16 @@ struct NativeStoragePage: View {
     }
 
     private func color(for key: String) -> Color {
-        let dark = scheme == .dark
         switch key {
-        case "books":
-            return dark ? Color(red: 0.38, green: 0.65, blue: 0.98) : Color(red: 0.23, green: 0.51, blue: 0.96)
-        case "dictionaries":
-            return dark ? Color(red: 0.65, green: 0.55, blue: 0.98) : Color(red: 0.55, green: 0.36, blue: 0.96)
-        case "fonts":
-            return dark ? Color(red: 0.18, green: 0.83, blue: 0.75) : Color(red: 0.08, green: 0.72, blue: 0.65)
-        case "cache":
-            return dark ? Color(red: 0.98, green: 0.75, blue: 0.14) : Color(red: 0.96, green: 0.62, blue: 0.04)
-        case "backupsTrash":
-            return dark ? Color(red: 0.98, green: 0.44, blue: 0.52) : Color(red: 0.96, green: 0.25, blue: 0.37)
-        default:
-            return dark ? Color(red: 0.52, green: 0.55, blue: 0.60) : Color(red: 0.61, green: 0.64, blue: 0.69)
+        case "books": return NativeTheme.color(0x257DE0, 0x338CED)
+        case "dictionaries": return NativeTheme.color(0xF47230, 0xE76624)
+        case "fonts": return NativeTheme.color(0x00B894, 0x00A888)
+        case "cache": return NativeTheme.color(0xF2A600, 0xD28E05)
+        case "covers": return NativeTheme.color(0xEE7FAC, 0xE24D8B)
+        case "conversions": return NativeTheme.color(0x008A17, 0x0AAC23)
+        case "audio": return NativeTheme.color(0x6A4CE2, 0x9887EF)
+        case "backupsTrash": return NativeTheme.color(0xEC4647, 0xEB6263)
+        default: return NativeTheme.color(0x9CA3AF, 0x858594)
         }
     }
 

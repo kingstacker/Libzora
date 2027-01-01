@@ -241,8 +241,12 @@ internal sealed class PageBuilder
         }
     }
 
-    public void AddImage(PlacedImage image)
+    private int _nextImageIndex;
+
+    public void AddImage(PlacedImage image, bool continuesPreviousImage = false)
     {
+        if (_options.MangaMode)
+            image.SourceImageIndex = continuesPreviousImage ? _nextImageIndex - 1 : _nextImageIndex++;
         _current.Images.Add(image);
         _used = true;
     }

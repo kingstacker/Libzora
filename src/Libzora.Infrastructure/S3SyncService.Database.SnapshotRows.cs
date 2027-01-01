@@ -29,19 +29,11 @@ public sealed partial class S3SyncService
         UpdatedAt = ParseTimestamp(reader.GetString(14))
     };
 
-    private static void OverlayAnnotation(
-        S3SyncAnnotation annotation,
-        List<S3SyncAnnotation> annotations,
-        Dictionary<Guid, int> annotationIndex)
-    {
-        if (annotationIndex.TryGetValue(annotation.Id, out var index))
-            annotations[index] = annotation;
-        else
-        {
-            annotationIndex[annotation.Id] = annotations.Count;
-            annotations.Add(annotation);
-        }
-    }
+    // Compare only SQLite columns. The baseline also carries the sync version
+    // and any forward-compatible metadata, which do not live in SQLite.
+    private static bool AnnotationFieldsEqual(S3SyncAnnotation row, S3SyncAnnotation old) =>
+        row.CreatedAt.EqualsExact(old.CreatedAt) && row.UpdatedAt.EqualsExact(old.UpdatedAt)
+        && SameAnnotationPayload(row, old);
 
     private static S3SyncBook ReadBookRow(SqliteDataReader reader) => new()
     {
@@ -116,19 +108,26 @@ public sealed partial class S3SyncService
         IReadOnlyCollection<S3SyncTombstone> tombstones,
         CancellationToken cancellationToken,
         S3SyncSnapshot? incrementalBase = null,
-        DateTimeOffset? since = null)
+        DateTimeOffset? since = null,
+        bool fullScan = false)
     {
         var captureStartedAt = DateTimeOffset.UtcNow;
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
         await EnsureDeletionTrackingSchemaAsync(connection, cancellationToken);
+        LocalSnapshotCaptureCount++;
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        var snapshot = incrementalBase is not null && since is not null
+        var snapshot = _trackLocalMutations && incrementalBase is not null
+            ? await CaptureJournalDatabaseSnapshotAsync(connection, transaction, deviceId, tombstones,
+                incrementalBase, captureStartedAt, cancellationToken)
+            : incrementalBase is not null && since is not null
                 ? await CaptureIncrementalDatabaseSnapshotAsync(
                     connection, transaction, deviceId, tombstones, incrementalBase,
-                    since.Value, captureStartedAt, cancellationToken)
+                    since.Value, captureStartedAt, cancellationToken,
+                    fullScanNonAnnotationTables: fullScan, fullScanAnnotations: fullScan)
                 : await CaptureDatabaseSnapshotAsync(
                     connection, transaction, deviceId, tombstones,
                     cancellationToken, captureStartedAt);
+        await StampCapturedLocalRevisionAsync(connection, transaction, snapshot, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return await FinishSnapshotAsync(snapshot, cancellationToken);
@@ -136,10 +135,8 @@ public sealed partial class S3SyncService
 
     /// <summary>
     /// Builds the post-merge converged view from the in-transaction baseline.
-    /// The per-book tables are small and scanned in full (merged rows can carry
-    /// old timestamps); annotations, the large table, are overlaid by the local
-    /// changes since the transaction start plus the remote IDs that were
-    /// actually downloaded.
+    /// A verified journal replays local and remote writes by key. Otherwise
+    /// scan the merged rows, including local imports with historic timestamps.
     /// </summary>
     private async Task<S3SyncSnapshot> CaptureConvergedSnapshotAsync(
         string deviceId,
@@ -152,13 +149,18 @@ public sealed partial class S3SyncService
         var captureStartedAt = DateTimeOffset.UtcNow;
         await using var connection = await OpenDatabaseConnectionAsync(cancellationToken);
         await EnsureDeletionTrackingSchemaAsync(connection, cancellationToken);
+        LocalSnapshotCaptureCount++;
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        var snapshot = await CaptureIncrementalDatabaseSnapshotAsync(
+        var snapshot = _trackLocalMutations
+            ? await CaptureJournalDatabaseSnapshotAsync(connection, transaction, deviceId, tombstones,
+                baseline, captureStartedAt, cancellationToken)
+            : await CaptureIncrementalDatabaseSnapshotAsync(
             connection, transaction, deviceId, tombstones, baseline,
             baseline.CreatedAt, captureStartedAt, cancellationToken,
             fullScanNonAnnotationTables: true,
             annotationIds: annotationIds,
             fullScanAnnotations: fullScanAnnotations);
+        await StampCapturedLocalRevisionAsync(connection, transaction, snapshot, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return await FinishSnapshotAsync(snapshot, cancellationToken);
     }
@@ -169,7 +171,8 @@ public sealed partial class S3SyncService
     {
         foreach (var book in snapshot.Books.Concat(snapshot.ReadingMaterialBooks))
         {
-            var coverPath = book.LocalCoverPath;
+            var coverPath = book.LocalCoverPath ?? snapshot.LocalCoverPaths.GetValueOrDefault(book.Id);
+            book.LocalCoverPath = coverPath;
             if (string.IsNullOrWhiteSpace(coverPath)) continue;
             var absolute = ResolveDataPath(coverPath);
             if (absolute is null || !File.Exists(absolute)) continue;
@@ -202,56 +205,46 @@ public sealed partial class S3SyncService
     private async Task<S3SyncSettingsSnapshot> CaptureSettingsUnderLockAsync(CancellationToken cancellationToken)
     {
         var app = AppSettings.Normalize(await _appSettingsStore.LoadAsync(cancellationToken));
-        var ai = await _aiSettingsStore.LoadAsync(cancellationToken);
-        var kindleEmail = await _kindleEmailSettingsStore.LoadAsync(cancellationToken);
         var appUpdatedAt = GetSettingsUpdatedAt(_paths.Settings);
-        var aiUpdatedAt = GetSettingsUpdatedAt(Path.Combine(_paths.Data, "ai-settings.json"));
-        var emailUpdatedAt = GetSettingsUpdatedAt(Path.Combine(_paths.Data, "kindle-email-settings.json"));
         return new S3SyncSettingsSnapshot
         {
-            UpdatedAt = new[] { appUpdatedAt, aiUpdatedAt, emailUpdatedAt }.Max(),
+            UpdatedAt = appUpdatedAt,
             AppUpdatedAt = appUpdatedAt,
-            AiUpdatedAt = aiUpdatedAt,
-            KindleEmailUpdatedAt = emailUpdatedAt,
-            App = new S3SyncAppSettings
-            {
-                UiLanguage = app.UiLanguage,
-                PreferredOpenFormat = app.PreferredOpenFormat,
-                AutoBackupEnabled = app.AutoBackupEnabled,
-                AutoGenerateEpubAndAzw3OnImport = app.AutoGenerateEpubAndAzw3OnImport,
-                CollectionsMutuallyExclusive = app.CollectionsMutuallyExclusive,
-                AutoBackupRetention = app.AutoBackupRetention,
-                AiEnabled = app.AiEnabled,
-                AutoUpdateCheckEnabled = app.AutoUpdateCheckEnabled,
-                DevelopmentUpdateCheckEnabled = app.DevelopmentUpdateCheckEnabled,
-                CompareKindleLibraryEnabled = app.CompareKindleLibraryEnabled,
-                GridGalleryDisplay = app.GridGalleryDisplay,
-                ShowSyncStatusIcon = app.ShowSyncStatusIcon,
-                ShowLibraryPresenceIcon = app.ShowLibraryPresenceIcon,
-                ShowUnearnedReadingMedals = app.ShowUnearnedReadingMedals,
-                ReadingMaterialsCollapsedByDefault = app.ReadingMaterialsCollapsedByDefault,
-                PinyinContextMenuEnabled = app.PinyinContextMenuEnabled,
-                PinyinLocalOnly = app.PinyinLocalOnly,
-                PinyinEngineId = app.PinyinEngineId,
-                DefaultReaderLayout = app.DefaultReaderLayout
-            },
-            Ai = new S3SyncAiSettings
-            {
-                Provider = ai.Provider,
-                BaseUrl = ai.BaseUrl,
-                Model = ai.Model
-            },
-            KindleEmail = new S3SyncKindleEmailSettings
-            {
-                KindleEmailAddress = kindleEmail.KindleEmailAddress,
-                SenderEmailAddress = kindleEmail.SenderEmailAddress,
-                SmtpHost = kindleEmail.SmtpHost,
-                SmtpPort = kindleEmail.SmtpPort,
-                SmtpUsername = kindleEmail.SmtpUsername,
-                EnableSsl = kindleEmail.EnableSsl
-            }
+            // Legacy readers substitute UpdatedAt for a missing timestamp, and
+            // new() for absent targets. Use the explicit floor so neither can
+            // overwrite an existing local configuration on those clients.
+            AiUpdatedAt = DateTimeOffset.MinValue,
+            KindleEmailUpdatedAt = DateTimeOffset.MinValue,
+            App = ProjectAppSettings(app)
         };
     }
+
+    public static bool HaveSyncedAppSettingsChanged(AppSettings before, AppSettings after) =>
+        !AppSyncSettingsEqual(ProjectAppSettings(AppSettings.Normalize(before)),
+            ProjectAppSettings(AppSettings.Normalize(after)));
+
+    private static S3SyncAppSettings ProjectAppSettings(AppSettings app) => new()
+    {
+        UiLanguage = app.UiLanguage,
+        PreferredOpenFormat = app.PreferredOpenFormat,
+        AutoBackupEnabled = app.AutoBackupEnabled,
+        AutoGenerateEpubAndAzw3OnImport = app.AutoGenerateEpubAndAzw3OnImport,
+        CollectionsMutuallyExclusive = app.CollectionsMutuallyExclusive,
+        AutoBackupRetention = app.AutoBackupRetention,
+        AiEnabled = app.AiEnabled,
+        AutoUpdateCheckEnabled = app.AutoUpdateCheckEnabled,
+        DevelopmentUpdateCheckEnabled = app.DevelopmentUpdateCheckEnabled,
+        CompareKindleLibraryEnabled = app.CompareKindleLibraryEnabled,
+        GridGalleryDisplay = app.GridGalleryDisplay,
+        ShowSyncStatusIcon = app.ShowSyncStatusIcon,
+        ShowLibraryPresenceIcon = app.ShowLibraryPresenceIcon,
+        ShowUnearnedReadingMedals = app.ShowUnearnedReadingMedals,
+        ReadingMaterialsCollapsedByDefault = app.ReadingMaterialsCollapsedByDefault,
+        PinyinContextMenuEnabled = app.PinyinContextMenuEnabled,
+        PinyinLocalOnly = app.PinyinLocalOnly,
+        PinyinEngineId = app.PinyinEngineId,
+        DefaultReaderLayout = app.DefaultReaderLayout
+    };
 
     private static DateTimeOffset GetSettingsUpdatedAt(string path)
     {

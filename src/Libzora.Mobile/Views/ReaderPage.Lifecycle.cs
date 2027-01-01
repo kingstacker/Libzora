@@ -57,12 +57,14 @@ public partial class ReaderPage
             FlushScrollPositionPresentation(notifyNative: false);
             CancelScrollPositionPresentation();
             StopScrollInertia();
+            ResetTouches();
             _disposed = true;
             _shell.ActualThemeVariantChanged -= OnAppThemeVariantChanged;
             _longPress.Stop();
             CancelInteractiveDragImmediate();
             CancelActiveTransition();
             CancelSpeechPreparation();
+            NativeCancelSpeechCache();
             ClearSpeechSleepTimer();
             _tts?.Dispose();
             _ttsNetworkMonitor?.Dispose();
@@ -73,8 +75,9 @@ public partial class ReaderPage
             AddCountedReadingTime(_activityClock.Pause(now), _activityClock.LastSlice);
             AddCountedReadingTime(_listeningClock.SetPlaying(false, now), _listeningClock.LastSlice, listening: true);
             _ = SaveAndSyncOnExitAsync();
-            StopReadingStatsTimer();
+            _readingWords?.Pause();
             _bookPageCountCancellation?.Cancel();
+            ClearFootnoteTablePreviewCache();
             NativeCancelSearch();
             _lifetime.Cancel();
             _ = _epubPreparationSession?.DisposeAsync().AsTask();
@@ -86,9 +89,15 @@ public partial class ReaderPage
                 if (_readerHost is NativeReaderHost epub)
                 {
                     epub.LayoutCompleted -= OnReaderLayoutCompleted;
+                    epub.MangaZoomChanged -= OnMangaZoomChanged;
+                    epub.AutoScrollChanged -= OnAutoScrollChanged;
+                    epub.SetAutoScroll(false);
                     epub.SetAnnotations([]);
+                    epub.SetPreviewAnnotations([]);
                 }
                 _readerHost.Dispose();
+                if (_readerHost is NativeReaderHost)
+                    NativeReaderHost.TrimSharedReaderCaches(clearAll: _shell.Preferences.Current.ReaderCacheMode == ReaderCacheMode.Compact);
                 _readerHost = null;
             }
             ReaderHostSlot.Content = null;
@@ -105,25 +114,39 @@ public partial class ReaderPage
         // A queued save can resume after the surface was detached. Its host
         // guard must not discard time already captured during teardown.
         await PersistPendingReadingTimeAsync();
-        if (saved) _shell.RequestAutoSync(MobileShell.AutoSyncGap.AfterReading);
+        if (_readingWords is not null) await _readingWords.FlushAsync();
+        if (saved) _shell.RequestReaderExitSync();
     }
 
     public Task PauseAsync()
     {
         var now = DateTimeOffset.UtcNow;
         _isReaderForeground = false;
+        _readingWords?.Pause();
+        _readingWords?.StopBookScan();
+        if (_readerHost is NativeReaderHost autoScrollingHost) autoScrollingHost.SetAutoScroll(false);
         CancelActiveTransition();
         CancelSurfaceGesture(clearTouches: true);
         (_readerHost as NativePdfReaderHost)?.CancelPointerInteraction();
         AddCountedReadingTime(_activityClock.Pause(now), _activityClock.LastSlice);
         AddCountedReadingTime(_listeningClock.CountUntil(now), _listeningClock.LastSlice, listening: true);
-        return SaveProgressSoonAsync(force: true);
+        return Task.WhenAll(SaveProgressSoonAsync(force: true), _readingWords?.FlushAsync() ?? Task.CompletedTask);
+    }
+
+    public void TrimReaderCaches(bool backgrounded)
+    {
+        ClearFootnoteTablePreviewCache();
+        if (_readerHost is NativeReaderHost host) host.TrimReaderCaches(backgrounded);
+        else NativeReaderHost.TrimSharedReaderCaches(clearAll: true);
     }
 
     public void Resume()
     {
+        (_readerHost as NativeReaderHost)?.ResumeReaderCaches();
         _isReaderForeground = true;
         CancelSurfaceGesture(clearTouches: true);
+        ObserveReadingWords();
+        if (_readingWords is not null) _ = _readingWords.LoadAsync();
         if (_ready && !_listeningClock.IsPlaying)
             _activityClock.Resume(DateTimeOffset.UtcNow);
     }
@@ -140,6 +163,7 @@ public partial class ReaderPage
 
     private sealed record TocEntry(string Title, int ChapterIndex, string? Target, int Level)
     {
+        public double? PdfTop { get; init; }
         public string NavigationFragment { get; } = ResolveFragment(Target);
         private static string ResolveFragment(string? target) => Uri.TryCreate(target, UriKind.Absolute, out var uri)
             ? DecodeTocFragment(uri.Fragment) : string.Empty;

@@ -274,6 +274,27 @@ public sealed partial class S3SyncIntegrationTests
     }
 
     [Fact]
+    public void OverlapBucketsPreserveBridgesAndExactEmptyRangesWithoutJoiningAdjacentPassages()
+    {
+        var book = Guid.NewGuid();
+        S3SyncAnnotation Row(int start, int end, string chapter = "a") => new()
+        {
+            Id = Guid.NewGuid(), BookId = book, ChapterPath = chapter, StartOffset = start, EndOffset = end
+        };
+        var first = Row(0, 20); var last = Row(21, 40); var bridge = Row(18, 25);
+        var adjacent = Row(40, 45); var other = Row(0, 20, "b");
+        var point = Row(int.MaxValue, int.MaxValue); var samePoint = Row(int.MaxValue, int.MaxValue);
+        var buckets = S3SyncService.AnnotationOverlapBuckets([last, first, adjacent, point, other, bridge, samePoint]);
+        Assert.Equal(buckets[first.Id], buckets[bridge.Id]);
+        Assert.Equal(buckets[last.Id], buckets[bridge.Id]);
+        Assert.NotEqual(buckets[last.Id], buckets[adjacent.Id]);
+        Assert.NotEqual(buckets[first.Id], buckets[other.Id]);
+        Assert.Equal(buckets[point.Id], buckets[samePoint.Id]);
+        Assert.Equal(4096, S3SyncService.AnnotationOverlapBuckets(
+            Enumerable.Range(0, 4096).Select(i => Row(2 * i, 2 * i + 1))).Values.Distinct().Count());
+    }
+
+    [Fact]
     public void DuplicateAnnotationPredicateMatchesSamePassage()
     {
         var bookId = Guid.NewGuid();

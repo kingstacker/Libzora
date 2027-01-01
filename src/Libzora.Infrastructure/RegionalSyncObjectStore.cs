@@ -4,11 +4,74 @@ namespace Libzora.Infrastructure;
 
 /// <summary>All application sync providers use a fixed namespace for the open library's region.</summary>
 internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountService accounts, AccountRegion region)
-    : ISyncObjectStore, ISyncServerClockSource
+    : ISyncObjectStore, ISyncBatchDeleteStore, ISyncRevisionedCleanupStore, ISyncMultipartCleanupStore,
+      ISyncServerClockSource, ISyncSnapshotReferencesStore, IOfficialCloudDeltaStore
 {
     private readonly string _root = "regions/" + AccountRegions.Slug(region) + "/";
 
+    public int DeltaProtocol => (inner as IOfficialCloudDeltaStore)?.DeltaProtocol ?? 0;
+    public long WriteEpoch => (inner as IOfficialCloudDeltaStore)?.WriteEpoch ?? 0;
+    public long RestoreEpoch => (inner as IOfficialCloudDeltaStore)?.RestoreEpoch ?? 0;
+    public void PrepareRestore(Guid source, long cursor) => ((IOfficialCloudDeltaStore)inner).PrepareRestore(source, cursor);
+    public async Task<CloudHistoryView> HistoryAsync(CloudHistoryAction? action, CancellationToken token)
+    {
+        await CheckAsync(token);
+        var page = await ((IOfficialCloudDeltaStore)inner).HistoryAsync(action, token);
+        return page with { Items = page.Items.Select(item => item with { Key = Unmap(item.Key) }).ToArray() };
+    }
+    public long DeltaCursor => (inner as IOfficialCloudDeltaStore)?.DeltaCursor ?? 0;
+    public void SuggestSnapshotReferences(IEnumerable<string> keys) =>
+        (inner as IOfficialCloudDeltaStore)?.SuggestSnapshotReferences(keys.Select(Map));
+    public string? SnapshotVersionTag(string key) => (inner as IOfficialCloudDeltaStore)?.SnapshotVersionTag(Map(key));
+    public void SetDeltaCommit(string key, string commitId) =>
+        ((IOfficialCloudDeltaStore)inner).SetDeltaCommit(Map(key), commitId);
+
+    public async Task<CloudDeltaPage> ReadDeltaChangesAsync(long after, CancellationToken token)
+    {
+        await CheckAsync(token);
+        var page = await ((IOfficialCloudDeltaStore)inner).ReadDeltaChangesAsync(after, token);
+        return page with { Changes = page.Changes.Select(change => change with { Key = Unmap(change.Key) }).ToArray() };
+    }
+
+    public bool SupportsSnapshotReferences => inner is ISyncSnapshotReferencesStore { SupportsSnapshotReferences: true };
+
+    public async Task SetSnapshotReferencesAsync(string key, IReadOnlyList<string> references, IReadOnlyList<string[]> requiredGroups, bool compatible, CancellationToken token)
+    {
+        await CheckAsync(token);
+        if (inner is ISyncSnapshotReferencesStore registry)
+            await registry.SetSnapshotReferencesAsync(Map(key), references.Select(Map).ToArray(), requiredGroups.Select(group => group.Select(Map).ToArray()).ToArray(), compatible, token);
+    }
+
     public TimeSpan? ServerClockOffset => (inner as ISyncServerClockSource)?.ServerClockOffset;
+    public bool SupportsRevisionedCleanup => inner is ISyncRevisionedCleanupStore { SupportsRevisionedCleanup: true };
+    public bool SupportsMultipartCleanup => inner is ISyncMultipartCleanupStore { SupportsMultipartCleanup: true };
+
+    public async Task<int> CleanupIncompleteMultipartUploadsAsync(string prefix, TimeSpan retention, CancellationToken cancellationToken)
+    {
+        if (inner is not ISyncMultipartCleanupStore { SupportsMultipartCleanup: true } multipart) return 0;
+        await CheckAsync(cancellationToken);
+        return await multipart.CleanupIncompleteMultipartUploadsAsync(Map(prefix), retention, cancellationToken);
+    }
+
+    public async Task<SyncVersionedListing> ListObjectsWithRevisionAsync(string prefix, CancellationToken cancellationToken)
+    {
+        if (inner is not ISyncRevisionedCleanupStore revisioned)
+            throw new NotSupportedException("Store does not support revisioned cleanup.");
+        await CheckAsync(cancellationToken);
+        var listing = await revisioned.ListObjectsWithRevisionAsync(Map(prefix), cancellationToken);
+        return new(listing.Revision, listing.Objects.Select(item => item with { Key = Unmap(item.Key) }).ToArray());
+    }
+
+    public async Task<string> DeleteBatchIfRevisionAsync(
+        IReadOnlyList<string> keys,
+        string expectedRevision,
+        CancellationToken cancellationToken)
+    {
+        if (inner is not ISyncRevisionedCleanupStore revisioned)
+            throw new NotSupportedException("Store does not support revisioned cleanup.");
+        await CheckAsync(cancellationToken);
+        return await revisioned.DeleteBatchIfRevisionAsync(keys.Select(Map).ToArray(), expectedRevision, cancellationToken);
+    }
 
     public async Task<IReadOnlyList<string>> ListKeysAsync(string prefix, CancellationToken cancellationToken)
     {
@@ -21,7 +84,7 @@ internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountSer
     {
         await CheckAsync(cancellationToken);
         var items = await inner.ListObjectsAsync(Map(prefix), cancellationToken);
-        return items.Select(item => new SyncObjectMetadata(Unmap(item.Key), item.LastModified)).ToArray();
+        return items.Select(item => item with { Key = Unmap(item.Key) }).ToArray();
     }
 
     public async Task<bool> ExistsAsync(string key, CancellationToken cancellationToken)
@@ -46,6 +109,17 @@ internal sealed class RegionalSyncObjectStore(ISyncObjectStore inner, AccountSer
     {
         await CheckAsync(cancellationToken);
         await inner.DeleteAsync(Map(key), cancellationToken);
+    }
+
+    public async Task DeleteBatchAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    {
+        await CheckAsync(cancellationToken);
+        var mapped = keys.Select(Map).ToArray();
+        if (inner is ISyncBatchDeleteStore batchStore)
+            await batchStore.DeleteBatchAsync(mapped, cancellationToken);
+        else
+            foreach (var key in mapped)
+                await inner.DeleteAsync(key, cancellationToken);
     }
 
     public async Task TestWriteAsync(string prefix, CancellationToken cancellationToken)

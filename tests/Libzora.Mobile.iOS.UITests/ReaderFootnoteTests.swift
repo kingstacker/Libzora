@@ -36,6 +36,23 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertEqual(position.label, original)
     }
 
+    func testShortNoteKeepsTheTextInsideTheExistingCardInsets() {
+        let original = openBook("旧式锚点")
+        showFirstFootnote(x: 36)
+        let text = noteText("旧式锚点的完整注释。")
+        XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
+        let card = app.otherElements["reader.footnote.card"]
+        XCTAssertEqual(text.frame.minX - card.frame.minX, 14, accuracy: 1)
+        XCTAssertEqual(card.frame.maxX - text.frame.maxX, 14, accuracy: 1)
+        XCTAssertLessThan(text.frame.height, 220, "A short note must not grow to the scrolling cap")
+        XCTAssertLessThanOrEqual(text.frame.maxY, card.frame.maxY - 13)
+        XCTAssertEqual(position.label, original)
+        checkpoint("脚注回归-原生两端对齐文本保留内边距与短注高度")
+        app.buttons["reader.footnote.close"].tap()
+        XCTAssertTrue(waitUntil { !card.exists })
+        XCTAssertEqual(position.label, original)
+    }
+
     func testEarlyFootnoteSurvivesLateReaderLabelRefresh() {
         app.terminate()
         app.launchArguments = ["--libzora-disable-restore", "--libzora-test-late-footnote-labels"]
@@ -102,6 +119,22 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertFalse(noteText("未找到注释内容").exists)
         XCTAssertEqual(position.label, original)
         checkpoint("脚注回归-图片注释数据")
+    }
+
+    func testFigureCardMatchesBodyMarginsAndCentersPreview() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Portrait iPhone layout") }
+        let original = openBook("图片数据")
+        // The first line contains a separate image footnote at x=76 and a right-of-center 图 1-4.
+        showFirstFootnote(x: 238)
+        let media = app.buttons["reader.footnote.media"]
+        XCTAssertTrue(media.waitForExistence(timeout: 10), app.debugDescription)
+        let card = app.otherElements["reader.footnote.card"].frame
+        let body = app.windows.firstMatch.frame.insetBy(dx: 24, dy: 0) // Fixture ReaderBodyPadding.
+        XCTAssertEqual(card.minX, body.minX, accuracy: 1)
+        XCTAssertEqual(card.maxX, body.maxX, accuracy: 1)
+        XCTAssertEqual(media.frame.midX, card.midX, accuracy: 1)
+        XCTAssertEqual(position.label, original)
+        checkpoint("图表回归-浮窗与正文左右对齐且图片居中")
     }
 
     func testChapterLinkNavigatesWithoutOpeningFootnote() {
@@ -384,6 +417,23 @@ final class ReaderFootnoteTests: XCTestCase {
         checkpoint("小组件快跳-取消慢打开后保持数据页")
     }
 
+    func testWidgetBookCanRetryFailedColdLibraryLoad() throws {
+        let id = try XCTUnwrap(UUID(uuidString: String(libraryBook("跨文件多段").identifier.dropFirst("book.".count))))
+        app.terminate()
+        app.launchArguments = ["--libzora-disable-restore", "--libzora-test-launch-library-failure",
+                               "--libzora-test-cold-widget-book", id.uuidString]
+        app.launch()
+        let retry = app.buttons["library.retry"]
+        XCTAssertTrue(waitUntil(timeout: 15) { retry.isHittable })
+        XCTAssertFalse(app.descendants(matching: .any)["launch.brand"].exists)
+        retry.tap()
+        XCTAssertTrue(waitUntil(timeout: 40) {
+            self.position.isHittable && !self.app.descendants(matching: .any)["reader.entry.cover"].exists
+        })
+        showReaderChrome()
+        XCTAssertTrue(app.otherElements["reader.topToolbar"].staticTexts["脚注回归·跨文件多段"].isHittable)
+    }
+
     func testWidgetColdBookShowsTheIconBeforeItsRenderedPage() throws {
         guard #available(iOS 16.4, *) else { throw XCTSkip("URL launch requires iOS 16.4") }
         let id = try XCTUnwrap(UUID(uuidString: String(libraryBook("跨文件多段").identifier.dropFirst("book.".count))))
@@ -398,7 +448,7 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertFalse(app.scrollViews["library.ready"].isHittable)
         checkpoint("小组件冷启动-目标未就绪时保持图标页")
         XCTAssertTrue(waitUntil(timeout: 40) { self.position.isHittable && !brand.exists })
-        checkpoint("小组件冷启动-图标左滑进入目标正文")
+        checkpoint("小组件冷启动-图标淡出进入目标正文")
     }
 
     func testWidgetColdDashboardStartsAtTheIconAndSelectsItsTab() throws {
@@ -409,7 +459,7 @@ final class ReaderFootnoteTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["page.dashboard"].waitForExistence(timeout: 40))
         XCTAssertTrue(app.tabBars.buttons["统计"].isSelected)
         XCTAssertFalse(position.exists)
-        checkpoint("小组件冷启动-图标左滑进入阅读数据")
+        checkpoint("小组件冷启动-图标淡出进入阅读数据")
     }
 
     private func libraryBook(_ label: String) -> XCUIElement {
@@ -436,7 +486,7 @@ final class ReaderFootnoteTests: XCTestCase {
     }
 
     private func noteText(_ text: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        app.textViews.matching(NSPredicate(format: "identifier == 'reader.footnote.text' AND label CONTAINS %@", text)).firstMatch
     }
 
     private func showFirstFootnote(x: CGFloat = 76) {

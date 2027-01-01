@@ -16,7 +16,8 @@ internal static class CalibreExecutableLocator
         DesktopOperatingSystem operatingSystem,
         string? programFiles = null,
         string? programFilesX86 = null,
-        string? userProfile = null)
+        string? userProfile = null,
+        string? localApplicationData = null)
     {
         var executableName = ToolName("ebook-convert", operatingSystem);
         var resolvedOverride = ResolveOverride(overridePath, executableName, operatingSystem);
@@ -26,6 +27,10 @@ internal static class CalibreExecutableLocator
             Path.Combine(applicationDirectory, "Calibre", executableName),
             Path.Combine(applicationDirectory, "Calibre2", executableName)
         };
+        if (CalibreSetupService.LocateInstalledBundledConverter(applicationDirectory, localApplicationData,
+                operatingSystem, System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture) is { } bundled)
+            candidates.Insert(0, bundled);
+        AddManagedConverterCandidates(candidates, operatingSystem, localApplicationData, executableName);
         switch (operatingSystem)
         {
             case DesktopOperatingSystem.Windows:
@@ -58,6 +63,34 @@ internal static class CalibreExecutableLocator
             }
         }
         return candidates.Where(File.Exists).Select(Path.GetFullPath).FirstOrDefault();
+    }
+
+    internal static string? GetManagedConverterDirectory(string? localApplicationData) =>
+        string.IsNullOrWhiteSpace(localApplicationData)
+            ? null
+            : Path.Combine(localApplicationData, "Libzora", "CalibreConverter");
+
+    private static void AddManagedConverterCandidates(
+        List<string> candidates,
+        DesktopOperatingSystem operatingSystem,
+        string? localApplicationData,
+        string executableName)
+    {
+        var managedRoot = GetManagedConverterDirectory(localApplicationData);
+        if (string.IsNullOrWhiteSpace(managedRoot)) return;
+
+        if (operatingSystem == DesktopOperatingSystem.MacOS)
+        {
+            candidates.Add(Path.Combine(managedRoot, "calibre-converter.app", "Contents", "MacOS", executableName));
+            candidates.Add(Path.Combine(managedRoot, "calibre.app", "Contents", "MacOS", executableName));
+            candidates.Add(Path.Combine(managedRoot, executableName));
+            return;
+        }
+
+        candidates.Add(Path.Combine(managedRoot, executableName));
+        candidates.Add(Path.Combine(managedRoot, "Calibre", executableName));
+        candidates.Add(Path.Combine(managedRoot, "Calibre2", executableName));
+        candidates.Add(Path.Combine(managedRoot, "calibre", executableName));
     }
 
     public static DesktopOperatingSystem CurrentOperatingSystem()

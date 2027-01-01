@@ -59,6 +59,19 @@ internal sealed partial record KindleRawBookText
         return true;
     }
 
+    // Kindle MOBI6 saves the opening block just after an explicit page break, rather
+    // than the nested font/bold text byte. Use it only if the reverse map proves that
+    // the same first visible character will be restored (no intervening image).
+    internal long MobiResumePoint(long textPosition)
+    {
+        if (GetVisibleIndex() is not { } visible) return textPosition;
+        var block = visible.Blocks.FirstOrDefault(b => visible.Starts[b.Start] == textPosition);
+        if (block is null || block.SourceStart >= textPosition
+            || !Text.AsSpan(0, block.SourceStart).EndsWith("<mbp:pagebreak/>"u8)) return textPosition;
+        return ExtractBookmarkAnchorAt(block.SourceStart, out _, out _, out _, out var canonical)
+            && canonical == textPosition ? block.SourceStart : textPosition;
+    }
+
     private static int SafeBoundary(string text, int end) => end > 0 && end < text.Length
         && char.IsHighSurrogate(text[end - 1]) && char.IsLowSurrogate(text[end]) ? end - 1 : end;
 }

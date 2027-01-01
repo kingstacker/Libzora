@@ -3,7 +3,7 @@
              x:Class="Libzora.Mobile.MobileApp">
   <Application.Resources>
     <ResourceDictionary>
-      <FontFamily x:Key="MobileUiFontFamily">avares://Libzora.Mobile/Assets/Fonts#KingHwaOldSong</FontFamily>
+      <FontFamily x:Key="MobileUiFontFamily">fonts:LibzoraMobile#KingHwaOldSong, $Default</FontFamily>
       <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="avares://Libzora.Mobile/Styles/MobileTokens.axaml" />
         <ResourceInclude Source="avares://Libzora.Mobile/Styles/MobileIcons.axaml" />

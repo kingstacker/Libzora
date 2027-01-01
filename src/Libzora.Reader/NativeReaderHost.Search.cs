@@ -128,6 +128,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             TextOffset = anchor.TextOffset,
             ImageIndex = anchor.ImageIndex,
+            ImageFraction = anchor.ImageFraction,
             PageIndex = anchor.PageIndex,
             RunY = anchor.RunY,
             SliceFraction = anchor.SliceFraction
@@ -157,7 +158,12 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         if (_disposed || _composePending || _layout is not { Pages.Count: > 0 }
             || ReaderContentPosition.Validate(position) is not { } valid) return false;
         var (page, image) = ResolveViewportReadingAnchor(ToViewportReadingAnchor(valid));
-        if (!IsScroll) return page >= _pageIndex && page <= _pageIndex + (IsSpread ? 1 : 0);
+        if (!IsScroll) return page >= _pageIndex && page <= _pageIndex + (HasSecondPage(_pageIndex) ? 1 : 0);
+        if (image is not null && valid.ImageFraction is { } fraction)
+        {
+            var point = page * ScrollPageHeight + ImageAnchorY(image, fraction);
+            return point >= _scrollOffset - 0.001 && point < _scrollOffset + Bounds.Height;
+        }
         var rect = image?.Rect ?? _layout.GetCharRect(page, valid.TextOffset);
         var y = page * _layout.Pages[0].Height + (rect?.Top ?? valid.SliceFraction * _layout.Pages[0].Height);
         var bottom = rect is { } bounds ? y + bounds.Height : y;
@@ -168,7 +174,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         var viewportWidth = Math.Max(1, Bounds.Width);
         var viewportHeight = Math.Max(1, Bounds.Height);
-        if (IsContinuousProseScroll)
+        if (UsesContinuousChapterScroll)
         {
             var maximum = MaxScrollOffset;
             var ratio = maximum > 0 ? Math.Clamp(_scrollOffset / maximum, 0, 1)

@@ -31,7 +31,7 @@ public sealed class MobileTestApplication
 
 public sealed class MobileUiSession : IDisposable
 {
-    public HeadlessUnitTestSession Session { get; } = HeadlessUnitTestSession.StartNew(typeof(MobileTestApplication));
+    public MobileUiDispatcher Session { get; } = new(HeadlessUnitTestSession.StartNew(typeof(MobileTestApplication)));
     public void Dispose() => Session.Dispose();
 }
 

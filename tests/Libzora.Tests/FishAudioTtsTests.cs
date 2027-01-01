@@ -22,7 +22,7 @@ public sealed class FishAudioTtsTests
             Assert.Equal("测试文本", body.RootElement.GetProperty("text").GetString());
             Assert.Equal(FishAudioTtsEngine.PresetVoices[0].Id, body.RootElement.GetProperty("reference_id").GetString());
             Assert.Equal("mp3", body.RootElement.GetProperty("format").GetString());
-            Assert.Equal("s3-pro-free", body.RootElement.GetProperty("model").GetString());
+            Assert.False(body.RootElement.TryGetProperty("model", out _)); // Documented header, never an invented body parameter.
             Assert.Equal(1.25, body.RootElement.GetProperty("prosody").GetProperty("speed").GetDouble());
             Assert.Equal(20 * Math.Log10(0.5), body.RootElement.GetProperty("prosody").GetProperty("volume").GetDouble(), 8);
             return new HttpResponseMessage(HttpStatusCode.OK)
@@ -124,7 +124,7 @@ public sealed class FishAudioTtsTests
         using var engine = new FishAudioTtsEngine(() => Guid.NewGuid().ToString("N"), client);
         var result = await engine.SynthesizeAsync("文字", new TtsOptions());
         Assert.False(result.IsSuccess);
-        Assert.Contains("无效或权限不足", result.ErrorMessage);
+        Assert.Contains(status == HttpStatusCode.Unauthorized ? "无效或权限不足" : "账号权限不足", result.ErrorMessage);
         Assert.Equal(1, handler.Count);
     }
 

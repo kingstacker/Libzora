@@ -61,7 +61,7 @@ public partial class ReaderPage
                 _book.Id,
                 _bookFile.Id,
                 _isPdf ? $"{PdfPageChapterPrefix}{_pdfPage}" : ChapterPathAt(_chapterIndex),
-                null,
+                (_readerHost as NativePdfReaderHost)?.CaptureViewState(),
                 _isPdf ? Math.Max(0, _pdfPage - 1) : _chapterIndex,
                 _isPdf ? 0 : (int)Math.Clamp(_epubPosition, 0, int.MaxValue),
                 Math.Clamp(_overallProgress * 100, 0, 100),
@@ -69,11 +69,14 @@ public partial class ReaderPage
                 now)
             { ContentPosition = (_readerHost as IReaderPositionHost)?.CaptureContentPosition() };
             if (progress is null) return false;
+            // iOS pauses, then detaches the same reader. Do not create a
+            // second progress/stat change just to advance its wall clock.
+            if (_lastSavedProgress is { } last && (progress with { UpdatedAt = last.UpdatedAt }) == last
+                && Interlocked.Read(ref _unsavedSeconds) == 0 && Interlocked.Read(ref _unsavedListeningSeconds) == 0)
+                return true;
             if (!preservingBody)
             {
                 await _modules.Reader.Data.SaveProgressAsync(progress, token);
-                if (_lastSavedProgress is null || _lastSavedProgress.UpdatedAt <= progress.UpdatedAt)
-                    _lastSavedProgress = progress;
             }
 
             // The dashboard, library grid and continue card read reading stats.
@@ -85,6 +88,9 @@ public partial class ReaderPage
             await _modules.Reader.Data.AddReadingTimeAsync(
                 _book.Id, _bookFile.Id, totalSeconds, progress.ProgressPercent, progress.ChapterIndex, chapters,
                 listeningSeconds, days, now, token);
+            // A stats failure must still retry even when elapsed time is zero.
+            if (!preservingBody && (_lastSavedProgress is null || _lastSavedProgress.UpdatedAt <= progress.UpdatedAt))
+                _lastSavedProgress = progress;
             return true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -122,6 +128,7 @@ public partial class ReaderPage
     {
         if (visible)
         {
+            _placingPageNote = false;
             _longPress.Stop();
             _selectionArmed = false;
             _expectSelection = false;
@@ -146,6 +153,7 @@ public partial class ReaderPage
     private Task? _activeTransitionTask;
     private long _activeTurnId;
     private ReaderTransitionPlayer.InteractiveTransitionSession? _interactiveDrag;
+    private NativeReaderHost? _chapterDragHost;
     private int _interactiveDragDirection;
     private int _interactiveDragVisualDirection;
     private bool _dragAttempted;
@@ -164,7 +172,13 @@ public partial class ReaderPage
         TransitionFront,
         TransitionEdge,
         ReaderPaper,
-        ReaderHostSlot);
+        ReaderHostSlot,
+        PageInk: _usesNativeFrontend && !_isPdf && !IsMangaMode && !IsEpubScrollMode
+            ? _readerHost as NativeReaderHost : null);
+
+    public Func<bool>? ReduceMotion { get; init; }
+    private MobilePageAnimation PageAnimation => ReduceMotion?.Invoke() == true
+        ? MobilePageAnimation.None : _shell.Preferences.Current.ReaderPageAnimation;
 
     private static int ResolveTransitionAnimation(MobilePageAnimation animation) => animation switch
     {
@@ -220,13 +234,19 @@ public partial class ReaderPage
         if (_pendingDragScroll is { } pending)
         {
             _pendingDragScroll = null;
+            ObserveReadingWords(forward: _interactiveDragDirection > 0);
             ApplyScrollUpdate(pending.Top, pending.Left);
         }
     }
 
     private void RevertPendingDragScroll()
     {
-        if (_readerHost is NativeReaderHost host && _interactiveDragDirection != 0)
+        if (_chapterDragHost is { } preview)
+        {
+            _chapterDragHost = null;
+            preview.EndChapterDragPreview();
+        }
+        else if (_readerHost is NativeReaderHost host && _interactiveDragDirection != 0)
         {
             _suppressScrollUpdatesDuringDrag = true;
             try
@@ -281,6 +301,8 @@ public partial class ReaderPage
         // The finger always wins: stop any coasting before selection, chrome
         // or multi-touch branches can return early.
         StopScrollInertia();
+        if (_readerHost is NativeReaderHost { IsAutoScrolling: true } autoScrollingHost)
+            autoScrollingHost.SetAutoScroll(false);
         TrackTouchPressed(e);
         // The native frontend draws its selection toolbar in SwiftUI, so the
         // Avalonia layer stays hidden while a selection is active.
@@ -289,7 +311,7 @@ public partial class ReaderPage
             // A tap outside the floating toolbar dismisses the selection
             // instead of turning the page or toggling the chrome.
             CancelPress();
-            ClearSelection();
+            if (!TryPressSelection(e)) ClearSelection();
             e.Handled = true;
             return;
         }
@@ -320,7 +342,7 @@ public partial class ReaderPage
         _selectionArmed = false;
         _expectSelection = false;
         _tapConsumed = false;
-        if (MobileReaderPagingPolicy.AllowsSurfaceSelection(IsChromeVisible, IsMangaPannable)
+        if (!_placingPageNote && MobileReaderPagingPolicy.AllowsSurfaceSelection(IsChromeVisible, IsMangaPannable)
             && CanUseCommittedEpubPosition())
         {
             _longPress.Start();
@@ -333,6 +355,7 @@ public partial class ReaderPage
 
     private void CancelPress()
     {
+        _selectionDrag = null;
         _longPress.Stop();
         _pressPoint = null;
         _selectionArmed = false;
@@ -375,6 +398,7 @@ public partial class ReaderPage
     /// <summary>Stops the host from treating a finger drag as a text selection.</summary>
     private void OnSurfaceMoved(object? sender, PointerEventArgs e)
     {
+        if (DragSelection(e)) return;
         if (TrackTouchMoved(e))
         {
             e.Handled = true;
@@ -404,16 +428,19 @@ public partial class ReaderPage
         var dt = (nowTicks - _lastDragTicks) / (double)Stopwatch.Frequency;
         if (dt > 0.002)
         {
-            var instantVelocityX = (current.X - _lastDragX) / dt;
-            _dragVelocityX = _dragVelocityX * 0.4 + instantVelocityX * 0.6;
+            _dragVelocityX = MobileReaderScrollPhysics.SampleVelocity(_dragVelocityX, current.X - _lastDragX, dt);
             _lastDragX = current.X;
-            var instantVelocityY = (current.Y - _lastDragY) / dt;
-            _dragVelocityY = _dragVelocityY * 0.4 + instantVelocityY * 0.6;
+            _dragVelocityY = MobileReaderScrollPhysics.SampleVelocity(_dragVelocityY, current.Y - _lastDragY, dt);
             _lastDragY = current.Y;
             _lastDragTicks = nowTicks;
         }
 
-        if (Math.Abs(current.X - start.X) > TapSlop || Math.Abs(current.Y - start.Y) > TapSlop)
+        var dxStart = current.X - start.X;
+        var dyStart = current.Y - start.Y;
+        var verticalSlop = IsContinuousVerticalScroll && !IsChromeVisible && Math.Abs(dyStart) >= Math.Abs(dxStart)
+            ? VerticalScrollSlop
+            : TapSlop;
+        if (Math.Abs(dxStart) > TapSlop || Math.Abs(dyStart) > verticalSlop)
         {
             _pressMoved = true;
             _longPress.Stop();
@@ -446,7 +473,7 @@ public partial class ReaderPage
             // Press already stopped coasting. Repeated stop/flush calls here
             // would force a SwiftUI state update on every tiny touch movement.
             if (_scrollInertiaVelocityY != 0) StopScrollInertia();
-            if (IsMangaZoomed)
+            if (mangaHost.CanPanManga)
             {
                 mangaHost.PanMangaBy(new Vector(-delta.X, -delta.Y));
             }
@@ -491,16 +518,19 @@ public partial class ReaderPage
     {
         if (!_ready || IsChromeVisible || _isPdf || _turning) return;
         if (_activeTransitionTask is { IsCompleted: false }) return;
-        if (_readerHost is not NativeReaderHost host || !host.IsLayoutComplete) return;
+        if (_readerHost is not NativeReaderHost host || host.IsNavigationPending) return;
 
         var animation = IsPowerSavingActive
             ? ReaderTransitionPlayer.AnimationNone
-            : ResolveTransitionAnimation(_shell.Preferences.Current.ReaderPageAnimation);
+            : ResolveTransitionAnimation(PageAnimation);
         if (IsEpubScrollMode || animation is not (ReaderTransitionPlayer.AnimationPush or ReaderTransitionPlayer.AnimationCurl))
             return;
 
         var direction = MobileReaderPagingPolicy.SwipeDirection(dx, _layout.VerticalWriting, _isPdf, IsRightToLeftPaging);
-        if (direction == 0 || !host.CanTurn(direction)) return;
+        if (direction == 0) return;
+        var boundary = !host.CanTurn(direction);
+        if (!host.IsLayoutComplete && !host.PaginatedChapterPreloadEnabled) return;
+        if (boundary && !host.CanPreviewChapterDrag(direction)) return;
 
         var visualDirection = MobileReaderPagingPolicy.VisualDirection(direction, _layout.VerticalWriting, _isPdf, IsRightToLeftPaging);
         _suppressScrollUpdatesDuringDrag = true;
@@ -512,8 +542,23 @@ public partial class ReaderPage
             return;
         }
 
-        host.SetResumeMarker(null);
-        host.TurnPage(direction);
+        if (boundary)
+        {
+            // The preview is paint-only. Leave progress, bookmarks and speech
+            // on the outgoing page until the user commits the gesture.
+            _suppressScrollUpdatesDuringDrag = false;
+            if (!host.TryBeginChapterDragPreview(direction))
+            {
+                session.Cancel();
+                return;
+            }
+            _chapterDragHost = host;
+        }
+        else
+        {
+            host.SetResumeMarker(null);
+            host.TurnPage(direction);
+        }
         _interactiveDrag = session;
         _interactiveDragDirection = direction;
         _interactiveDragVisualDirection = visualDirection;
@@ -533,6 +578,7 @@ public partial class ReaderPage
 
     private void OnSurfaceReleased(object? sender, PointerReleasedEventArgs e)
     {
+        DragSelection(e);
         if (TrackTouchReleased(e))
         {
             CancelInteractiveDragImmediate();
@@ -563,12 +609,15 @@ public partial class ReaderPage
         {
             _interactiveDrag = null;
             ConsumeSurfaceRelease(e);
+            var age = _lastDragTicks > 0
+                ? (Stopwatch.GetTimestamp() - _lastDragTicks) / (double)Stopwatch.Frequency : 0;
+            var velocityX = MobileReaderScrollPhysics.ReleaseFingerVelocity(_dragVelocityX, age);
             var forwardFlick = _interactiveDragVisualDirection >= 0
-                ? _dragVelocityX < -260
-                : _dragVelocityX > 260;
+                ? velocityX < -260
+                : velocityX > 260;
             var backwardFlick = _interactiveDragVisualDirection >= 0
-                ? _dragVelocityX > 260
-                : _dragVelocityX < -260;
+                ? velocityX > 260
+                : velocityX < -260;
             var commit = !backwardFlick && (drag.Progress >= 0.25 || forwardFlick);
             _ = FinishInteractiveDragAsync(drag, commit);
             return;
@@ -588,11 +637,11 @@ public partial class ReaderPage
                 var finalDelta = end.Y - _lastPanPoint.Y;
                 if (Math.Abs(finalDelta) > 0.01)
                 {
-                    scrollHost.ScrollByPixel(IsEpubScrollMode ? MobileReaderScrollPhysics.ScaleDragDelta(-finalDelta) : -finalDelta);
+                    scrollHost.ScrollByPixel(MobileReaderScrollPhysics.ScaleDragDelta(-finalDelta));
                     var now = Stopwatch.GetTimestamp();
                     var elapsed = (now - _lastDragTicks) / (double)Stopwatch.Frequency;
                     if (elapsed > 0.002)
-                        _dragVelocityY = _dragVelocityY * 0.4 + finalDelta / elapsed * 0.6;
+                        _dragVelocityY = MobileReaderScrollPhysics.SampleVelocity(_dragVelocityY, finalDelta, elapsed);
                     _lastDragTicks = now;
                 }
                 StartScrollInertia(scrollHost);
@@ -622,6 +671,39 @@ public partial class ReaderPage
         }
         else if (!_pressMoved && Math.Abs(dx) <= TapSlop && Math.Abs(dy) <= TapSlop)
         {
+            if (_usesNativeFrontend && IsMangaMode && _readerHost is NativeReaderHost mangaHost
+                && (_placingPageNote || !IsChromeVisible) && HandleMangaNoteTap(mangaHost, TranslateToHost(end)))
+            {
+                CancelPendingDelayedTap();
+                ConsumeSurfaceRelease(e);
+                return;
+            }
+            if (_placingPageNote && _readerHost is NativePdfReaderHost placing)
+            {
+                CancelPendingDelayedTap();
+                placing.CancelPointerInteraction();
+                ConsumeSurfaceRelease(e);
+                placing.TryPlacePageNote(TranslateToHost(end));
+                return;
+            }
+            var (viewportLeft, viewportWidth) = ResolveTapViewport();
+            var ratio = MobileReaderPagingPolicy.TapRatio(end.X, viewportLeft, viewportWidth);
+            // Like desktop, a fitted comic reserves its edges for paging, even on
+            // repeated taps. Keep double-tap zoom in the middle and reset anywhere
+            // when zoomed. Let links and annotations claim the release first.
+            if (_usesNativeFrontend && IsMangaMode && !IsMangaVerticalScroll && !IsMangaZoomed && !IsChromeVisible
+                && MobileReaderPagingPolicy.TapDirection(ratio, false) != 0)
+            {
+                CancelPendingDelayedTap();
+                _lastPdfTapAt = DateTimeOffset.MinValue;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_disposed && !_tapConsumed && !IsChromeVisible && IsMangaMode && !IsMangaVerticalScroll && !IsMangaZoomed)
+                        HandleTap(ratio);
+                }, DispatcherPriority.Input);
+                ResumePendingSpeechRestartIfIdle();
+                return;
+            }
             // Double-tap zooms to 2x at the tapped point or resets back to fit on PDF/Manga.
             var now = DateTimeOffset.UtcNow;
             if ((_isPdf || IsMangaMode) && !IsChromeVisible && (now - _lastPdfTapAt).TotalMilliseconds <= 300
@@ -638,8 +720,6 @@ public partial class ReaderPage
 
             // The host reports link, annotation and figure hits after this
             // tunnel handler, but only a gesture that stayed a tap reaches it.
-            var (viewportLeft, viewportWidth) = ResolveTapViewport();
-            var ratio = MobileReaderPagingPolicy.TapRatio(end.X, viewportLeft, viewportWidth);
             if ((_isPdf || IsMangaMode) && !IsChromeVisible)
             {
                 _lastPdfTapAt = now;
@@ -678,12 +758,11 @@ public partial class ReaderPage
         var target = commit ? 1d : 0d;
         var remaining = Math.Abs(target - drag.Progress);
         var durationMs = MobileReaderPagingPolicy.SwipeSettleDuration(
-            remaining, _usesNativeFrontend, _shell.Preferences.Current.ReaderPageAnimation);
-        var task = drag.FinishAsync(
-            target,
-            durationMs,
-            transitionCts.Token,
-            onBeforeReset: commit ? CommitPendingDragScroll : RevertPendingDragScroll);
+            remaining, _usesNativeFrontend, PageAnimation);
+        var task = _chapterDragHost is { } preview
+            ? FinishChapterDragAsync(preview, drag, commit, durationMs, transitionCts.Token)
+            : drag.FinishAsync(target, durationMs, transitionCts.Token,
+                onBeforeReset: commit ? CommitPendingDragScroll : RevertPendingDragScroll);
         _activeTransitionTask = task;
         try
         {

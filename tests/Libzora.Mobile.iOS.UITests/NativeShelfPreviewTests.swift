@@ -56,6 +56,7 @@ final class NativeShelfPreviewTests: XCTestCase {
         XCTAssertEqual(previewTitle.frame.width / sourceTitle.width, 1.1, accuracy: 0.06)
         let bookID = String(front.identifier.dropFirst("books.series.front.".count))
         let card = app.descendants(matching: .any)["book.preview.\(bookID)"]
+        XCTAssertLessThan(previewCount.frame.midX, card.frame.midX)
         XCTAssertEqual(card.frame.width / sourceCover.width, 1.1, accuracy: 0.06)
         XCTAssertGreaterThan(card.frame.height, sourceCover.height * 1.1)
         let menu = app.descendants(matching: .any)["book.preview.menu"]
@@ -79,6 +80,39 @@ final class NativeShelfPreviewTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["book.preview.seriesCount"].waitForExistence(timeout: 10))
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.10)).tap()
         XCTAssertTrue(wait { !self.app.buttons["book.action.details"].exists && front.isHittable })
+    }
+
+    func testSeriesVolumePreviewKeepsCoverCenter() throws {
+        let badge = try XCTUnwrap(app.buttons.matching(identifier: "books.series.公版阅读选集")
+            .allElementsBoundByIndex.first { $0.isHittable })
+        badge.tap()
+        let panel = app.descendants(matching: .any)["books.series.detail"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 10))
+        settle()
+        let prefix = "books.series.volume."
+        let volumes = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        let width = app.frame.width
+        let volume = try XCTUnwrap(volumes.allElementsBoundByIndex.last {
+            $0.isHittable && $0.frame.minX > 8 && $0.frame.maxX < width - 8
+        })
+        let id = String(volume.identifier.dropFirst(prefix.count))
+        let source = volume.frame
+        // The button includes title and author. Only the artwork is 1:1.45.
+        func centerY(_ frame: CGRect) -> CGFloat { frame.minY + frame.width * 1.45 / 2 }
+        volume.press(forDuration: 0.85)
+        XCTAssertTrue(app.buttons["book.action.details"].waitForExistence(timeout: 10))
+        settle()
+        let preview = app.descendants(matching: .any)["book.preview.\(id)"]
+        XCTAssertTrue(preview.exists)
+        XCTAssertEqual(preview.frame.midX, source.midX, accuracy: 1)
+        XCTAssertEqual(centerY(preview.frame), centerY(source), accuracy: 1)
+        let y = source.midY < app.frame.midY ? 0.08 : 0.87
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.035, dy: y)).tap()
+        XCTAssertTrue(wait { !preview.exists && volume.isHittable })
+        XCTAssertTrue(panel.exists)
+        XCTAssertEqual(volume.frame.midX, source.midX, accuracy: 1)
+        XCTAssertEqual(centerY(volume.frame), centerY(source), accuracy: 1)
+        app.buttons["books.series.close"].tap()
     }
 
     func testSeriesBadgeSurvivesOtherBookNavigationAndRefresh() {
@@ -138,12 +172,14 @@ final class NativeShelfPreviewTests: XCTestCase {
         let badge = app.buttons.matching(identifier: "books.series.公版阅读选集")
             .allElementsBoundByIndex.first { $0.isHittable && $0.value is String }!
         let originalCount = badge.value as? String
+        XCTAssertLessThan(badge.frame.midX, source.midX)
+        XCTAssertEqual(badge.frame.maxY, source.maxY, accuracy: 2)
         capture("series-expansion-before")
         for attempt in 1...3 {
             // The transparent UIKit touch layer and SwiftUI label share an
             // identifier; target the visible badge, not a stale bound index.
             app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: source.maxX - 16, dy: source.maxY - 12)).tap()
+                .withOffset(CGVector(dx: source.minX + 16, dy: source.maxY - 12)).tap()
             XCTAssertTrue(app.descendants(matching: .any)["books.series.detail"].waitForExistence(timeout: 10))
             capture("series-expanded-\(attempt)")
             app.buttons["books.series.close"].tap()
@@ -211,34 +247,33 @@ final class NativeShelfPreviewTests: XCTestCase {
                 settle()
             }
             capture("\(prefix)-\(appearance)-idle")
-            app.buttons["reader.听书"].tap()
+            app.openIdleSpeechPanel()
+            capture("\(prefix)-\(appearance)-speech-panel-idle")
+            app.buttons["reader.speech.play"].tap()
+            app.acceptSpeechConsentIfNeeded()
             let pause = app.buttons["reader.speech.pause"]
             XCTAssertTrue(pause.waitForExistence(timeout: 20))
-            // Starting playback hides ordinary chrome. Reveal it before comparing
-            // the three distinct surfaces, then reopen speech if it auto-docked.
+            capture("\(prefix)-\(appearance)-speech-panel-playing")
+            app.collapseActiveSpeechPanel()
+            let dock = app.buttons["reader.speech.edge"]
             if !search.exists {
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
             }
-            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertTrue(search.waitForExistence(timeout: 5) && search.isHittable)
             XCTAssertTrue(app.buttons["reader.目录"].isHittable)
-            let dock = app.buttons["reader.speech.dock"]
-            // Always begin this capture with a fresh expansion. An existing
-            // expanded bar may be just milliseconds away from its dock deadline.
-            XCTAssertTrue(dock.waitForExistence(timeout: 8))
-            dock.tap()
-            XCTAssertTrue(pause.exists)
-            capture("\(prefix)-\(appearance)-playing-three-bars")
+            XCTAssertTrue(dock.isHittable)
+            capture("\(prefix)-\(appearance)-playing-dock")
             search.tap()
             let query = app.textFields["reader.search.query"]
             XCTAssertTrue(query.waitForExistence(timeout: 10))
             query.typeText("xyz-no-match\n")
             settle()
-            expandSpeechControls()
-            capture("\(prefix)-\(appearance)-search-three-bars")
+            capture("\(prefix)-\(appearance)-search-during-playback")
             app.buttons["reader.search.close"].tap()
-            expandSpeechControls()
-            app.buttons["reader.speech.stop"].tap()
-            XCTAssertTrue(wait { !pause.exists && !dock.exists })
+            XCTAssertTrue(dock.waitForExistence(timeout: 5) && dock.isHittable)
+            dock.tap()
+            XCTAssertTrue(pause.waitForExistence(timeout: 5))
+            app.stopReaderSpeech()
             compareSelectionGlass(prefix: "\(prefix)-\(appearance)")
             if !app.buttons["reader.close"].exists {
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
@@ -263,28 +298,13 @@ final class NativeShelfPreviewTests: XCTestCase {
         let bar = app.descendants(matching: .any)["reader.selection.toolbar"]
         XCTAssertTrue(bar.exists)
         XCTAssertLessThan(bar.frame.height, 70)
-        var previousX: CGFloat = -.infinity
-        for action in ["复制", "划线", "笔记", "搜索", "词典", "AI", "翻译", "朗读"] {
-            let button = app.buttons["reader.\(action)"]
-            XCTAssertTrue(button.exists && button.isHittable)
-            XCTAssertGreaterThan(button.frame.midX, previousX)
-            previousX = button.frame.midX
-        }
+        app.assertSelectionActions(primary: "词典")
         capture("\(prefix)-selection-toolbar")
         highlight.press(forDuration: 0.6)
         XCTAssertTrue(app.descendants(matching: .any)["reader.highlight.palette"].waitForExistence(timeout: 5))
         capture("\(prefix)-selection-palette")
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
         XCTAssertTrue(wait { !bar.exists })
-    }
-
-    private func expandSpeechControls() {
-        let pause = app.buttons["reader.speech.pause"]
-        let dock = app.buttons["reader.speech.dock"]
-        XCTAssertTrue(wait {
-            if dock.exists { dock.tap() }
-            return pause.exists
-        }, "Playback must remain reachable while ordinary reader chrome is visible.")
     }
 
     private func compareReaderGlass(prefix: String) {

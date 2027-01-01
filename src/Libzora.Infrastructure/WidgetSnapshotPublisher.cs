@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Xml.Linq;
 using Libzora.Core;
 using SkiaSharp;
 
@@ -15,8 +16,115 @@ public static class WidgetSnapshotPublisher
 {
     public const string AppGroupIdentifier = "group.com.kingstacker.libzora";
     public const string FolderName = "LibzoraWidgets";
+    public const string BetaFolderName = "LibzoraWidgetsBeta";
     public const string SnapshotFileName = "snapshot.json";
     public const string CoversFolderName = "covers";
+    public const string CompanionFileName = "companion.txt";
+    public const string CompanionPerksFileName = "companion-perks.txt";
+
+    public static string ResolveFolderName(bool isFullBeta) => isFullBeta ? BetaFolderName : FolderName;
+
+    public static string ReadCompanionSelection(string? sharedRoot)
+    {
+        if (string.IsNullOrWhiteSpace(sharedRoot)) return "tree";
+        try
+        {
+            var path = Path.Combine(sharedRoot, CompanionFileName);
+            if (!File.Exists(path)) return "tree";
+            var raw = File.ReadAllText(path).Trim();
+            return string.IsNullOrEmpty(raw) ? "tree" : raw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return "tree";
+        }
+    }
+
+    public static void WriteCompanionSelection(string sharedRoot, string companionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sharedRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(companionId);
+        Directory.CreateDirectory(sharedRoot);
+        var path = Path.Combine(sharedRoot, CompanionFileName);
+        var temporary = path + ".pending";
+        File.WriteAllText(temporary, companionId, new System.Text.UTF8Encoding(false));
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    public static bool WriteCompanionPerksDeadline(string? sharedRoot, DateTimeOffset? deadline)
+    {
+        if (string.IsNullOrWhiteSpace(sharedRoot)) return false;
+        var path = Path.Combine(sharedRoot, CompanionPerksFileName);
+        var temporary = path + ".pending";
+        try
+        {
+            if (deadline is null)
+            {
+                if (!File.Exists(path)) return false;
+                File.Delete(path);
+                return true;
+            }
+            var content = deadline.Value.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (File.Exists(path) && string.Equals(File.ReadAllText(path).Trim(), content, StringComparison.Ordinal))
+                return false;
+            Directory.CreateDirectory(sharedRoot);
+            File.WriteAllText(temporary, content, new System.Text.UTF8Encoding(false));
+            File.Move(temporary, path, overwrite: true);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(path); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Reads the optional <c>LibzoraWidgetAppGroup</c> key from a macOS bundle's
+    /// <c>Contents/Info.plist</c> (handling both single-arch and universal layouts),
+    /// falling back to <see cref="AppGroupIdentifier"/> outside signed bundles.
+    /// </summary>
+    public static string ResolveMacAppGroupIdentifier(string? baseDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(baseDirectory))
+            return AppGroupIdentifier;
+        try
+        {
+            var current = new DirectoryInfo(Path.GetFullPath(baseDirectory));
+            for (var depth = 0; depth < 4 && current is not null; depth++, current = current.Parent)
+            {
+                if (!string.Equals(current.Name, "Contents", StringComparison.Ordinal))
+                    continue;
+                var infoPlistPath = Path.Combine(current.FullName, "Info.plist");
+                if (!File.Exists(infoPlistPath))
+                    break;
+                var document = XDocument.Load(infoPlistPath);
+                var dict = document.Root?.Element("dict");
+                if (dict is null)
+                    break;
+                var expectValue = false;
+                foreach (var element in dict.Elements())
+                {
+                    if (!expectValue)
+                    {
+                        if (element.Name.LocalName == "key" && element.Value == "LibzoraWidgetAppGroup")
+                            expectValue = true;
+                        continue;
+                    }
+                    if (element.Name.LocalName == "string" && !string.IsNullOrWhiteSpace(element.Value))
+                        return element.Value.Trim();
+                    break;
+                }
+                break;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                               or System.Xml.XmlException or ArgumentException)
+        {
+        }
+        return AppGroupIdentifier;
+    }
 
     private const int CoverPixelSize = 420;
     private const int CoverQuality = 84;

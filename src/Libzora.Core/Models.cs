@@ -71,17 +71,10 @@ public sealed class KindleDevice
     public string Identity => string.IsNullOrWhiteSpace(VolumeSerial)
         ? RootPath.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         : VolumeSerial.Trim();
-    public string CapacityLabel => UiText.Get("{0} 可用 / {1}", FormatBytes(FreeBytes), FormatBytes(TotalBytes));
+    public string CapacityLabel => UiText.Get("{0} 可用 / {1}", ByteSizeFormat.Format(FreeBytes, fractionFormat: "0.#"), ByteSizeFormat.Format(TotalBytes, fractionFormat: "0.#"));
     public string ConnectionLabel => Transport == KindleTransport.MassStorage
         ? UiText.Get("USB 磁盘")
         : "MTP";
-
-    private static string FormatBytes(long bytes)
-    {
-        if (bytes >= 1024L * 1024 * 1024)
-            return $"{bytes / 1024d / 1024 / 1024:0.0} GB";
-        return $"{bytes / 1024d / 1024:0} MB";
-    }
 }
 
 public enum KindleTransport
@@ -91,6 +84,12 @@ public enum KindleTransport
     /// <summary>MTP device reached through libmtp (non-Windows MTP hosts).</summary>
     Mtp
 }
+
+/// <summary>Last verified common position. Never store quotes, account IDs or hardware IDs on the reader.</summary>
+public sealed record KindleReadingBaseline(long KindlePosition, string LibzoraPositionFingerprint, string Edition,
+    long SyncRevision, DateTimeOffset LastSyncedAt, double ProgressPercent);
+
+public sealed record KindleReadingIndexUpdate(KindleBook Book, KindleReadingBaseline? Expected, KindleReadingBaseline Value);
 
 public sealed class KindleBook
 {
@@ -104,9 +103,15 @@ public sealed class KindleBook
     public string? CoverPath { get; set; }
     public DateTimeOffset? ModifiedAt { get; set; }
     public bool IsManagedByLibzora { get; set; }
-    public string SizeLabel => Size >= 1024L * 1024
-        ? $"{Size / 1024d / 1024:0.0} MB"
-        : $"{Size / 1024d:0} KB";
+    // From a live scan only. Device paths and transport identifiers differ across hosts.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid ReadingDeviceId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public KindleReadingBaseline? ReadingSync { get; set; }
+    // Only a live read of the unique PDF book.sdr can establish its annotation identity.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid? PdfSidecarId { get; set; }
+    public string SizeLabel => ByteSizeFormat.Format(Size, fractionFormat: "0.#");
 }
 
 public enum KindleScanStage
@@ -291,9 +296,7 @@ public sealed class KindleDeviceResource
     public long Size { get; set; }
     public string Sha256 { get; set; } = string.Empty;
     public DateTimeOffset? ModifiedAt { get; set; }
-    public string SizeLabel => Size >= 1024L * 1024
-        ? $"{Size / 1024d / 1024:0.0} MB"
-        : $"{Math.Max(0, Size) / 1024d:0} KB";
+    public string SizeLabel => ByteSizeFormat.Format(Size, fractionFormat: "0.#");
     public string Display => $"{FileName}  ·  {Format}  ·  {SizeLabel}";
 }
 
@@ -429,9 +432,7 @@ public sealed record LibraryTrashItem(
 
     public string SizeLabel => Size <= 0
         ? string.Empty
-        : Size >= 1024L * 1024
-            ? $"{Size / 1024d / 1024:0.0} MB"
-            : $"{Size / 1024d:0} KB";
+        : ByteSizeFormat.Format(Size, fractionFormat: "0.#");
 
     public string DeletedAtLabel => DeletedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 }

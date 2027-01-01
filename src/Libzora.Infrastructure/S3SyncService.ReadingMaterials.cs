@@ -5,8 +5,13 @@ namespace Libzora.Infrastructure;
 
 public sealed partial class S3SyncService
 {
-    private static async Task CaptureReadingMaterialBooksAsync(SqliteConnection connection, SqliteTransaction transaction, S3SyncSnapshot snapshot, CancellationToken token)
+    private async Task CaptureReadingMaterialBooksAsync(SqliteConnection connection, SqliteTransaction transaction, S3SyncSnapshot snapshot, CancellationToken token)
     {
+        if (_captureBaseline is { } baseline && !HasJournalChanges("ReadingMaterialBooks", "Books", "ReaderAnnotations"))
+        {
+            snapshot.ReadingMaterialBooks = baseline.ReadingMaterialBooks.Select(CloneBook).ToList();
+            return;
+        }
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ReadingMaterialBooks';";
@@ -16,8 +21,9 @@ public sealed partial class S3SyncService
             WHERE EXISTS (SELECT 1 FROM ReaderAnnotations a WHERE a.BookId=r.Id)
             AND NOT EXISTS (SELECT 1 FROM Books b WHERE b.Id=r.Id);
             """;
+        SnapshotFullTableScans++;
         await using var reader = await command.ExecuteReaderAsync(token);
-        while (await reader.ReadAsync(token))
+        while (await ReadSnapshotRowAsync(reader, token))
             snapshot.ReadingMaterialBooks.Add(new S3SyncBook
             {
                 Id = Guid.Parse(reader.GetString(0)), Title = reader.GetString(1),

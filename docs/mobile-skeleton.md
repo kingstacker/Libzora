@@ -1,6 +1,6 @@
 # Mobile app (Android + iOS)
 
-The mobile head is a separate solution so the desktop release pipeline keeps
+The mobile app uses a separate solution so the desktop release pipeline keeps
 building and testing without the mobile workloads installed.
 
 ```
@@ -14,8 +14,8 @@ Libzora.Mobile.sln          mobile: Libzora.Mobile + Libzora.Mobile.Android + Li
 | --- | --- | --- |
 | `src/Libzora.Mobile` | `net10.0` | Platform-neutral single-view shell, pages and mobile styles. No Android/iOS APIs. |
 | `src/Libzora.Mobile.Android` | `net10.0-android36.0` | Android head: `AvaloniaMainActivity`, private data root, secret storage, document-provider import. |
-| `src/Libzora.Mobile.iOS` | `net10.0-ios` | iOS head: `AvaloniaAppDelegate`, sandbox data root, secret storage, document picker. |
-| `src/Libzora.Mobile.Desktop` | `net10.0` | Dev-only preview harness that shows the phone shell in an 411x880 window. |
+| `src/Libzora.Mobile.iOS` | `net10.0-ios` | iOS head: SwiftUI frontend, native bridge, sandbox storage, Keychain and document picker. |
+| `src/Libzora.Mobile.Desktop` | `net10.0` | Dev-only preview harness that shows the phone shell in a 411×880 window. |
 
 `Libzora.Mobile` references Core, Application, Infrastructure and Layout, so the
 same library, reader-data and metadata services the desktop shell uses are
@@ -52,52 +52,23 @@ small pill or a raised segment. Book covers keep their own color unless 我的 �
 - `Styles/MobileIcons.axaml` + `Controls/LineIcon`: the 24×24 icon set.
 - `Styles/MobileTheme.axaml`: type scale and the button, chip, segment, row,
   cover and floating-card classes.
-- Reader paper is 白 / 米 / 黑. 黑 is `ReaderTheme.Ink`, added to the shared enum
-  and `ReaderPalette`; the desktop theme picker does not offer it yet.
+- Reader paper can follow the app appearance (跟随) or use 白 / 米 / 黑.
+  黑 uses `ReaderTheme.Ink`.
 - `MobilePreferencesStore` holds phone-only choices in
   `mobile-preferences.json`; library data stays in the database.
 
 ## iOS head
 
-`Libzora.Mobile.iOS` mirrors the Android head: `Main` publishes `MobileServices`
-before UIKit starts, `AppDelegate` hosts `MobileApp`, `IOSSecretProtector` keeps
-its key inside the app sandbox, and `IOSFileImportSource` copies documents
-picked through the system picker into the cache. `IOSGlassTabBar` supplies the
-native bar described below.
+The default iOS interface is SwiftUI, not the shared Avalonia shell shown in the Android screenshots. SwiftUI owns the tabs, navigation and settings. The native bridge reuses shared reader and library services. See the [native frontend guide](ios-native-frontend.md) for simulator builds and [iOS development](ios-development.md) for the pinned toolchain. For a signed device build or TestFlight, use the [Beta build guide](ios-testflight.md).
 
-Device build, signing, install and physical-device XCUITest instructions live in
-[ios-development.md](ios-development.md).
-
-On iOS 26 `IOSGlassTabBar` hosts a native `UITabBar`, so UIKit controls its
-Liquid Glass material, selection, and accessibility. Segmented groups are
-hosted by `IOSNativeSegmentControl` for the same reason (see below). The shared shell reserves
-space for it and hides it while a page or bottom sheet is open. Content uses a
-neutral background and the system UI font; book text keeps its reader font.
-On iOS 15–25 the shared Avalonia tab bar is used.
-
-Intel Macs can only run Xcode 26, while the current .NET iOS workload targets
-Xcode 27. The head therefore pins `ValidateXcodeVersion=false` and
-`MtouchLink=SdkOnly`, which keeps the app building without iOS 27-only APIs.
-
-```
-dotnet build src/Libzora.Mobile.iOS/Libzora.Mobile.iOS.csproj -c Debug \
-  -f net10.0-ios -p:RuntimeIdentifier=iossimulator-x64
-xcrun simctl boot "iPhone 17 Pro"
-open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app
-xcrun simctl install booted src/Libzora.Mobile.iOS/bin/Debug/net10.0-ios/iossimulator-x64/Libzora.Mobile.iOS.app
-xcrun simctl launch booted com.kingstacker.libzora
-```
-
-iOS reads aloud through `AVSpeechSynthesizer` (rendered to WAV like the Android
-adapter) and plays it with `AVAudioPlayer`; system-bar tinting is not wired yet.
-The reader hides its listening button when a host has no TTS engine and player.
+The project descriptions below refer to the shared shell unless explicitly marked iOS. Use `UseSwiftUIFrontend=false` only to diagnose the legacy frontend. The desktop preview does not exercise SwiftUI, iOS signing or CloudKit.
 
 ## What is wired up
 
 - `MobileApp` builds `ApplicationModules` from `MobileServices` (paths, secret
   protector, metadata service, format converter, import source) supplied by the
   platform head before Avalonia starts.
-- `MobileShell` owns three tab roots (书库 / 阅读资料 / 我的), a push stack for
+- `MobileShell` owns four tab roots (书库 / 阅读资料 / 阅读数据 / 我的), a push stack for
   书籍详情 and 阅读页, one shared bottom sheet and a toast. Android's back gesture
   is routed through `TopLevel.BackRequested`: it closes the sheet, then pops the
   stack, before the activity leaves the app.
@@ -159,8 +130,7 @@ The reader hides its listening button when a host has no TTS engine and player.
   UTC calendar rules in `ReadingPeriodRange`.
 - 我的 → 登录 / 注册 selects China or International, with separate server
   addresses and protected sessions. Libraries and sync settings are separate by
-  region; switching requires reopening before sync. Account cloud sync uses the
-  selected regional account, and S3/WebDAV also use regional namespaces. See
+  region; switching requires reopening before sync. S3/WebDAV use regional namespaces. The iOS host also supports iCloud and, when available, international official cloud. See
   [account-server.md](account-server.md) for local verification and hosting.
 - `SyncSettingsPage` edits the settings file the desktop app uses. Its connection
   parameter files are compatible with desktop S3 and WebDAV profiles: import
@@ -188,6 +158,8 @@ The reader hides its listening button when a host has no TTS engine and player.
   desktop `MainWindow` performs.
 
 ## Library backup and restore
+
+Download every book file first and set a local sync encryption key, even if cloud sync is disabled. On the destination device, set the original key before importing. See [encrypted backups](backup-encryption.md).
 
 In 我的, export a `.libzora` backup through the system save or share interface,
 then keep the file somewhere outside the app. While a backup runs, the shell
@@ -249,6 +221,8 @@ driven through real routed pointer events. It opens every seeded book and
 toggles a bookmark, so it changes the preview library's reading data.
 
 ## Building for Android
+
+Android-specific development and validation are currently deferred. The following instructions are reference material, not a current test result.
 
 The Android head is not part of `Libzora.sln`; build it from `Libzora.Mobile.sln`
 (Visual Studio) or directly:

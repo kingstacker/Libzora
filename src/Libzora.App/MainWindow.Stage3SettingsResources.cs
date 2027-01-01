@@ -223,12 +223,8 @@ public partial class MainWindow
         Action<CalibreSetupProgress>? progressSink = null)
     {
         if (_calibreSetupBusy) return;
-        if (NetworkEnabledCheck.IsChecked == false)
-        {
-            CalibreSetupStatusText.Text = T("请先开启“允许网络功能”。");
-            return;
-        }
-
+        // Converter and KFX Input are supplied locally with the application.
+        // Preparing them never requires the network permission.
         _calibreSetupBusy = true;
         InstallCalibreButton.IsEnabled = false;
         InstallKfxInputButton.IsEnabled = false;
@@ -318,18 +314,6 @@ public partial class MainWindow
         catch (Exception exception) { ShowSettingsCapsule(T("无法打开数据目录：{0}", UiText.Localize(exception.Message)), 4000); }
     }
 
-    private void KindleEmailGuideLink_Click(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("https://bookfere.com/post/3.html") { UseShellExecute = true });
-        }
-        catch (Exception exception)
-        {
-            ShowSettingsCapsule(T("无法打开链接：{0}", UiText.Localize(exception.Message)), 4000);
-        }
-    }
-
     private Control? _legalDocumentOpener;
 
     private void UserAgreementButton_Click(object? sender, RoutedEventArgs e) =>
@@ -390,18 +374,6 @@ public partial class MainWindow
         catch (Exception exception)
         {
             ShowSettingsCapsule(UiText.Localize(exception.Message), 4000);
-        }
-    }
-
-    private void KindleEmailCalibreGuideLink_Click(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("https://bookfere.com/post/11.html") { UseShellExecute = true });
-        }
-        catch (Exception exception)
-        {
-            ShowSettingsCapsule(T("无法打开链接：{0}", UiText.Localize(exception.Message)), 4000);
         }
     }
 }

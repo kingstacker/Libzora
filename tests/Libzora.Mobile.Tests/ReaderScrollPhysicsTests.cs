@@ -70,6 +70,26 @@ public sealed class ReaderScrollPhysicsTests
     public void HoldingTheFingerStopsOldFlickInertia(double idleSeconds) =>
         Assert.Equal(0, MobileReaderScrollPhysics.ReleaseVelocity(-1800, idleSeconds));
 
+    [Theory]
+    [InlineData(0.12)]
+    [InlineData(0.5)]
+    public void ReleaseJitterAfterAHoldCannotRestartInertiaOrCommitAPage(double elapsed)
+    {
+        var sample = MobileReaderScrollPhysics.SampleVelocity(-5000, -0.5, elapsed);
+        Assert.Equal(0, MobileReaderScrollPhysics.ReleaseVelocity(sample, 0));
+        Assert.InRange(MobileReaderScrollPhysics.ReleaseFingerVelocity(sample, 0), -3, 0);
+        Assert.Equal(0, MobileReaderScrollPhysics.ReleaseFingerVelocity(-5000, elapsed));
+    }
+
+    [Fact]
+    public void ExtremeSamplesAreCappedBeforeHoldDecay()
+    {
+        Assert.Equal(MobileReaderScrollPhysics.ReleaseVelocity(-5000, 0.1),
+            MobileReaderScrollPhysics.ReleaseVelocity(-50000, 0.1));
+        Assert.Equal(0, MobileReaderScrollPhysics.ReleaseVelocity(double.PositiveInfinity, 0));
+        Assert.Equal(0, MobileReaderScrollPhysics.SampleVelocity(1000, 1, 0));
+    }
+
     [Fact]
     public void FastFlicksTravelFartherThanSlowFlicks()
     {

@@ -9,7 +9,9 @@ public enum SyncProvider
     ICloud = 3,
     // Extensible slot for future cloud drives (OneDrive, Google Drive, Dropbox, etc.)
     // or a future self-hosted official sync server identified by CustomProviderId.
-    Custom = 4
+    Custom = 4,
+    // First-party R2 transport. Never reuse the retired AccountServer wire value.
+    OfficialCloud = 5
 }
 
 public enum SyncConnectionHealth
@@ -62,10 +64,15 @@ public sealed record S3SyncSettings
     public int TimeoutSeconds { get; init; } = 60;
     public int ConcurrentRequests { get; init; } = 4;
     public string Prefix { get; init; } = "libzora";
+    // Local-only: former personal namespace, not used by the official transport.
+    public string PersonalStoragePrefix { get; init; } = string.Empty;
     public string EncryptionKey { get; init; } = string.Empty;
     public AccountRegion AccountRegion { get; init; }
     public string AccountServerUrl { get; init; } = string.Empty;
     public Guid AccountUserId { get; init; }
+    // Device-local accepted cloud generation. A reset on another device must
+    // stop old sync rather than silently adopt a new empty cloud library.
+    public long OfficialCloudGeneration { get; init; }
     /// <summary>
     /// Stable string identifier for extensible providers when <see cref="Provider"/>
     /// is <see cref="SyncProvider.Custom"/> (e.g. <c>"onedrive"</c>, <c>"official-cloud"</c>).
@@ -84,18 +91,20 @@ public sealed record S3SyncSettings
         SyncProvider.S3 => "s3",
         SyncProvider.WebDav => "webdav",
         SyncProvider.ICloud => "icloud",
+        SyncProvider.OfficialCloud => "official-cloud",
         SyncProvider.Custom => (CustomProviderId ?? string.Empty).Trim().ToLowerInvariant(),
         _ => string.Empty
     };
 
     public bool IsConfigured => Validate() is null;
-    /// <summary>A connection to the user's own storage, chosen deliberately.</summary>
-    public bool HasChosenCustomProvider => Provider is SyncProvider.S3 or SyncProvider.WebDav or SyncProvider.ICloud or SyncProvider.Custom && ProviderChosenByUser;
+    /// <summary>A supported storage connection explicitly selected by the user.</summary>
+    public bool HasChosenCustomProvider => ProviderChosenByUser && Provider is SyncProvider.S3 or SyncProvider.WebDav or SyncProvider.ICloud or SyncProvider.Custom or SyncProvider.OfficialCloud;
     public string ProviderName => Provider switch
     {
         SyncProvider.WebDav => "WebDAV",
         SyncProvider.S3 => "S3",
         SyncProvider.ICloud => "iCloud",
+        SyncProvider.OfficialCloud => "Libzora Cloud",
         SyncProvider.Custom => string.IsNullOrWhiteSpace(CustomProviderId) ? UiText.Get("自定义同步") : CustomProviderId.Trim(),
         _ => UiText.Get("不支持的同步方式")
     };
@@ -107,6 +116,9 @@ public sealed record S3SyncSettings
     {
         if (Provider == SyncProvider.AccountServer)
             return "官方云同步已移除，请重新选择并配置自备 S3 或 WebDAV。";
+        if (Provider == SyncProvider.OfficialCloud)
+            return AccountRegion == AccountRegion.International && Prefix == "libzora"
+                ? null : "官方云同步仅在国际区提供。";
         if (Provider is not (SyncProvider.S3 or SyncProvider.WebDav or SyncProvider.ICloud or SyncProvider.Custom))
             return "请选择可用的同步方式。";
         if (Provider == SyncProvider.Custom)
@@ -187,6 +199,7 @@ public sealed record S3SyncSettings
             TimeoutSeconds = Math.Clamp(settings.TimeoutSeconds, 10, 600),
             ConcurrentRequests = Math.Clamp(settings.ConcurrentRequests, 1, 32),
             Prefix = string.IsNullOrWhiteSpace(prefix) ? "libzora" : prefix,
+            PersonalStoragePrefix = (settings.PersonalStoragePrefix ?? string.Empty).Trim(),
             EncryptionKey = settings.EncryptionKey ?? string.Empty,
             AccountServerUrl = (settings.AccountServerUrl ?? string.Empty).Trim().TrimEnd('/'),
             CustomProviderId = (settings.CustomProviderId ?? string.Empty).Trim().ToLowerInvariant(),
@@ -222,6 +235,29 @@ public sealed record S3SyncSettings
     }
 }
 
+public enum S3SyncFileStage { Checked, CheckingCloud, Verifying, Encrypting, Uploading, Downloading, Downloaded }
+
+/// <summary>Progress through local file checks, uploads and downloads, including files already in the cloud.</summary>
+public sealed record S3SyncFileProgress(
+    S3SyncFileStage Stage, int Completed, int Total, string? FileName = null, long Bytes = 0,
+    Guid? BookId = null, long CompletedBytes = 0, long TotalBytes = 0)
+{
+    /// <summary>Byte-weighted progress across distinct bodies of this book. Only confirmed uploads or remote hits can reach 1.</summary>
+    public double? BookUploadRatio { get; init; }
+}
+
+/// <summary>
+/// Reported immediately after remote snapshots and settings have been merged
+/// into local storage, before the local converged snapshot is uploaded.
+/// UI hosts can refresh open readers right away without waiting for upload RTTs.
+/// </summary>
+public sealed record S3SyncRemoteApplied(
+    int BooksAdded,
+    int FilesDownloaded,
+    int AnnotationsApplied,
+    int SettingsApplied,
+    bool Changed);
+
 public sealed record S3SyncResult(
     int DeviceCount,
     int BooksAdded,
@@ -232,6 +268,10 @@ public sealed record S3SyncResult(
     string? Warning = null)
 {
     public bool IsPartial { get; init; }
+
+    // Resolve titles only in the local UI, never in sync messages or serialized results.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Guid> MissingBookIds { get; init; } = [];
 }
 
 /// <summary>Local view of the persisted sync baseline for the details dialog.</summary>
@@ -248,6 +288,14 @@ public sealed record S3SyncStatusSummary(
 public sealed record S3SyncOptions
 {
     public string? ConfirmedDeletionFingerprint { get; init; }
+
+    /// <summary>
+    /// Book file currently open in the reader. When set, sync holds back this
+    /// book's live in-progress reading position (retaining the previously
+    /// published baseline entry) so mid-reading annotation/bookmark syncs do
+    /// not push or overwrite reading progress until the user exits the book.
+    /// </summary>
+    public Guid? DeferredProgressBookFileId { get; init; }
 }
 
 public sealed class S3SyncDeletionConfirmationRequiredException(

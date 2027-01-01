@@ -1,11 +1,13 @@
+#include "LibzoraContainer.h"
 #import <Foundation/Foundation.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define LZ_EXPORT __attribute__((visibility("default")))
 // Strings crossing the ABI are malloc-owned UTF-8, freed by lz_icloud_free.
-// Operation results: 0 = success/ready, 1 = missing, 2 = error, 3 = downloading.
+// Operation results: 0 = success/ready, 1 = missing, 2 = error, 3 = pending (download/upload/metadata).
 typedef int (*LZAccessor)(void *context, const char *coordinatedPath);
 
 static void LZError(char **output, NSString *message)
@@ -81,7 +83,7 @@ LZ_EXPORT char *lz_icloud_documents(const char *identifier, char **error)
         id token = manager.ubiquityIdentityToken;
         if (!token) { LZError(error, @"No iCloud account is signed in."); return NULL; }
         NSString *containerID = identifier ? [NSString stringWithUTF8String:identifier] : nil;
-        if (![containerID isEqualToString:@"iCloud.com.kingstacker.libzora"]) {
+        if (![containerID isEqualToString:@LZ_ICLOUD_CONTAINER]) {
             LZError(error, @"The iCloud container identifier is invalid."); return NULL;
         }
         NSURL *container = [manager URLForUbiquityContainerIdentifier:containerID];
@@ -229,6 +231,49 @@ LZ_EXPORT void lz_icloud_coordinator_release(void *handle)
     } @catch (NSException *exception) { /* Never unwind across the ABI. */ } }
 }
 
+// NSFileCoordinator can change the spelling of the Darwin /var anchor. Only
+// restore the caller's spelling for that exact alias, never a moved item.
+// Do not resolve user-controlled symlinks or canonicalize names or case here.
+static BOOL LZSameVarItem(const char *requested, const char *returned)
+{
+    if (!requested || !returned) return NO;
+    const char *plain = requested, *prefixed = returned;
+    static const char prefix[] = "/private/var/";
+    if (strncmp(plain, prefix, sizeof(prefix) - 1) == 0) {
+        plain = returned;
+        prefixed = requested;
+    }
+    if (strncmp(plain, "/var/", 5) != 0 || !plain[5] ||
+        strncmp(prefixed, prefix, sizeof(prefix) - 1) != 0 ||
+        strcmp(plain, prefixed + sizeof("/private") - 1) != 0) return NO;
+    for (const char *part = plain + 5; part; ) {
+        const char *next = strchr(part, '/');
+        size_t count = next ? (size_t)(next - part) : strlen(part);
+        if (!count || (count == 1 && part[0] == '.') ||
+            (count == 2 && part[0] == '.' && part[1] == '.')) return NO;
+        part = next ? next + 1 : NULL;
+    }
+
+    struct stat a, b;
+    if (stat("/var", &a) != 0 || lstat("/private/var", &b) != 0 ||
+        !S_ISDIR(a.st_mode) || !S_ISDIR(b.st_mode) || a.st_dev != b.st_dev || a.st_ino != b.st_ino)
+        return NO;
+
+    // A new upload can be absent, but its parent must be the same directory.
+    // lstat does not follow a link at the final component. The managed accessor
+    // still enforces the root boundary and checks every relative component.
+    NSString *parent = [NSString stringWithUTF8String:plain].stringByDeletingLastPathComponent;
+    NSString *other = [NSString stringWithUTF8String:prefixed].stringByDeletingLastPathComponent;
+    if (!parent || !other || lstat(parent.fileSystemRepresentation, &a) != 0 ||
+        lstat(other.fileSystemRepresentation, &b) != 0 || !S_ISDIR(a.st_mode) || !S_ISDIR(b.st_mode) ||
+        a.st_dev != b.st_dev || a.st_ino != b.st_ino) return NO;
+    if (lstat(plain, &a) == 0)
+        return !S_ISLNK(a.st_mode) && lstat(prefixed, &b) == 0 && !S_ISLNK(b.st_mode)
+            && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    if (errno != ENOENT) return NO;
+    return lstat(prefixed, &b) != 0 && errno == ENOENT;
+}
+
 LZ_EXPORT int lz_icloud_coordinate(void *handle, const char *path, int access,
                                   LZAccessor callback, void *context, char **error)
 {
@@ -244,7 +289,9 @@ LZ_EXPORT int lz_icloud_coordinate(void *handle, const char *path, int access,
         __block int callbackResult = 0;
         void (^accessor)(NSURL *) = ^(NSURL *relocatedURL) {
             called = YES;
-            NSURL *relocatedLogical = LZLogicalURL(relocatedURL.path.UTF8String);
+            NSString *coordinated = relocatedURL.path;
+            NSURL *relocatedLogical = LZSameVarItem(path, coordinated.UTF8String)
+                ? logical : LZLogicalURL(coordinated.UTF8String);
             callbackResult = callback(context, relocatedLogical.path.UTF8String);
         };
         if (access == 0) {
@@ -281,9 +328,12 @@ LZ_EXPORT int lz_icloud_refresh_metadata(double timeoutSeconds, char **error)
 {
     if (error) *error = NULL;
     @autoreleasepool { @try {
-        if (!NSFileManager.defaultManager.ubiquityIdentityToken) return 0;
+        if (!NSFileManager.defaultManager.ubiquityIdentityToken) {
+            LZError(error, @"iCloud identity is unavailable.");
+            return 2;
+        }
         double clamped = timeoutSeconds < 0.2 ? 0.2 : (timeoutSeconds > 5.0 ? 5.0 : timeoutSeconds);
-        __block BOOL finished = NO;
+        __block NSString *startError = nil;
         NSMetadataQuery *query = [[NSMetadataQuery alloc] init];
         query.searchScopes = @[NSMetadataQueryUbiquitousDocumentsScope];
         query.predicate = [NSPredicate predicateWithFormat:@"%K LIKE '*'", NSMetadataItemFSNameKey];
@@ -297,20 +347,26 @@ LZ_EXPORT int lz_icloud_refresh_metadata(double timeoutSeconds, char **error)
                         object:query
                          queue:queue
                     usingBlock:^(__unused NSNotification *note) {
-                        finished = YES;
                         dispatch_semaphore_signal(signal);
                     }];
         [queue addOperationWithBlock:^{
-            if (![query startQuery]) {
-                dispatch_semaphore_signal(signal);
+            @try {
+                if ([query startQuery]) return;
+                startError = @"The iCloud metadata query could not start.";
+            } @catch (NSException *exception) {
+                startError = exception.reason ?: @"The iCloud metadata query failed.";
             }
+            dispatch_semaphore_signal(signal);
         }];
-        dispatch_semaphore_wait(signal, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(clamped * NSEC_PER_SEC)));
+        long timedOut = dispatch_semaphore_wait(signal,
+            dispatch_time(DISPATCH_TIME_NOW, (int64_t)(clamped * NSEC_PER_SEC)));
         [NSNotificationCenter.defaultCenter removeObserver:observer];
-        [queue addOperationWithBlock:^{
-            [query stopQuery];
-        }];
-        [queue waitUntilAllOperationsAreFinished];
-        return finished ? 0 : 0;
+        // Cleanup stays on the query queue. Do not wait past the deadline
+        // for a blocked start, or let a late notification turn into success.
+        [queue addOperationWithBlock:^{ [query stopQuery]; }];
+        if (timedOut) return 3;
+        if (startError) { LZError(error, startError); return 2; }
+        // Only DidFinishGathering is success, including zero results.
+        return 0;
     } @catch (NSException *exception) { LZError(error, exception.reason); return 2; } }
 }

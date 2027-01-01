@@ -73,11 +73,10 @@ public sealed partial class S3SyncService
             annotationCandidates.Add(new AnnotationCandidate(row, local is not null, remote is not null));
         }
 
+        var ranges = AnnotationOverlapBuckets(annotationCandidates.Select(candidate => candidate.Row));
         var annotationDuplicates = ClusterDuplicates(
             annotationCandidates,
-            candidate => (candidate.Row.BookFileId != Guid.Empty ? candidate.Row.BookFileId : candidate.Row.BookId,
-                candidate.Row.ChapterPath ?? string.Empty,
-                candidate.Row.Fragment ?? string.Empty),
+            candidate => ranges[candidate.Row.Id],
             (left, right) => IsDuplicateAnnotation(left.Row, right.Row));
         var finalAnnotations = new List<S3SyncAnnotation>();
         foreach (var group in annotationDuplicates)
@@ -169,7 +168,8 @@ public sealed partial class S3SyncService
             bookmarkCandidates,
             candidate => (candidate.Row.BookFileId != Guid.Empty ? candidate.Row.BookFileId : candidate.Row.BookId,
                 candidate.Row.ChapterPath ?? string.Empty,
-                candidate.Row.Fragment ?? string.Empty),
+                candidate.Row.Fragment ?? string.Empty, candidate.Row.ChapterIndex,
+                candidate.Row.ScrollPosition, candidate.Row.FlowMode),
             (left, right) => IsDuplicateBookmark(left.Row, right.Row));
         var finalBookmarks = new List<S3SyncBookmark>();
         foreach (var group in bookmarkDuplicates)
@@ -300,6 +300,29 @@ public sealed partial class S3SyncService
         AddParameter(command, "$createdAt", annotation.CreatedAt.ToString("O"));
         AddParameter(command, "$updatedAt", annotation.UpdatedAt.ToString("O"));
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    // Disjoint ranges can never satisfy IsDuplicateAnnotation. Partition them
+    // first, but keep the original candidate order for first-match resolution:
+    // a chain of overlapping ranges is not necessarily a group of duplicates.
+    internal static Dictionary<Guid, int> AnnotationOverlapBuckets(IEnumerable<S3SyncAnnotation> rows)
+    {
+        var buckets = new Dictionary<Guid, int>();
+        var bucket = 0;
+        foreach (var chapter in rows.GroupBy(row => (
+                     File: row.BookFileId != Guid.Empty ? row.BookFileId : row.BookId,
+                     row.BookId, row.ChapterPath, Fragment: row.Fragment ?? string.Empty)))
+        {
+            long end = long.MinValue;
+            foreach (var row in chapter.OrderBy(row => row.StartOffset))
+            {
+                if (row.StartOffset >= end) bucket++;
+                // Identical empty (or legacy reversed) ranges still compare.
+                end = Math.Max(end, Math.Max((long)row.StartOffset + 1, row.EndOffset));
+                buckets.Add(row.Id, bucket);
+            }
+        }
+        return buckets;
     }
 
     private static List<List<T>> ClusterDuplicates<T, TKey>(

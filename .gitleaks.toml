@@ -1,0 +1,96 @@
+title = "Libzora secret scanning"
+
+# Keep gitleaks' built-in rules (cloud tokens, private keys, generic API keys, etc.).
+[extend]
+useDefault = true
+
+# Project-specific formats that the built-in rules may miss.
+[[rules]]
+id = "libzora-region-env-password"
+description = "Libzora region database or SMTP password in env-style assignment"
+regex = '''(?i)\b(?:CHINA|INTERNATIONAL)_(?:DB|EMAIL)_PASSWORD\s*=\s*["']?([A-Za-z0-9_+/=.-]{20,})["']?'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["db_password", "email_password"]
+
+[[rules]]
+id = "libzora-resend-key"
+description = "Resend API key"
+regex = '''\bre_[A-Za-z0-9_]{20,}\b'''
+entropy = 3.5
+keywords = ["resend", "re_"]
+
+[[rules]]
+id = "libzora-r2-access-key"
+description = "Cloudflare R2 access key ID in env-style assignment"
+regex = '''(?i)\bAWS_ACCESS_KEY_ID\s*=\s*["']?([0-9a-f]{32})["']?'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["aws_access_key_id"]
+
+[[rules]]
+id = "libzora-r2-secret-key"
+description = "Cloudflare R2 secret access key in env-style assignment"
+regex = '''(?i)\bAWS_SECRET_ACCESS_KEY\s*=\s*["']?([0-9a-f]{40,})["']?'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["aws_secret_access_key"]
+
+[[rules]]
+id = "libzora-connection-string-password"
+description = "Password embedded in a database or service connection string"
+regex = '''(?i)\b(?:Password|Pwd)\s*=\s*([^;"'\s]{12,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["password=", "pwd="]
+
+[[rules]]
+id = "libzora-bootstrap-password"
+description = "Libzora admin bootstrap password assignment"
+regex = '''(?i)\bLIBZORA_BOOTSTRAP_PASSWORD\s*=\s*["']?([A-Za-z0-9+/=_-]{20,})["']?'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["libzora_bootstrap_password"]
+
+# Exact placeholder values that are intentionally public in docs/examples.
+[[allowlists]]
+description = "Documented placeholder and example values"
+regexes = [
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY''',
+  '''^(?i:example|sample|placeholder|dummy|changeme|redacted|<[^>]+>)$''',
+]
+
+# Non-secret protocol labels used for domain separation, plus a documentation
+# phrase that the generic rule misreads as a credential.
+[[allowlists]]
+description = "Non-secret Libzora protocol labels and documentation phrase"
+regexes = [
+  '''^LIBZORA-[A-Z0-9-]{4,}$''',
+  '''^foreground/revocation$''',
+  '''^S3EncryptionKeyBox$''',
+  '''^libzora\.[a-z0-9.-]+$''',
+]
+
+# Generated, ignored, or local-only directories. They should never be staged,
+# but manual full-directory scans may still walk them.
+[[allowlists]]
+description = "Generated and local-only directories"
+paths = [
+  '''(^|/)\.git/''',
+  '''(^|/)bin/''',
+  '''(^|/)obj/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)\.vs/''',
+  '''(^|/)artifacts/''',
+  '''(^|/)data/''',
+  '''(^|/)browser-data/''',
+  '''(^|/)TestResults/''',
+  '''(^|/)\.dotnet/''',
+  '''(^|/)\.dotnet-home/''',
+  '''(^|/)\.nuget/''',
+  '''(^|/)\.tools/''',
+  '''(^|/)dist/''',
+  '''(^|/)__pycache__/''',
+  '''(^|/)scripts/desktop-localization/auto/''',
+]

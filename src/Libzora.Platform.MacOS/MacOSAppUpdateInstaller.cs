@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Libzora.Core;
+using Libzora.Infrastructure;
 
 namespace Libzora.Platform.MacOS;
 
@@ -15,7 +16,7 @@ namespace Libzora.Platform.MacOS;
 /// Installation is only offered when the bundle directory is writable by the
 /// current user; otherwise the release page remains the fallback.
 /// </summary>
-public sealed class MacOSAppUpdateInstaller : IAppUpdateInstaller
+public sealed class MacOSAppUpdateInstaller(string? dataRoot = null) : IAppUpdateInstaller
 {
     private const string BundleName = "Libzora.app";
 
@@ -29,6 +30,10 @@ public sealed class MacOSAppUpdateInstaller : IAppUpdateInstaller
         {
             var bundle = BundlePath;
             if (bundle is null || !Directory.Exists(bundle)) return false;
+            // Replacing the bundle must never replace a configured library.
+            // Refuse this unusual layout instead of risking destructive copy
+            // or trying to relocate user data as part of an update.
+            if (dataRoot is not null && InstallationDataCompatibility.IsWithinDirectory(dataRoot, bundle)) return false;
             // App Translocation runs the bundle from a read-only random path.
             if (bundle.Contains("/AppTranslocation/", StringComparison.Ordinal)) return false;
             var parent = Path.GetDirectoryName(bundle);
@@ -208,7 +213,7 @@ public sealed class MacOSAppUpdateInstaller : IAppUpdateInstaller
         # pkill -f treats characters such as "." or "+" in the path as a regex.
         /bin/ps -axo pid=,command= | while read -r pid command; do
           case "$command" in
-            "$target"/Contents/MacOS/mcp/Libzora.McpServer*|"$target"/Contents/MacOS/*/mcp/Libzora.McpServer*|"$target"/Contents/mcp/Libzora.McpServer*|"$target"/Contents/*/mcp/Libzora.McpServer*)
+            "$target"/Contents/MacOS/Libzora.McpServer*|"$target"/Contents/MacOS/*/Libzora.McpServer*|"$target"/Contents/MacOS/mcp/Libzora.McpServer*|"$target"/Contents/MacOS/*/mcp/Libzora.McpServer*|"$target"/Contents/mcp/Libzora.McpServer*|"$target"/Contents/*/mcp/Libzora.McpServer*)
               kill "$pid" 2>/dev/null || true
               ;;
           esac

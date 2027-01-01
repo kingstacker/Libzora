@@ -28,8 +28,14 @@ public static class MobileComposition
             MetadataService = services.MetadataService,
             FormatConverter = services.FormatConverter,
             SyncProviders = services.SyncProviders,
+            LocalFileChangeStamps = services.LocalFileChangeStamps,
+            OfficialCloudCacheRoot = services.OfficialCloudCacheRoot,
+            OfficialCloudBackgroundUploader = services.OfficialCloudBackgroundUploader,
+            UseOfficialCloudSandbox = services.UseOfficialCloudSandbox,
+            RequireSyncBuyout = services.RequireSyncBuyout,
             StartupSettings = settings,
-            TtsCacheDirectory = services.TtsCacheDirectory
+            TtsCacheDirectory = services.TtsCacheDirectory,
+            TtsCacheMaximumBytes = 512L * 1024 * 1024
         });
     }
 }

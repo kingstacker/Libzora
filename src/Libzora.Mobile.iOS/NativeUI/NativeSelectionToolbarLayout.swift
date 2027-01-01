@@ -1,4 +1,10 @@
 import CoreGraphics
+import Foundation
+
+struct NativeSelectionHandle: Decodable, Equatable {
+    let x, y, dx, dy: Double
+    var offscreen: Bool?
+}
 
 struct NativeSelectionBounds: Decodable, Equatable {
     let x: Double
@@ -6,12 +12,53 @@ struct NativeSelectionBounds: Decodable, Equatable {
     let bottom: Double
     let viewportWidth: Double
     let viewportHeight: Double
+    var start: NativeSelectionHandle?
+    var end: NativeSelectionHandle?
+    var inkRGB: Int?
+    var blocksMarkup: Bool?
+
+    // The ink surface can extend above the content safe area. Convert the
+    // toolbar anchor into content coordinates without stretching its Y axis.
+    func inContent(topOffset: CGFloat, height: CGFloat) -> Self {
+        guard let start, let end else { return self }
+        return Self(x: x, y: min(y, start.y + start.dy, end.y + end.dy) + topOffset - 16,
+                    bottom: max(bottom, start.y + start.dy, end.y + end.dy) + topOffset + 16,
+                    viewportWidth: viewportWidth, viewportHeight: height, start: start, end: end,
+                    inkRGB: inkRGB, blocksMarkup: blocksMarkup)
+    }
+}
+
+enum NativeSelectionLookup {
+    case dictionary, translation
+
+    // Inspect only a short prefix while dragging. Never change the actual selection.
+    static func primary(for selection: String) -> Self {
+        let sample = selection.prefix(65)
+        guard sample.count <= 64 else { return .translation }
+        let text = String(sample).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.contains(where: { $0.isNewline || "。！？!?；;，,…".contains($0) })
+            || text.last == "." { return .translation }
+        let words = text.split(maxSplits: 3, whereSeparator: \.isWhitespace)
+        if words.count > 3 { return .translation }
+        // CJK phrases generally have no inter-word spaces. Count characters,
+        // not UTF-16 code units, so supplementary ideographs count once.
+        let cjkCount = text.filter { character in
+            guard let scalar = character.unicodeScalars.first else { return false }
+            switch scalar.value {
+            case 0x3040...0x30ff, 0x3400...0x9fff, 0xac00...0xd7af, 0xf900...0xfaff, 0x20000...0x323af:
+                return true
+            default: return false
+            }
+        }.count
+        return cjkCount > 8 ? .translation : .dictionary
+    }
 }
 
 enum NativeSelectionToolbarLayout {
     static let height: CGFloat = 52
     static let paletteHeight: CGFloat = 40
-    static func width(in size: CGSize) -> CGFloat { min(360, max(0, size.width - 16)) }
+    static let actionWidth: CGFloat = 44
+    static func width(in size: CGSize) -> CGFloat { min(5 * actionWidth + 20, max(0, size.width - 16)) }
 
     static func position(bounds: NativeSelectionBounds?, in size: CGSize,
                          chromeVisible: Bool, speechVisible: Bool, bottomInset: CGFloat = 0) -> CGPoint {
@@ -50,7 +97,9 @@ enum NativeSelectionToolbarLayout {
             }
         }
         top = min(max(minTop, top), maxTop)
-        return CGPoint(x: bar.midX, y: top + paletteHeight / 2)
+        // The seven-color palette is wider than the five-action bar.
+        let inset = min(size.width / 2, 188)
+        return CGPoint(x: min(max(inset, bar.midX), size.width - inset), y: top + paletteHeight / 2)
     }
 
     private static func barFrame(width: CGFloat, bounds: NativeSelectionBounds?, in size: CGSize,
@@ -65,16 +114,19 @@ enum NativeSelectionToolbarLayout {
            bounds.viewportWidth.isFinite, bounds.viewportHeight.isFinite {
             let scaleX = size.width / bounds.viewportWidth
             let scaleY = max(1, size.height - bottomInset) / bounds.viewportHeight
-            // On phones where the 360pt bar spans nearly the full viewport width,
-            // keep it horizontally centered so multi-line drags or initial word
-            // selection never cause the pill to shift sideways after appearing.
-            if size.width - width >= 80 {
+            // Keep the pill steady on phones while the selection grows or shrinks.
+            if size.width >= 440 {
                 left = CGFloat(bounds.x) * scaleX
             }
             top = CGFloat(bounds.y) * scaleY - height - 10
             if top < minTop {
                 let below = CGFloat(bounds.bottom) * scaleY + 10
-                top = below <= maxTop ? below : minTop
+                if below <= maxTop { top = below }
+                else if bounds.start != nil {
+                    // A full-screen selection leaves no outside room. Keep
+                    // the toolbar away from both grips rather than covering one.
+                    top = (minTop + maxTop) / 2
+                } else { top = minTop }
             }
         }
         left = min(max(8, left), max(8, size.width - width - 8))

@@ -22,5 +22,20 @@ public sealed class LegalDocumentsTests
         Assert.Equal(lastHeading, document.Blocks.Last(block => block.IsHeading).Text);
         Assert.Contains(document.Blocks, block => block.Text.StartsWith("• ", StringComparison.Ordinal));
         Assert.Contains(document.Blocks, block => block.Text.Contains("GitHub Issues", StringComparison.Ordinal));
+        Assert.Contains(document.Blocks, block => block.Text.Contains("support@libzora.org", StringComparison.Ordinal));
+        Assert.DoesNotContain(document.Blocks, block => block.Text.Contains("1109898894", StringComparison.Ordinal)
+            || block.Text.Contains("QQ", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(document.Blocks, block => block.Text.Contains("TestFlight", StringComparison.Ordinal));
+        Assert.Contains(document.Blocks, block => block.Text.Contains(english ? "Libzora Cloud" : "官方云", StringComparison.Ordinal));
+        if (kind == LegalDocumentKind.PrivacyPolicy)
+        {
+            Assert.Contains(document.Blocks, block => block.Text.Contains("Cloudflare Workers", StringComparison.Ordinal)
+                && block.Text.Contains("R2", StringComparison.Ordinal));
+            Assert.Contains(document.Blocks, block => block.Text.Contains(english ? "Account Deletion Status" : "注销进度", StringComparison.Ordinal));
+            Assert.Contains(document.Blocks, block => block.Text.Contains("Fish Audio", StringComparison.Ordinal));
+            Assert.Contains(document.Blocks, block => block.Text.Contains("Wikimedia", StringComparison.Ordinal));
+            Assert.Contains(document.Blocks, block => block.Text.Contains("SMTP", StringComparison.Ordinal)
+                && block.Text.Contains("Kindle", StringComparison.Ordinal));
+        }
     }
 }

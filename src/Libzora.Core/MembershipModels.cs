@@ -6,8 +6,8 @@ public static class MemberEntitlements
 {
     public const int DeviceLimit = 6;
     public const int TrialDays = 7;
-    public const string SyncRequirement = "多端同步需要有效的试用订阅或买断订阅（¥88 永久）。仅支持自备 S3 / WebDAV，存储与流量费用由用户承担；不提供官方云同步。";
-    public const string AccountCloudRequirement = "官方云同步已移除，请配置自备 S3 或 WebDAV。";
+    public const string SyncRequirement = "多端同步需要有效的试用订阅或买断订阅（¥88 永久）。自备 S3 / WebDAV 的存储与流量费用由用户承担。";
+    public const string AccountCloudRequirement = "此旧版同步方式已停用，请重新选择同步方式。";
 
     public static string TierName(string tier) => tier switch
     { "trial" or "pro" => "试用订阅", "lifetime" => "买断订阅", _ => "Free" };
@@ -26,30 +26,27 @@ public static class MemberEntitlements
         SyncProvider.WebDav => DeviceFeature.CustomWebDav,
         SyncProvider.ICloud => DeviceFeature.ICloud,
         SyncProvider.Custom => DeviceFeature.CustomProvider,
+        SyncProvider.OfficialCloud => DeviceFeature.OfficialR2Sync,
         _ => throw new ArgumentOutOfRangeException(nameof(provider), "不支持的同步方式。")
     };
 
     /// <summary>The most urgent expiry reminder for a time-limited feature subscription.</summary>
     public static int? TrialRenewalReminder(DateTimeOffset expiry, DateTimeOffset now)
     {
-        var remaining = expiry.ToUniversalTime() - now.ToUniversalTime();
-        if (remaining <= TimeSpan.Zero) return null;
-        if (remaining <= TimeSpan.FromDays(1)) return 1;
-        if (remaining <= TimeSpan.FromDays(7)) return 7;
-        if (remaining <= TimeSpan.FromDays(30)) return 30;
-        return null;
+        var days = TrialRemainingDays(expiry, now);
+        return days is >= 1 and <= 3 ? days : null;
     }
 
     public static string TrialRenewalMessage(DateTimeOffset expiry, DateTimeOffset now)
     {
         var days = Math.Max(1, (int)Math.Ceiling((expiry.ToUniversalTime() - now.ToUniversalTime()).TotalDays));
         return days <= 1
-            ? UiText.Get("试用订阅将于 {0:yyyy/MM/dd} 到期（不足 1 天）。到期后 S3 / WebDAV 多端同步将停用，本地书库及自备存储中的数据不会删除。购买买断订阅可永久使用。", expiry.LocalDateTime)
-            : UiText.Get("试用订阅将于 {0:yyyy/MM/dd} 到期（剩余 {1} 天）。到期后 S3 / WebDAV 多端同步将停用，本地书库及自备存储中的数据不会删除。购买买断订阅可永久使用。", expiry.LocalDateTime, days);
+            ? UiText.Get("试用将于 {0:yyyy/MM/dd} 到期（最后 1 天）。届时多端同步将暂停，你仍可离线阅读。本机和自备存储中的数据不会删除。", expiry.LocalDateTime)
+            : UiText.Get("试用将于 {0:yyyy/MM/dd} 到期（剩余 {1} 天）。届时多端同步将暂停，你仍可离线阅读。本机和自备存储中的数据不会删除。", expiry.LocalDateTime, days);
     }
 
     public static string TrialExpiryMessage(DateTimeOffset expiry, DateTimeOffset now) =>
-        UiText.Get("试用订阅已于 {0:yyyy/MM/dd} 到期，S3 / WebDAV 多端同步已停用。本地书库及自备存储中的数据不会删除；购买买断订阅可永久恢复同步功能。", expiry.LocalDateTime);
+        UiText.Get("试用已于 {0:yyyy/MM/dd} 到期，多端同步已暂停。你仍可离线阅读，本机和自备存储中的数据不会删除。", expiry.LocalDateTime);
 
     /// <summary>Whole days remaining on a time-limited trial, or null when expired/absent.</summary>
     public static int? TrialRemainingDays(DateTimeOffset? expiry, DateTimeOffset now)
@@ -65,7 +62,7 @@ public static class MemberEntitlements
 }
 
 /// <summary>Custom storage features. The legacy official-cloud value is never granted.</summary>
-public enum DeviceFeature { CustomS3, CustomWebDav, AccountCloudSync, ICloud, CustomProvider }
+public enum DeviceFeature { CustomS3, CustomWebDav, AccountCloudSync, ICloud, CustomProvider, OfficialR2Sync }
 
 public interface IDeviceFeatureAccess
 {
@@ -94,8 +91,20 @@ public sealed record AccountMembership(Guid AccountId, AccountRegion Region, str
     DateTimeOffset? TrialClaimedAt = null, DateTimeOffset? TrialExpiresAt = null,
     [property: JsonPropertyName("featureExpiresAt")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    DateTimeOffset? EntitlementExpiresAt = null)
+    DateTimeOffset? EntitlementExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AppleStoreKitLifetime = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ManualLifetime = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TrialDays = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CloudProExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? IndependentTrialProExpiresAt = null)
 {
+    // Filled only from the authenticated transaction response headers by AccountService.
+    // These fields describe delivery, never authorize synchronization or local features.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StoreKitTransactionId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? StoreKitTransactionRevoked { get; init; }
+
     /// <summary>The activation API's expiry is authoritative; old responses retain their original limited period.</summary>
     [JsonIgnore]
     public DateTimeOffset? FeatureExpiresAt => EntitlementExpiresAt ?? ProExpiresAt ?? TrialExpiresAt;
@@ -118,6 +127,15 @@ public sealed class DeviceEnrollmentRequest
     public string DeviceName { get; init; } = "";
     public string Platform { get; init; } = "";
 }
+
+public sealed record StoreKitConfiguration(bool Enabled, string? ProductId, Guid? AppAccountToken)
+{
+    // The client overwrites this after validating the reply. Never treat a
+    // server-provided value as authority to change StoreKit environments.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClientEnvironment { get; init; }
+}
+public sealed record StoreKitTransactionRequest(string TransactionId);
 
 public sealed record MembershipProduct(string Id, string Name, string Kind, int PriceMinor, string Currency,
     int DurationDays, long Bytes, string Description);

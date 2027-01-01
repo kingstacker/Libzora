@@ -1,20 +1,11 @@
+using Libzora.Core;
+
 namespace Libzora.Mobile;
 
 public static class MobileFormat
 {
-    public static string Size(long bytes)
-    {
-        if (bytes <= 0) return "—";
-        string[] units = ["B", "KB", "MB", "GB"];
-        double value = bytes;
-        var unit = 0;
-        while (value >= 1024 && unit < units.Length - 1)
-        {
-            value /= 1024;
-            unit++;
-        }
-        return $"{value:0.#} {units[unit]}";
-    }
+    public static string Size(long bytes) =>
+        bytes <= 0 ? "—" : ByteSizeFormat.Format(bytes, fractionFormat: "0.#");
 
     public static string ReadingTime(long seconds)
     {

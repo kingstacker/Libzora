@@ -17,6 +17,10 @@ final class NativeDataSafetyUITests: XCTestCase {
         let id = String(book().identifier.dropFirst("book.".count))
         relaunch(bypass: false, expectLibrary: false)
         XCTAssertTrue(app.buttons["welcome.skip"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["network.allow"].exists)
+        XCTAssertFalse(app.buttons["network.offline"].exists)
+        app.open(try XCTUnwrap(URL(string: "libzora://dashboard")))
+        XCTAssertTrue(app.buttons["welcome.skip"].isHittable)
         app.open(try XCTUnwrap(URL(string: "libzora://read/\(id)")))
         XCTAssertTrue(app.buttons["welcome.skip"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.descendants(matching: .any)["reader.page"].isHittable)
@@ -52,7 +56,7 @@ final class NativeDataSafetyUITests: XCTestCase {
     func testFailedReflectionLoadCannotOverwriteAndCanRetry() {
         let text = createReflection()
         relaunch(extra: ["--libzora-test-editor-load-failure"])
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         let retry = app.buttons["reflection.retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["reflection.save"].isEnabled)
@@ -67,7 +71,7 @@ final class NativeDataSafetyUITests: XCTestCase {
 
     func testReflectionDeleteRequiresConfirmationAndCancelKeepsEditor() {
         let text = createReflection()
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         XCTAssertTrue(app.textViews["reflection.editor"].waitForExistence(timeout: 15))
         app.buttons["更多操作"].tap(); app.buttons["删除读后思考"].tap()
         let cancel = app.alerts.buttons["取消"]
@@ -162,6 +166,9 @@ final class NativeDataSafetyUITests: XCTestCase {
         let delete = app.buttons["reader.note.delete"]
         XCTAssertTrue(delete.waitForExistence(timeout: 10), app.debugDescription)
         delete.tap()
+        let confirm = app.buttons["reader.note.confirmDelete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
         XCTAssertTrue(wait { !editor.exists })
         capture("正文批注删除后")
         closeReader()
@@ -207,6 +214,22 @@ final class NativeDataSafetyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["还没有划线"].waitForExistence(timeout: 10))
     }
 
+    func testBookDetailEditsAreOnlyInTheActionsMenu() {
+        openDetails()
+        let card = app.otherElements["book.reflection.card"]
+        reveal(card)
+        XCTAssertFalse(app.buttons["book.reflection.card"].exists)
+        XCTAssertFalse(app.buttons["book.reflection.edit"].exists)
+        XCTAssertFalse(app.buttons["编辑"].exists)
+        card.tap()
+        XCTAssertFalse(app.textViews["reflection.editor"].waitForExistence(timeout: 1))
+        bookActions.tap()
+        XCTAssertTrue(app.buttons["book.reflection.edit"].waitForExistence(timeout: 5))
+        app.buttons["book.info.edit"].tap()
+        XCTAssertTrue(app.navigationBars["编辑书籍"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["取消"].tap()
+    }
+
     func testManualStatusUpdatesBookDetailLabel() {
         openDetails()
         reveal(app.buttons["book.readingStatus"]); app.buttons["book.readingStatus"].tap()
@@ -214,8 +237,8 @@ final class NativeDataSafetyUITests: XCTestCase {
         XCTAssertTrue(wait { self.app.buttons["book.readingStatus"].label == "读完" })
         app.buttons["book.readingStatus"].tap(); app.buttons["book.status.0"].tap()
         XCTAssertTrue(wait { self.app.buttons["book.readingStatus"].label == "待读" })
-        app.buttons["书籍选项"].tap()
-        XCTAssertFalse(app.buttons["选择阅读格式"].exists)
+        bookActions.tap()
+        XCTAssertTrue(app.buttons["book.chooseFormat"].waitForExistence(timeout: 5))
         app.buttons["导出原书"].tap()
         let files = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.file.'"))
         XCTAssertTrue(files.firstMatch.waitForExistence(timeout: 15))
@@ -223,9 +246,38 @@ final class NativeDataSafetyUITests: XCTestCase {
         capture("书籍详情-手动阅读状态与原书导出列表")
     }
 
+    func testChooseReadingFormatOpensTheSelectedFile() {
+        openDetails()
+        for (format, control) in [("PDF", "reader.显示"), ("EPUB", "reader.排版")] {
+            bookActions.tap()
+            let choose = app.buttons["book.chooseFormat"]
+            XCTAssertTrue(choose.waitForExistence(timeout: 5))
+            choose.tap()
+            let row = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'book.readFile.' AND label CONTAINS %@", format)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            XCTAssertTrue(row.isEnabled)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book.file.'")).firstMatch.exists)
+            row.tap()
+            XCTAssertTrue(app.staticTexts["reader.position"].waitForExistence(timeout: 40))
+            closeReader(expectedControl: control)
+            XCTAssertTrue(wait { self.app.buttons["book.read"].isHittable })
+        }
+        // Wait for close/persistence, not just the start of the closing animation.
+        bookActions.tap()
+        let choose = app.buttons["book.chooseFormat"]
+        XCTAssertTrue(wait { choose.isHittable && choose.isEnabled })
+        choose.tap()
+        let recent = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'book.readFile.' AND label CONTAINS 'EPUB' AND label CONTAINS '最近在读'"))
+        XCTAssertTrue(recent.firstMatch.waitForExistence(timeout: 10))
+        app.buttons["取消"].tap()
+        XCTAssertTrue(wait { self.app.buttons["book.read"].isHittable })
+    }
+
     func testExportBookOpensTheSystemShareSheet() {
         openDetails()
-        app.buttons["书籍选项"].tap()
+        bookActions.tap()
         let exportAction = app.buttons["导出原书"]
         XCTAssertTrue(exportAction.waitForExistence(timeout: 5))
         exportAction.tap()
@@ -238,6 +290,33 @@ final class NativeDataSafetyUITests: XCTestCase {
         }
         capture("原书导出-系统分享面板")
         XCTAssertTrue(shared, app.debugDescription)
+    }
+
+    func testReadingCacheModePersistsAlongsideCacheCleanup() {
+        func openStorage() -> XCUIElement {
+            app.tabBars.buttons["我的"].tap()
+            let entry = app.buttons["profile.storage"]
+            reveal(entry)
+            entry.tap()
+            let clear = app.buttons["storage.clearCache"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 15))
+            let picker = app.segmentedControls["storage.readerCacheMode"]
+            reveal(picker)
+            return picker
+        }
+        let picker = openStorage()
+        let modes = ["智能", "低占用", "高性能"]
+        let original = modes.first { picker.buttons[$0].isSelected }
+        guard let original else { return XCTFail("未选中阅读缓存策略") }
+        let target = original == "高性能" ? "低占用" : "高性能"
+        picker.buttons[target].tap()
+        XCTAssertTrue(wait { picker.buttons[target].isSelected })
+        capture("存储占用-阅读缓存策略")
+        relaunch()
+        let reopened = openStorage()
+        XCTAssertTrue(reopened.buttons[target].isSelected)
+        reopened.buttons[original].tap()
+        XCTAssertTrue(wait { reopened.buttons[original].isSelected })
     }
 
     func testTxtPreviewSwitchPersists() {
@@ -256,7 +335,7 @@ final class NativeDataSafetyUITests: XCTestCase {
 
     func testSavingLocksTheEditorAndKeepsSubmittedText() {
         relaunch(extra: ["--libzora-test-slow-reflection-save"])
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         let editor = app.textViews["reflection.editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         let text = "保存保护" + String(UUID().uuidString.prefix(6))
@@ -268,7 +347,7 @@ final class NativeDataSafetyUITests: XCTestCase {
         })
         capture("读后思考-保存期间锁定输入")
         XCTAssertTrue(wait { !editor.exists })
-        app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         XCTAssertTrue((editor.value as? String ?? "").contains(text))
         app.buttons["reflection.cancel"].tap()
@@ -306,15 +385,26 @@ final class NativeDataSafetyUITests: XCTestCase {
         reveal(result)
         return result
     }
+    // SwiftUI exposes the menu as either a button or a pop-up button depending on iOS.
+    private var bookActions: XCUIElement {
+        app.descendants(matching: .any)["书籍选项"]
+    }
     private func openDetails() {
         if app.buttons["book.read"].exists && app.buttons["book.read"].isHittable { return }
         book().press(forDuration: 0.6)
         let detail = app.buttons["book.action.details"]
         XCTAssertTrue(detail.waitForExistence(timeout: 10)); detail.tap()
-        XCTAssertTrue(app.buttons["book.reflection.edit"].waitForExistence(timeout: 15))
+        XCTAssertTrue(bookActions.waitForExistence(timeout: 15))
+    }
+    private func openReflectionEditor() {
+        openDetails()
+        bookActions.tap()
+        let edit = app.buttons["book.reflection.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
     }
     private func createReflection() -> String {
-        openDetails(); app.buttons["book.reflection.edit"].tap()
+        openReflectionEditor()
         let editor = app.textViews["reflection.editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         let text = "安全回归" + String(UUID().uuidString.prefix(6))
@@ -330,7 +420,7 @@ final class NativeDataSafetyUITests: XCTestCase {
         let button = app.buttons["materials.delete.\(id)"]
         XCTAssertTrue(button.waitForExistence(timeout: 10)); button.tap()
     }
-    private func closeReader() {
+    private func closeReader(expectedControl: String? = nil) {
         let close = app.buttons["reader.close"]
         for _ in 0..<5 {
             if close.exists && close.isHittable { break }
@@ -338,6 +428,9 @@ final class NativeDataSafetyUITests: XCTestCase {
             if close.waitForExistence(timeout: 2) && close.isHittable { break }
         }
         XCTAssertTrue(close.isHittable, app.debugDescription)
+        if let expectedControl {
+            XCTAssertTrue(app.buttons[expectedControl].isHittable, "Expected the selected format's reader controls")
+        }
         close.tap()
     }
     private func reveal(_ element: XCUIElement) {

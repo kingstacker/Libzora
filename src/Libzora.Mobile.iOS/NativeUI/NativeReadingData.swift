@@ -1,6 +1,13 @@
 import SwiftUI
 import UIKit
 
+// Keep the cover at full opacity and let the chevron alone indicate expansion.
+private struct MaterialHeaderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
 struct NativeMaterials: View {
     @ObservedObject var store: NativeStore
     @State private var entries: [MaterialRecord] = []
@@ -13,7 +20,7 @@ struct NativeMaterials: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingDeletes = NativePendingMaterialDeletes()
     @State private var editingReflection: (bookId: String, title: String)?
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
     private struct BookGroup: Identifiable {
         let id: String
         var records: [MaterialRecord]
@@ -51,35 +58,46 @@ struct NativeMaterials: View {
     var body: some View {
         let groups = self.groups
         let count = groups.reduce(0) { $0 + $1.records.count }
+        let canExport = NativeMaterialExportPolicy.canExport(count: count, loading: loading, busy: exporting || store.dataBusy)
         let books = Dictionary(store.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return ScrollView {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    NativePageTitle(title: L("阅读资料"), identifier: "page.materials")
-                    Spacer(minLength: 0)
+                    if #available(iOS 16, *), NativeLocalization.language == "en-US" {
+                        ViewThatFits(in: .horizontal) {
+                            NativePageTitle(title: L("阅读资料"), identifier: "page.materials").fixedSize()
+                            NativePageTitle(title: NativeLocalization.compact("notes", fallback: L("阅读资料")),
+                                            identifier: "page.materials")
+                                .accessibilityLabel(Text(L("阅读资料")))
+                        }
+                    } else {
+                        NativePageTitle(title: L("阅读资料"), identifier: "page.materials")
+                    }
+                    Spacer(minLength: NativeLocalization.language == "en-US" ? 10 : 0)
                     Text(count == 1 ? L("1 条") : L("{0} 条", count))
                         .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
                         .lineLimit(1).padding(.trailing, 10)
+                        .layoutPriority(NativeLocalization.language == "en-US" ? 1 : 0)
                     Menu {
                         Button(L("导出 Markdown")) { export(true) }; Button(L("导出纯文本")) { export(false) }
                     } label: {
                         Text(L("导出"))
                             .font(NativeTheme.font(14))
+                            .foregroundStyle(canExport ? NativeTheme.ink : Color(uiColor: .tertiaryLabel))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 8)
                             .frame(minWidth: 44, minHeight: 44)
                     }
-                        .disabled(exporting || count == 0).accessibilityLabel(L("导出阅读资料"))
+                    .disabled(!canExport)
+                    .accessibilityLabel(L("导出阅读资料"))
+                    .accessibilityIdentifier("materials.export")
                 }.modifier(NativePageMasthead())
-                Picker(L("筛选"), selection: $filter) {
-                    Text(L("全部")).tag("all")
-                    Text(L("划线")).tag("highlight")
-                    Text(L("笔记")).tag("note")
-                    Text(L("书签")).tag("bookmark")
-                    Text(L("思考")).tag("reflection")
-                }
-                .pickerStyle(.segmented)
+                NativeFilterPicker(selection: $filter, options: [
+                    ("all", L("全部"), ""), ("highlight", L("划线"), "highlighter"),
+                    ("note", L("笔记"), "note.text"), ("bookmark", L("书签"), "bookmark"),
+                    ("reflection", L("思考"), "lightbulb")
+                ])
                 .frame(maxWidth: NativeAdaptiveLayout.libraryFilterMaxWidth)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, NativeAdaptiveLayout.pageInset)
@@ -104,41 +122,53 @@ struct NativeMaterials: View {
                         let bookTitle = book?.title ?? records.first?.bookTitle ?? L("未知书名")
                         let coverKey = "materials:\(id)"
                         let collapsed = collapsedBookIds.contains(id)
-                        Button {
-                            openedEntryId = nil
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                if collapsed { collapsedBookIds.remove(id) }
-                                else { collapsedBookIds.insert(id) }
-                            }
-                        } label: {
-                            HStack(spacing: 14) {
-                                if let book {
-                                    BookCover(book: book, width: 48, height: 68)
-                                        .trackBookOpenFrame(key: coverKey)
-                                } else {
-                                    BookCover(title: bookTitle, coverPath: records.first?.bookCoverPath,
-                                              updatedAt: records.first?.updatedAt ?? "", width: 48, height: 68)
+                        // Give the lazy stack one stable child per book. Only its entries come and go.
+                        VStack(alignment: .leading, spacing: 0) {
+                            Button {
+                                openedEntryId = nil
+                                var transaction = Transaction(animation: reduceMotion ? nil : .easeInOut(duration: 0.22))
+                                transaction.disablesAnimations = reduceMotion
+                                withTransaction(transaction) {
+                                    if collapsed { collapsedBookIds.remove(id) }
+                                    else { collapsedBookIds.insert(id) }
                                 }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(bookTitle + (book == nil ? L("（已移出书库）") : ""))
-                                        .font(NativeTheme.font(15)).lineLimit(2)
-                                    Text(records.count == 1 ? L("1 条资料") : L("{0} 条资料", records.count))
-                                        .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(mutedText)
-                            }.padding(.vertical, 12).contentShape(Rectangle())
-                        }.id(id).buttonStyle(.plain).allowsHitTesting(!store.openingReader)
-                            .accessibilityValue(collapsed ? L("展开") : L("收起"))
-                            .accessibilityIdentifier("materials.book.\(id)")
+                            } label: {
+                                HStack(spacing: 14) {
+                                    if let book {
+                                        BookCover(book: book, width: 48, height: 68)
+                                            .trackBookOpenFrame(key: coverKey)
+                                    } else {
+                                        BookCover(title: bookTitle, coverPath: records.first?.bookCoverPath,
+                                                  updatedAt: records.first?.updatedAt ?? "", width: 48, height: 68)
+                                    }
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(bookTitle + (book == nil ? L("（已移出书库）") : ""))
+                                            .font(NativeTheme.font(15)).lineLimit(2)
+                                        Text(records.count == 1 ? L("1 条资料") : L("{0} 条资料", records.count))
+                                            .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText)
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .medium)).foregroundStyle(mutedText)
+                                        .frame(width: 16, height: 16)
+                                        .rotationEffect(.degrees(collapsed ? 0 : 90))
+                                        // Button release can supply its own animation even after a nonanimated toggle.
+                                        .transaction { if reduceMotion { $0.animation = nil } }
+                                        .accessibilityHidden(true)
+                                }.padding(.vertical, 12).contentShape(Rectangle())
+                            }
+                                .buttonStyle(MaterialHeaderButtonStyle())
+                                .allowsHitTesting(!store.openingReader)
+                                .accessibilityValue(collapsed ? L("展开") : L("收起"))
+                                .accessibilityIdentifier("materials.book.\(id)")
 
-                        if !collapsed {
-                            VStack(spacing: 6) {
-                                ForEach(records) { item in
-                                    materialEntry(item, book: book, coverKey: coverKey)
+                            if !collapsed {
+                                VStack(spacing: 6) {
+                                    ForEach(records) { item in
+                                        materialEntry(item, book: book, coverKey: coverKey)
+                                    }
                                 }
+                                .padding(.bottom, 14)
                             }
-                            .padding(.bottom, 14)
                         }
                     }
                 }.padding(.horizontal, NativeAdaptiveLayout.pageInset).padding(.top, 4).padding(.bottom, 28)
@@ -147,6 +177,8 @@ struct NativeMaterials: View {
             .accessibilityElement(children: .contain).accessibilityIdentifier("materials.content")
         }.refreshable {
             openedEntryId = nil
+            await store.refreshWithSync()
+            guard !Task.isCancelled else { return }
             _ = await load()
         }
             .background(NativeAmbientBackground()).navigationBarHidden(true)
@@ -206,9 +238,10 @@ struct NativeMaterials: View {
             },
             onDelete: { await delete(item) }
         ) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
                 if item.kind == "highlight" || item.kind == "note" {
                     NativeHighlightVerticalIndicator(style: item.underlineStyle, colorHex: item.highlightColor)
+                        .frame(width: 18, alignment: .center)
                 } else {
                     Image(systemName: item.kind == "bookmark" ? "bookmark" : "square.and.pencil")
                         .font(.system(size: 17, weight: .regular)).foregroundStyle(mutedText).frame(width: 18).padding(.top, 1)
@@ -216,13 +249,16 @@ struct NativeMaterials: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(item.kindLabel) · \(item.locationText)").font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(mutedText).lineLimit(1)
                     if item.kind == "reflection" {
-                        let preview = NativeBookReflectionPolicy.plainPreviewText(from: item.note)
-                        NativeMaterialBodyText(
-                            text: preview.isEmpty ? L("（图片内容）") : preview,
+                        NativeMarkdownView(
+                            item.note,
                             fontSize: 14,
-                            secondary: false,
-                            lineLimit: 3
+                            muted: false,
+                            imageMaxHeight: 240,
+                            selectable: false,
+                            blockSpacing: 10,
+                            materialCardLayout: true
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         NativeMaterialBodyText(text: item.quote, fontSize: 14, secondary: false)
                         if !item.note.isEmpty {
@@ -278,7 +314,9 @@ struct NativeMaterials: View {
         }
     }
     private func export(_ markdown: Bool) {
-        exporting = true; let ids = entries.filter(matches).map(\.id)
+        let ids = entries.filter(matches).map(\.id)
+        guard NativeMaterialExportPolicy.canExport(count: ids.count, loading: loading, busy: exporting || store.dataBusy) else { return }
+        exporting = true
         store.perform { defer { exporting = false }; try await store.command("materials.export", ["ids": ids, "markdown": markdown]) }
     }
 }
@@ -288,11 +326,12 @@ struct NativeReadingDashboard: View {
     @State private var value: DashboardSnapshot?
     @State private var period = 0
     @State private var picked: String?
+    @ScaledMetric(relativeTo: .caption2) private var chartLabelHeight: CGFloat = 18
     @State private var allMedals = false
     @State private var loadRevision = 0
     private var dashboard: ReadingDashboard? { value?.dashboard }
-    private var mutedText: Color { store.preferences.colorfulMode ? NativeTheme.mutedOnColorful : NativeTheme.muted }
-    private var secondaryText: Color { store.preferences.colorfulMode ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
+    private var mutedText: Color { store.isColorfulModeActive ? NativeTheme.mutedOnColorful : NativeTheme.muted }
+    private var secondaryText: Color { store.isColorfulModeActive ? NativeTheme.secondaryOnColorful : NativeTheme.secondary }
 
     var body: some View {
         GeometryReader { geometry in
@@ -321,9 +360,11 @@ struct NativeReadingDashboard: View {
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
                         count: NativeAdaptiveLayout.dashboardColumns(pageWidth: width)), spacing: 10) {
+                        statistic(L("已阅"), value.dashboard.totalWordsText)
+                        statistic(L("阅读均速"), value.dashboard.averageSpeedText)
                         statistic(L("已开始"), L("{0} 本", value.dashboard.booksStarted), detail: String(format: L("平均进度 %.1f%%"), value.dashboard.averageProgress))
-                        statistic(L("已读完"), L("{0} 本", value.dashboard.booksFinished), detail: L("共 {0} 本书", value.dashboard.books.count))
-                        statistic(L("书签"), "\(value.dashboard.bookmarkCount)")
+                        statistic(NativeLocalization.compact("finished", fallback: L("已读完")), L("{0} 本", value.dashboard.booksFinished), detail: L("共 {0} 本书", value.dashboard.books.count))
+                        statistic(NativeLocalization.compact("bookmarks", fallback: L("书签")), "\(value.dashboard.bookmarkCount)")
                         statistic(L("划线与笔记"), "\(value.dashboard.annotationCount)")
                     }
                     dailyChart(value)
@@ -354,7 +395,11 @@ struct NativeReadingDashboard: View {
             .frame(width: width)
             .accessibilityElement(children: .contain).accessibilityIdentifier("dashboard.content")
             .frame(maxWidth: .infinity)
-            }.refreshable { await load() }
+            }.refreshable {
+                await store.refreshWithSync()
+                guard !Task.isCancelled else { return }
+                await load()
+            }
                 .background(NativeAmbientBackground()).navigationBarHidden(true)
                 .overlay(alignment: .top) { NativeStatusBarGlass() }
                 .task(id: "\(period):\(store.uiLanguage):\(store.readerCloseRevision):\(store.closingReader):\(store.readerBook == nil)") { await load() }
@@ -382,29 +427,58 @@ struct NativeReadingDashboard: View {
         let maximum = max(1, values.map(\.activeSeconds).max() ?? 1)
         let selected = values.first { $0.id == picked } ?? values.first { $0.contains(snapshot.today) }
         let title = snapshot.period == 0 ? L("本周阅读时长") : snapshot.period == 1 ? L("本月阅读时长") : L("今年阅读时长")
+        let periodKey = snapshot.period == 0 ? "thisWeek" : snapshot.period == 1 ? "thisMonth" : "thisYear"
         let detail = (selected?.startDate ?? "") > snapshot.today ? L("尚未到来") : readingDuration(selected?.activeSeconds ?? 0)
         return VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Text(title).font(NativeTheme.font(16, relativeTo: .headline))
-                    .lineLimit(2).minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-                Picker(L("阅读周期"), selection: $period) { Text(L("周")).tag(0); Text(L("月")).tag(1); Text(L("年")).tag(2) }
-                    .pickerStyle(.segmented)
-                    .frame(width: NativeLocalization.isCjk ? 120 : 182)
-                    .accessibilityIdentifier("dashboard.period")
+            let heading = Text(NativeLocalization.compact(periodKey, fallback: title))
+                .font(NativeTheme.font(16, relativeTo: .headline)).accessibilityLabel(Text(title))
+            let picker = Picker(L("阅读周期"), selection: $period) { Text(L("周")).tag(0); Text(L("月")).tag(1); Text(L("年")).tag(2) }
+                .pickerStyle(.segmented).accessibilityIdentifier("dashboard.period")
+            if #available(iOS 16, *) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        heading.fixedSize()
+                        Spacer(minLength: 0)
+                        picker.frame(width: NativeLocalization.isCjk ? 120 : 182)
+                    }
+                    VStack(alignment: .leading, spacing: 10) { heading; picker }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) { heading; picker }
             }
             Text("\(bucketLabel(selected, yearly: snapshot.period == 2)) · \(detail)")
                 .font(NativeTheme.font(12, relativeTo: .caption)).foregroundStyle(NativeTheme.secondary)
-            HStack(alignment: .bottom, spacing: 5) {
-                ForEach(values) { day in
-                    Button { picked = day.id } label: {
-                        VStack { Spacer(minLength: 0); RoundedRectangle(cornerRadius: 4).fill(day.activeSeconds > 0 ? NativeTheme.ink : NativeTheme.strong)
-                            .frame(maxWidth: 16).frame(height: max(3, 124 * Double(day.activeSeconds) / Double(maximum))) }
-                            .frame(maxWidth: .infinity).frame(height: 124).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("\(bucketLabel(day, yearly: snapshot.period == 2))，\(readingDuration(day.activeSeconds))")
-                }
-            }
-            HStack { Text(values.first?.startDate ?? ""); Spacer(); Text(values.last?.endDate ?? "") }.font(NativeTheme.font(11, relativeTo: .caption2)).foregroundStyle(NativeTheme.secondary)
+            GeometryReader { proxy in
+                let slot = NativeAdaptiveLayout.chartBucketWidth(availableWidth: proxy.size.width, count: values.count)
+                ScrollViewReader { scroll in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .bottom, spacing: 0) {
+                            ForEach(values) { day in
+                                let label = bucketLabel(day, yearly: snapshot.period == 2)
+                                Button { picked = day.id } label: {
+                                    VStack(spacing: 6) {
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(day.activeSeconds > 0 ? NativeTheme.ink : NativeTheme.strong)
+                                            .frame(width: 16, height: max(3, 124 * Double(day.activeSeconds) / Double(maximum)))
+                                            .frame(height: 124, alignment: .bottom)
+                                        Text(verbatim: String(label.suffix(2)))
+                                            .font(NativeTheme.font(11, relativeTo: .caption2).monospacedDigit())
+                                            .foregroundStyle(selected?.id == day.id ? NativeTheme.ink : NativeTheme.secondary)
+                                    }
+                                    .frame(width: slot).contentShape(Rectangle())
+                                }.buttonStyle(.plain).id(day.id)
+                                .accessibilityLabel("\(label)，\(readingDuration(day.activeSeconds))")
+                                .accessibilityAddTraits(selected?.id == day.id ? .isSelected : [])
+                                .accessibilityIdentifier("dashboard.bucket.\(day.id)")
+                            }
+                        }
+                    }
+                    .onAppear { if let id = selected?.id { scroll.scrollTo(id, anchor: .center) } }
+                    .onChange(of: proxy.size.width) { _ in
+                        if let id = selected?.id { scroll.scrollTo(id, anchor: .center) }
+                    }
+                }.id(snapshot.period)
+            }.frame(height: 130 + chartLabelHeight)
         }.padding(16).background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 18))
     }
     private func bucketLabel(_ bucket: ReadingPeriodBucket?, yearly: Bool) -> String {
@@ -661,7 +735,7 @@ private struct NativeMedalReveal: Shape {
 /// Justified, non-interactive body text for material cards. Disables iOS's
 /// default push-out line-break strategy so CJK excerpts and notes align cleanly
 /// to the trailing card margin without ragged right-side gaps.
-private struct NativeMaterialBodyText: View {
+struct NativeMaterialBodyText: View {
     let text: String
     let fontSize: CGFloat
     let secondary: Bool

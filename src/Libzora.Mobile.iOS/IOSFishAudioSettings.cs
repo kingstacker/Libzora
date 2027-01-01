@@ -12,8 +12,30 @@ internal static class IOSFishAudioSettings
 {
     private const string Prefix = "libzora.speech.fish.";
     public static bool Selected => NSUserDefaults.StandardUserDefaults.BoolForKey(Prefix + "selected");
+    public static bool EffectiveSelected => Selected
+#if LIBZORA_SWIFT_UI
+        && IOSMemberPerks.IsUnlocked
+#endif
+        ;
+
+    public static TtsSettings EffectiveSettings(TtsSettings settings)
+    {
+        if (!Selected) return settings;
+        settings.Model = EffectiveSelected ? Model : string.Empty;
+        settings.Voice = EffectiveSelected ? FishVoice : SystemVoice;
+        settings.AudioFormat = EffectiveSelected ? "mp3" : "wav";
+        return settings;
+    }
+
+    public static void SaveSystemVoice(string voice) =>
+        NSUserDefaults.StandardUserDefaults.SetString(voice, Prefix + "systemVoice");
+
     public static string FishVoice => NSUserDefaults.StandardUserDefaults.StringForKey(Prefix + "voice")
         ?? FishAudioTtsEngine.PresetVoices[0].Id;
+    public static string Model => FishAudioModelCatalog.Normalize(
+        NSUserDefaults.StandardUserDefaults.StringForKey(Prefix + "model"));
+    public static void SaveModel(string model) => NSUserDefaults.StandardUserDefaults.SetString(
+        FishAudioModelCatalog.Normalize(model), Prefix + "model");
     public static string SystemVoice => NSUserDefaults.StandardUserDefaults.StringForKey(Prefix + "systemVoice")
         ?? TtsOptions.DefaultVoice;
 
@@ -62,6 +84,10 @@ internal static class IOSFishAudioSettings
         return Encoding.UTF8.GetString(data.ToArray());
     }
 
+    // Invalidate open download confirmations without hashing or exposing the key.
+    private static int _keyRevision;
+    public static int KeyRevision => Volatile.Read(ref _keyRevision);
+
     public static void SaveKey(string key)
     {
         // An empty password field means keep the saved key, never expose it to Swift.
@@ -78,6 +104,7 @@ internal static class IOSFishAudioSettings
         }
         if (status != SecStatusCode.Success)
             throw new SecretStoreUnavailableException("无法保存 Fish Audio 安全凭据，请解锁设备后重试。");
+        Interlocked.Increment(ref _keyRevision);
     }
 
 #if DEBUG
@@ -98,8 +125,8 @@ internal static class IOSFishAudioSettings
 #if DEBUG
         if (IOSTtsBufferDiagnostics.Enabled) return new IOSTtsBufferDiagnostics.Engine();
 #endif
-        if (!Selected) return new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"));
+        if (!EffectiveSelected) return new IOSTtsEngine(Path.Combine(Path.GetTempPath(), "Libzora", "tts"));
         var key = ReadKey();
-        return new FishAudioTtsEngine(() => key);
+        return new FishAudioTtsEngine(() => key, networkEnabled: () => EffectiveSelected);
     }
 }

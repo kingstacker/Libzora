@@ -208,6 +208,7 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(modules);
         ObjectDisposedException.ThrowIf(modules.IsDisposed, modules);
         _modules = modules;
+        _appleSignInProvider = services?.AppleSignInProvider;
         _mcpRuntime = services?.McpProcessHost is { } mcpHost ? new(mcpHost) : null;
         _paths = modules.Paths;
         _pluginManager = modules.Plugins;
@@ -274,6 +275,7 @@ public partial class MainWindow : Window
                 : services?.TtsEnvironmentSetup,
             GetNextReaderTtsDocumentAsync,
             networkMonitor: _ttsNetworkMonitor);
+        _readerMediaControls = services?.CreateTtsMediaControls?.Invoke();
         _readerTts.StateChanged += ReaderTts_StateChanged;
         _readerTts.EnvironmentChanged += ReaderTts_EnvironmentChanged;
         _epubReader = modules.Reader.Preparation;
@@ -292,6 +294,7 @@ public partial class MainWindow : Window
         ViewModel.ViewChanged += ViewModel_ViewChanged;
 
         InitializeComponent();
+        UpdateReaderFontCatalogVisibility();
         ConfigureMacWindowChrome();
         PromoteModalOverlays();
         InitializeReaderNavigation();
@@ -299,6 +302,7 @@ public partial class MainWindow : Window
         InitializeKindleEmailClipboardSupport();
         ApplyMainAppearance();
         InitializeWidgetSnapshots();
+        InitializeReadingCompanionSettings();
         InitializeReaderAppearance();
         InitializeReaderToolbarAutoHide();
         InitializeReaderSelectionToolTips();
@@ -322,6 +326,7 @@ public partial class MainWindow : Window
             handledEventsToo: true);
         _library.DataChanged += LocalLibraryDataChanged;
         _readerData.DataChanged += LocalReaderDataChanged;
+        _appSettingsStore.SyncedPreferencesChanged += LocalSyncedPreferencesChanged;
         InitializeS3SyncIndicator();
         _readerAiThinkingAnimationTimer.Tick += (_, _) => TickReaderAiThinkingAnimation();
         if (modules.HasStartupSettings && !_appSettings.OnboardingCompleted)
@@ -333,7 +338,7 @@ public partial class MainWindow : Window
         }
         UiText.LanguageChanged += MainWindowLanguageChanged;
         ApplyApplicationIcon();
-        InitializeTrayIcon();
+        InitializeTrayIcon(services?.CreateSystemTrayTheme);
         // Linux file managers can mark external drag events handled on the
         // first child under the pointer. Observe the bubbled event even then,
         // at the top-level window that owns the native XDND target.

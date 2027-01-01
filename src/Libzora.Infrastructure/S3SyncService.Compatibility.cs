@@ -65,11 +65,16 @@ public sealed partial class S3SyncService
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
         target.BlobNamingSalts = namingSalts.Count == 0 ? null : namingSalts.ToArray();
 
+        var mergedPurges = MergeTerminalPurges(sources.Append(target));
+        target.TerminalPurges = mergedPurges.Count == 0 ? null : mergedPurges.ToArray();
+
         // Only surviving rows receive opaque fields. Never resurrect deleted
         // entities merely to carry data this reader does not understand.
         foreach (var entity in SyncEntities)
         {
-            var sourceRows = sources.SelectMany(entity.Rows)
+            var sourceRows = sources
+                .Where(source => source.ReadingDataReset == target.ReadingDataReset || !IsResetReadingEntity(entity.Type))
+                .SelectMany(entity.Rows)
                 .GroupBy(row => row.Key, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key,
                     group => group.OrderBy(row => row.Version).ToArray(), StringComparer.OrdinalIgnoreCase);
@@ -78,11 +83,24 @@ public sealed partial class S3SyncService
                     foreach (var source in matches)
                         MergeOpaqueFields(row.Value, source.Value, source.Version);
         }
+        var trashSources = sources.SelectMany(snapshot => snapshot.TrashItems ?? [])
+            .GroupBy(item => item.Id).ToDictionary(group => group.Key, group => group.OrderBy(item => item.DeletedAt).ToArray());
+        foreach (var item in target.TrashItems ?? [])
+            if (trashSources.TryGetValue(item.Id, out var matches))
+                foreach (var source in matches)
+                {
+                    MergeOpaqueFields(item, source, source.DeletedAt);
+                    MergeOpaqueFields(item.Book, source.Book, source.DeletedAt);
+                    MergeOpaqueFields(item.File, source.File, source.DeletedAt);
+                    foreach (var file in item.Files ?? [])
+                        foreach (var oldFile in (source.Files ?? []).Where(row => row.Id == file.Id))
+                            MergeOpaqueFields(file, oldFile, source.DeletedAt);
+                }
         var tombstones = sources.SelectMany(snapshot => snapshot.Tombstones)
-            .GroupBy(row => VersionKey(row.EntityType, row.Key))
+            .GroupBy(row => TombstoneVersionKey(row.EntityType, row.Key, row.ReadingDataResetId))
             .ToDictionary(group => group.Key, group => group.OrderBy(row => row.DeletedAt).ToArray());
         foreach (var row in target.Tombstones)
-            if (tombstones.TryGetValue(VersionKey(row.EntityType, row.Key), out var matches))
+            if (tombstones.TryGetValue(TombstoneVersionKey(row.EntityType, row.Key, row.ReadingDataResetId), out var matches))
                 foreach (var source in matches) MergeOpaqueFields(row, source, source.DeletedAt);
 
         foreach (var source in sources.Where(snapshot => snapshot.Settings is not null))
@@ -90,9 +108,14 @@ public sealed partial class S3SyncService
             var settings = source.Settings!;
             MergeOpaqueFields(target.Settings, settings, settings.UpdatedAt);
             MergeOpaqueFields(target.Settings?.App, settings.App, settings.AppUpdatedAt ?? settings.UpdatedAt);
-            MergeOpaqueFields(target.Settings?.Ai, settings.Ai, settings.AiUpdatedAt ?? settings.UpdatedAt);
-            MergeOpaqueFields(target.Settings?.KindleEmail, settings.KindleEmail,
-                settings.KindleEmailUpdatedAt ?? settings.UpdatedAt);
+            // Preserve future preference clocks alongside their opaque values.
+            // Known clocks were already selected by value during the merge.
+            if (target.Settings?.AppFieldVersions is { } targetStamps && settings.AppFieldVersions is { } incoming)
+                foreach (var (key, stamp) in incoming.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                    if (stamp is { IsValid: true } && !PreferenceGroups.Any(group => group.Name == key)
+                        && (!targetStamps.TryGetValue(key, out var old) || stamp.WinsOver(old)))
+                        targetStamps[key] = stamp;
+            // Never promote legacy connection metadata back into the cloud.
         }
         // This reader republishes its own wire version, not a version whose
         // features it cannot implement. Unknown fields remain explicitly opaque.
@@ -266,9 +289,13 @@ public sealed partial class S3SyncService
         if (snapshot.Version > SnapshotVersion || HasOpaqueFields(snapshot)
             || HasOpaqueFields(snapshot.ReadingDataReset) || HasOpaqueFields(snapshot.Settings)
             || HasOpaqueFields(snapshot.Settings?.App) || HasOpaqueFields(snapshot.Settings?.App?.DefaultReaderLayout)
+            || snapshot.Settings?.AppFieldVersions?.Keys.Any(key => !PreferenceGroups.Any(group => group.Name == key)) == true
             || HasOpaqueFields(snapshot.Settings?.Ai) || HasOpaqueFields(snapshot.Settings?.KindleEmail)) return true;
         return SyncEntities.Any(entity => entity.Rows(snapshot).Any(row => HasOpaqueFields(row.Value)))
-            || snapshot.Tombstones.Any(HasOpaqueFields);
+            || snapshot.Tombstones.Any(HasOpaqueFields)
+            || (snapshot.TerminalPurges ?? []).Any(HasOpaqueFields)
+            || (snapshot.TrashItems ?? []).Any(item => HasOpaqueFields(item) || HasOpaqueFields(item.Book)
+                || HasOpaqueFields(item.File) || (item.Files ?? []).Any(HasOpaqueFields));
     }
 
     private static bool HasOpaqueFields(object? value) => value is not null

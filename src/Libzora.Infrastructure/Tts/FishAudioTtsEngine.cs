@@ -28,7 +28,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
     public static IReadOnlyList<TtsVoiceInfo> PresetVoices { get; } =
     [
         new("faccba1a8ac54016bcfc02761285e67f", "温柔动听女声"),
-        new("59cb5986671546eaa6ca8ae6f29f6d22", "央视配音"),
+        new("e0cbb35d7cc2420c87f2ea6ad623b61a", "成熟男性讲故事"),
         new("fbe02f8306fc4d3d915e9871722a39d5", "嘉岚3.0")
     ];
 
@@ -117,7 +117,8 @@ public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
         if (_networkEnabled?.Invoke() == false) return TtsResult.Failure(NetworkDisabledMessage);
         var key = _key()?.Trim();
         if (string.IsNullOrWhiteSpace(key)) return TtsResult.Failure(MissingKeyMessage);
-        var normalized = TtsOptions.Normalize(options);
+        // Bind a request snapshot once; retries never pick up another model.
+        var normalized = TtsOptions.Normalize(options with { Provider = ProviderId });
         if (normalized.AudioFormat != "mp3") return TtsResult.Failure("Fish Audio 仅支持 MP3 格式。");
         string? path = null;
         var acquired = false;
@@ -133,7 +134,7 @@ public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
                 using var request = new HttpRequestMessage(HttpMethod.Post,
                     "https://api.fish.audio/v1/tts/stream/with-timestamp");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                request.Headers.Add("model", "s3-pro-free");
+                request.Headers.Add("model", normalized.Model);
                 var volume = normalized.VolumePercent <= -90
                     ? -20.0
                     : Math.Clamp(20.0 * Math.Log10((100.0 + normalized.VolumePercent) / 100.0), -20.0, 20.0);
@@ -144,9 +145,17 @@ public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
                 {
                     json.WriteStartObject();
                     json.WriteString("text", text);
+                    // The timestamp endpoint's documented BCP-47 language field
+                    // guides number/date normalization, not the model's accent:
+                    // https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech-stream-with-timestamps
+                    // Without it a short "1988 年" is detected in isolation.
+                    // Keep the source text intact for reader/highlight offsets.
+                    json.WriteBoolean("normalize", true);
+                    if (normalized.Language.Length > 0)
+                        json.WriteString("language", normalized.Language);
                     json.WriteString("reference_id", normalized.Voice);
                     json.WriteString("format", "mp3");
-                    json.WriteString("model", "s3-pro-free");
+                    // Model selection is a header, not a documented body field.
                     json.WriteStartObject("prosody");
                     json.WriteNumber("speed", 1.0 + normalized.RatePercent / 100.0);
                     json.WriteNumber("volume", volume);
@@ -166,8 +175,11 @@ public sealed class FishAudioTtsEngine : ITtsEngine, ITtsEngineCapabilities
                     await _delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), timeout.Token).ConfigureAwait(false);
                     continue;
                 }
-                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
                     return TtsResult.Failure("Fish Audio API Key 无效或权限不足，请检查设置。");
+                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest
+                    or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
+                    return TtsResult.Failure(UiText.Get("Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。", normalized.Model));
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     return TtsResult.TransientFailure("Fish Audio 请求过于频繁，请稍后再试。");
                 if ((int)response.StatusCode >= 500)

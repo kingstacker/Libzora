@@ -15,40 +15,81 @@ namespace Libzora.Infrastructure;
 /// </summary>
 public sealed partial class S3SyncService : ISyncService
 {
+    private sealed class SnapshotEntityVersionIndex
+    {
+        public Dictionary<Guid, DateTimeOffset> BookVersions { get; } = [];
+        public Dictionary<Guid, DateTimeOffset> FileVersions { get; } = [];
+        public Dictionary<string, DateTimeOffset> EntityVersions { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        public bool ContainsEntityAtOrBefore(string versionKey, DateTimeOffset deletedAt)
+        {
+            var separator = versionKey.IndexOf(':');
+            if (separator <= 0) return false;
+            var type = versionKey[..separator];
+            var rawKey = versionKey[(separator + 1)..];
+            if (type == "book" && Guid.TryParse(rawKey, out var bookId))
+                return BookVersions.TryGetValue(bookId, out var version) && version <= deletedAt;
+            if (type == "file" && Guid.TryParse(rawKey, out var fileId))
+                return FileVersions.TryGetValue(fileId, out var version) && version <= deletedAt;
+            return EntityVersions.TryGetValue(versionKey, out var liveVersion) && liveVersion <= deletedAt;
+        }
+
+        public static SnapshotEntityVersionIndex Build(S3SyncSnapshot snapshot)
+        {
+            var index = new SnapshotEntityVersionIndex();
+            void AddBook(Guid id, DateTimeOffset version) =>
+                index.BookVersions[id] = index.BookVersions.TryGetValue(id, out var existing) && existing < version
+                    ? existing : version;
+            void AddFile(Guid id, DateTimeOffset version) =>
+                index.FileVersions[id] = index.FileVersions.TryGetValue(id, out var existing) && existing < version
+                    ? existing : version;
+
+            foreach (var row in snapshot.Books) AddBook(row.Id, row.UpdatedAt);
+            foreach (var row in snapshot.Files)
+            {
+                AddBook(row.BookId, row.ModifiedAt);
+                AddFile(row.Id, row.ModifiedAt);
+            }
+            foreach (var row in snapshot.Annotations)
+            {
+                AddBook(row.BookId, row.UpdatedAt);
+                AddFile(row.BookFileId, row.UpdatedAt);
+            }
+            foreach (var row in snapshot.BookReflections) AddBook(row.BookId, row.UpdatedAt);
+            foreach (var row in snapshot.Progress)
+            {
+                AddBook(row.BookId, row.UpdatedAt);
+                AddFile(row.BookFileId, row.UpdatedAt);
+            }
+            foreach (var row in snapshot.Bookmarks)
+            {
+                AddBook(row.BookId, row.CreatedAt);
+                AddFile(row.BookFileId, row.CreatedAt);
+            }
+            foreach (var row in snapshot.Layouts)
+            {
+                var version = LayoutSyncVersion(row);
+                AddBook(row.BookId, version);
+                AddFile(row.BookFileId, version);
+            }
+            foreach (var row in snapshot.ReadingStats)
+            {
+                AddBook(row.BookId, row.UpdatedAt);
+                AddFile(row.BookFileId, row.UpdatedAt);
+            }
+            foreach (var row in snapshot.CollectionItems) AddBook(row.BookId, row.AddedAt);
+            foreach (var (key, version) in GetSnapshotEntityVersions(snapshot))
+                index.EntityVersions[key] = version;
+            return index;
+        }
+    }
+
     private static bool ContainsEntityAtOrBefore(
         S3SyncSnapshot snapshot,
         string versionKey,
-        DateTimeOffset deletedAt)
-    {
-        var separator = versionKey.IndexOf(':');
-        if (separator <= 0) return false;
-        var type = versionKey[..separator];
-        var rawKey = versionKey[(separator + 1)..];
-        if (type == "book" && Guid.TryParse(rawKey, out var bookId))
-        {
-            return snapshot.Books.Any(row => row.Id == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.Files.Any(row => row.BookId == bookId && row.ModifiedAt <= deletedAt)
-                || snapshot.Annotations.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.BookReflections.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.Progress.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.Bookmarks.Any(row => row.BookId == bookId && row.CreatedAt <= deletedAt)
-                || snapshot.Layouts.Any(row => row.BookId == bookId && LayoutSyncVersion(row) <= deletedAt)
-                || snapshot.ReadingStats.Any(row => row.BookId == bookId && row.UpdatedAt <= deletedAt)
-                || snapshot.CollectionItems.Any(row => row.BookId == bookId && row.AddedAt <= deletedAt);
-        }
-        if (type == "file" && Guid.TryParse(rawKey, out var fileId))
-        {
-            return snapshot.Files.Any(row => row.Id == fileId && row.ModifiedAt <= deletedAt)
-                || snapshot.Annotations.Any(row => row.BookFileId == fileId && row.UpdatedAt <= deletedAt)
-                || snapshot.Progress.Any(row => row.BookFileId == fileId && row.UpdatedAt <= deletedAt)
-                || snapshot.Bookmarks.Any(row => row.BookFileId == fileId && row.CreatedAt <= deletedAt)
-                || snapshot.Layouts.Any(row => row.BookFileId == fileId && LayoutSyncVersion(row) <= deletedAt)
-                || snapshot.ReadingStats.Any(row => row.BookFileId == fileId && row.UpdatedAt <= deletedAt);
-        }
-
-        return GetSnapshotEntityVersions(snapshot).TryGetValue(versionKey, out var liveVersion)
-            && liveVersion <= deletedAt;
-    }
+        DateTimeOffset deletedAt) =>
+        SnapshotEntityVersionIndex.Build(snapshot).ContainsEntityAtOrBefore(versionKey, deletedAt);
 
     private async Task<List<S3SyncSnapshot>> DownloadRemoteSnapshotsAsync(
         ISyncObjectStore client,
@@ -58,48 +99,75 @@ public sealed partial class S3SyncService : ISyncService
         string localDeviceId,
         bool skipOwnSnapshot,
         IProgress<string>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool bypassSnapshotCache = false)
     {
         var keysToRead = snapshotObjects
             .Where(item => !skipOwnSnapshot || !IsSnapshotKeyForDevice(item.Key, settings, localDeviceId))
             .ToArray();
-        var cachePaths = keysToRead.Select(item => SnapshotCachePath(settings, storageIdentity, item)).ToArray();
+        // For a mutable self head, only the transport read can establish the
+        // version for a conditional replacement. Never seed it from a peer cache.
+        var cachePaths = keysToRead.Select(item => settings.Provider != SyncProvider.OfficialCloud
+            && IsSnapshotKeyForDevice(item.Key, settings, localDeviceId)
+                ? null : SnapshotCachePath(settings, storageIdentity, item)).ToArray();
         var results = new S3SyncSnapshot?[keysToRead.Length];
         var processed = 0;
         await Parallel.ForEachAsync(
             Enumerable.Range(0, keysToRead.Length),
             new ParallelOptions
             {
-                MaxDegreeOfParallelism = EffectiveConcurrency(settings),
+                MaxDegreeOfParallelism = EffectiveDownloadConcurrency(settings),
                 CancellationToken = cancellationToken
             },
             async (index, token) =>
             {
                 var cachePath = cachePaths[index];
-                byte[]? payload = null;
-                if (cachePath is not null && File.Exists(cachePath))
+                S3SyncSnapshot? snapshot = null;
+                if (!bypassSnapshotCache && cachePath is not null && File.Exists(cachePath))
                 {
-                    try { payload = await File.ReadAllBytesAsync(cachePath, token); }
-                    catch (IOException) { payload = null; }
-                }
-                if (payload is null)
-                {
-                    payload = await DownloadObjectBytesAsync(client, keysToRead[index].Key, token);
-                    if (cachePath is not null)
+                    try
                     {
-                        Directory.CreateDirectory(SnapshotCacheDirectory);
-                        var temporary = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                        await File.WriteAllBytesAsync(temporary, payload, token);
-                        File.Move(temporary, cachePath, overwrite: true);
+                        if (new FileInfo(cachePath).Length > MaxSnapshotBytes) throw new InvalidDataException();
+                        snapshot = await DecodeValidatedAsync(await File.ReadAllBytesAsync(cachePath, token));
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
+                        or CryptographicException or JsonException or InvalidOperationException or ArgumentException or FormatException)
+                    {
+                        TryDeleteTemporaryFile(cachePath);
                     }
                 }
-                var snapshot = await DecodeSnapshotAsync(payload, settings.EncryptionKey, token);
-                ValidateSnapshotCompatibility(snapshot);
-                ReaderReadingDataReset.Validate(snapshot.ReadingDataReset);
-                if (!Guid.TryParse(snapshot.DeviceId, out var parsedDeviceId))
-                    throw new InvalidDataException("同步快照缺少有效的设备 ID。");
-                snapshot.DeviceId = parsedDeviceId.ToString("N");
-                snapshot.Tombstones ??= [];
+                if (snapshot is null)
+                {
+                    var payload = await DownloadObjectBytesAsync(client, keysToRead[index].Key, token);
+                    snapshot = await DecodeValidatedAsync(payload);
+                    if (cachePath is not null)
+                    {
+                        var temporary = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            Directory.CreateDirectory(SnapshotCacheDirectory);
+                            await File.WriteAllBytesAsync(temporary, payload, token);
+                            File.Move(temporary, cachePath, overwrite: true);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                        finally { TryDeleteTemporaryFile(temporary); }
+                    }
+                }
+
+                async Task<S3SyncSnapshot> DecodeValidatedAsync(byte[] bytes)
+                {
+                    var decoded = await DecodeSnapshotAsync(bytes, settings.EncryptionKey, token);
+                    decoded = await ResolveCloudHeadAsync(client, settings, keysToRead[index].Key, decoded, token);
+                    ValidateSnapshotCompatibility(decoded);
+                    ReaderReadingDataReset.Validate(decoded.ReadingDataReset);
+                    if (!Guid.TryParse(decoded.DeviceId, out var parsedDeviceId)
+                        || (settings.Provider != SyncProvider.OfficialCloud
+                            && !IsSnapshotKeyForDevice(keysToRead[index].Key, settings, decoded.DeviceId)))
+                        throw new InvalidDataException("同步快照缺少有效的设备 ID。");
+                    decoded.DeviceId = parsedDeviceId.ToString("N");
+                    decoded.Tombstones ??= [];
+                    return decoded;
+                }
                 results[index] = snapshot;
                 progress?.Report(UiText.Get("已读取 {0}/{1} 台设备的快照…",
                     Interlocked.Increment(ref processed), keysToRead.Length));
@@ -148,6 +216,8 @@ public sealed partial class S3SyncService : ISyncService
                 throw new InvalidDataException("云端同步快照过大，已拒绝读取。");
             await memory.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
+        if (response.ContentLength > 0 && response.ContentLength != memory.Length)
+            throw new EndOfStreamException();
         return memory.ToArray();
     }
 
@@ -159,7 +229,7 @@ public sealed partial class S3SyncService : ISyncService
         var json = JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions);
         EnsureSnapshotSize(json.Length);
         await using var output = new MemoryStream();
-        await using (var gzip = new GZipStream(output, CompressionLevel.SmallestSize, leaveOpen: true))
+        await using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
             await gzip.WriteAsync(json, cancellationToken);
         var compressed = output.ToArray();
         EnsureSnapshotSize(compressed.Length);

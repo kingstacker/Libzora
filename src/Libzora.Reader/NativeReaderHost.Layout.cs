@@ -33,9 +33,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         {
             retained = retained.Concat(nextLayout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
         }
+        foreach (var trailing in _scrollTrailingChapterPreviews)
+        {
+            retained = retained.Concat(trailing.Layout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
+        }
         if (_scrollPreviousChapterPreview is { } previousChapter)
         {
             retained = retained.Concat(previousChapter.Layout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
+        }
+        foreach (var leading in _scrollLeadingChapterPreviews)
+        {
+            retained = retained.Concat(leading.Layout.Pages.SelectMany(page => page.Runs).Select(run => run.FontPath));
         }
         retained = retained.Concat(_paginatedChapters.SelectMany(entry => entry.Layout.Pages)
             .SelectMany(page => page.Runs).Select(run => run.FontPath));
@@ -57,8 +65,16 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         _paginatedWork?.Cancellation.Cancel();
         _paginatedWork = null;
         var completingPartialLayout = _layout is { IsComplete: false };
-        var viewportAnchor = readingAnchor ?? (_preserveViewportPosition && ViewportReadingPositionMatches()
-            ? _viewportReadingAnchor : null);
+        var viewportAnchor = readingAnchor;
+        if (viewportAnchor is null && _layout is { Options.MangaMode: true, Pages.Count: > 0 })
+        {
+            // A drag may have continued since the resize timer was scheduled.
+            viewportAnchor = ViewportReadingPositionMatches() ? _viewportReadingAnchor : CaptureViewportReadingAnchor();
+        }
+        else if (viewportAnchor is null && _preserveViewportPosition && ViewportReadingPositionMatches())
+        {
+            viewportAnchor = _viewportReadingAnchor;
+        }
         _preserveViewportPosition = false;
         var (width, height) = ResolveComposeViewportSize();
         var startOffset = _layout is not null
@@ -76,8 +92,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             ? GetPaginatedIdentity(content.ChapterPath, settings, width, height, _showVerticalDebugBoxes,
                 options.NavigationFragments) : null;
         var companionPath = _spreadCompanionChapterPath;
-        var scrollNextPath = _scrollNextChapterPath;
-        var isSpread = IsSpread;
+        var scrollNextPaths = _scrollNextChapterPaths.Length > 0
+            ? _scrollNextChapterPaths
+            : string.IsNullOrWhiteSpace(_scrollNextChapterPath) ? Array.Empty<string>() : [_scrollNextChapterPath];
+        var reusablePreviews = SnapshotContinuousPreviews();
+        var spreadDocument = _spreadDocument;
         _relayoutCts?.Cancel();
         using var request = new CancellationTokenSource();
         _relayoutCts = request;
@@ -104,21 +123,17 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     token,
                     anchorPageStart ? viewportAnchor?.TextOffset : null,
                     stopAfterTextOffset);
-                var companionLayout = ComposeSpreadCompanion(
-                    isSpread,
-                    companionPath,
-                    options,
-                    layout,
-                    workerEngine,
-                    token);
-                var scrollNextLayout = ComposeScrollNextChapter(
-                    scrollNextPath,
+                var spread = MangaSpreadPlan.Create(spreadDocument, companionPath, settings,
+                    content, layout, workerEngine, token);
+                var scrollNext = ComposeScrollNextChapters(
+                    scrollNextPaths,
                     options,
                     settings,
                     workerEngine,
-                    token);
+                    token,
+                    reusablePreviews);
                 var paginatedWeight = paginatedIdentity is null ? 0 : EstimatePaginatedWeight(content, layout);
-                return (layout, companionLayout, scrollNextLayout, paginatedWeight);
+                return (layout, spread, scrollNext, paginatedWeight);
             }, token);
             if (_disposed || token.IsCancellationRequested || !ReferenceEquals(content, _content)) return;
             if (_layout is { Pages.Count: > 0 }
@@ -131,14 +146,24 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                 workerEngine = null;
                 _options = options;
                 _layout = result.layout;
-                _spreadCompanionLayout = result.companionLayout;
-                _scrollNextChapterPreview = result.scrollNextLayout;
-                _scrollNextChapterLayout = result.scrollNextLayout?.Layout;
-                _scrollNextChapterLayoutPath = result.scrollNextLayout?.Path;
+                _spread = result.spread;
+                ApplyMangaSpreadNeighbors();
+                _scrollNextChapterPreview = result.scrollNext.First;
+                _scrollNextChapterLayout = result.scrollNext.First?.Layout;
+                _scrollNextChapterLayoutPath = result.scrollNext.First?.Path;
+                _scrollTrailingChapterPreviews = result.scrollNext.Trailing;
                 _installedLayoutSettings = settings;
                 if (_scrollPreviousChapterPreview is { } previousChapter
                     && !previousChapter.Matches(previousChapter.Path, settings, width, height))
+                {
                     _scrollPreviousChapterPreview = null;
+                    _scrollLeadingChapterPreviews = [];
+                }
+                else
+                {
+                    _scrollLeadingChapterPreviews.RemoveAll(entry => !entry.Matches(entry.Path, settings, width, height));
+                }
+                ++_continuousRunwayVersion;
                 previous?.Dispose();
                 RememberInstalledPaginatedChapter(paginatedIdentity, result.paginatedWeight);
                 RetainInstalledLayoutFonts();
@@ -165,26 +190,19 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
         }
         else
         {
-            if (IsSpread)
-            {
-                _pageIndex -= _pageIndex % 2;
-            }
+            _pageIndex = SpreadStart(_pageIndex);
 
             if (startOffset >= 0)
             {
                 var page = _layout.GetPageIndexOfOffset(startOffset);
-                if (IsSpread && page > 0)
-                {
-                    page -= page % 2;
-                }
+                page = SpreadStart(page);
 
                 _pageIndex = page >= 0 ? page : 0;
             }
         }
         if (viewportAnchor is not null)
         {
-            RestoreViewportReadingAnchor(viewportAnchor);
-            _viewportReadingAnchor = viewportAnchor;
+            _viewportReadingAnchor = RestoreViewportReadingAnchor(viewportAnchor);
             RememberViewportReadingPosition();
         }
         else
@@ -192,7 +210,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             _viewportReadingAnchor = null;
             _viewportReadingState = null;
         }
-        if (completingPartialLayout && IsContinuousProseScroll && _partialScrollOverflow != 0)
+        if (completingPartialLayout && UsesContinuousChapterScroll && _partialScrollOverflow != 0)
         {
             var pendingDelta = _partialScrollOverflow;
             _partialScrollOverflow = 0;
@@ -291,6 +309,11 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
     {
         if (PowerSavingMode == enabled) return;
         PowerSavingMode = enabled;
+        if (_settings.MangaMode)
+        {
+            if (enabled) InvalidatePaginatedPreload();
+            PrefetchVisibleImages();
+        }
         _palette = ReaderPalette.For(_appearance.Theme, PowerSavingMode || _pureBlackBackground);
         _paintTheme = _palette.PaintTheme;
         MarkReaderPixelsDirty();
@@ -332,6 +355,14 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     public override void Render(DrawingContext context)
     {
+        if (_chapterDragBitmap is { } preview)
+        {
+            context.DrawImage(preview, new Rect(Bounds.Size));
+            return;
+        }
+        // Zoom, fit, seeks and display-scale changes need new physical pixels
+        // even when they do not trigger composition or an ordinary page turn.
+        if (_settings.MangaMode && _mangaWindow != CurrentMangaWindow()) PrefetchVisibleImages();
         if (TryRenderCachedScroll(context)) return;
         var width = Math.Max(1, Bounds.Width);
         var height = Math.Max(1, Bounds.Height);

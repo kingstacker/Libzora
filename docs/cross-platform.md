@@ -225,13 +225,13 @@ release jobs are never automatically cancelled by a newer release.
 
 ### Calibre build inputs
 
-Desktop packages include a compressed, single-architecture headless Calibre
-converter and the original compressed KFX Input plugin. Windows uses ZIP;
-macOS and Linux use `.tar.xz`. `scripts/bundle-calibre-converter.py` builds
-these payloads from pinned Calibre 9.21.0 inputs, strips GUI/Chromium/TTS/FFmpeg,
-records sizes and SHA-256 in a local `manifest.json`, and includes matching
-Calibre source and trimming scripts. Only build machines fetch inputs; users
-never download a separate converter, plugin or full Calibre installation.
+The desktop app includes a local converter manifest and the original KFX Input
+ZIP. The optional headless converter ships separately (Windows ZIP, macOS and
+Linux `.tar.xz`). `scripts/bundle-calibre-converter.py` prepares pinned inputs,
+including matching source. `scripts/split-calibre-components.py` puts the
+converter and its corresponding source ZIP under `components/`, outside the
+app and installer. The main package keeps the release tag, target filename,
+size and SHA-256, not a network-provided executable manifest.
 Local inputs can be supplied through `LIBZORA_CALIBRE_INPUT`,
 `LIBZORA_KFX_INPUT` and `LIBZORA_CALIBRE_SOURCE` for offline builds.
 Use the original installer or archive for the target, the exact plugin ZIP and
@@ -282,18 +282,19 @@ archive verification still run on release builds.
    re-running verifies published hashes and adds missing objects. Keep `calibre/`
    out of release-tag pruning. A mirror outage does not require a new release.
 
-Installers automatically prepare the converter before launching Libzora, even
-when automatic launch is disabled. Windows and macOS invoke the application's
-headless `--install-bundled-converter` command. macOS compressed data lives in
-`Contents/Resources/CalibreConverter`; extraction goes into the user's support
-directory without changing the sealed `.app`. Immutable SHA-256-specific
-installations and a cross-process lease prevent upgrades from replacing a
-running converter. Debian's `postinst` verifies and expands into
-`/opt/libzora/Calibre`. Portable builds prepare a per-user copy on first launch.
-The Settings preparation action is local and works with network permission off.
-Existing custom/system Calibre paths remain supported. macOS distribution
-builds sign, notarize and staple the converter before compressing it, since
-notarization of the outer app cannot inspect its compressed resources.
+Installation, startup, book import and MCP requests do not fetch Calibre.
+Only an explicit setup action with network permission may download a converter.
+Try `https://dl.libzora.org/calibre/<converter-version>/<final-sha256>/<filename>`
+first, then the pinned GitHub release asset if the mirror fails verification or
+is unavailable. Both attempts require the same size and SHA-256. Cancellation
+and post-verification installation failures do not trigger another download.
+The optional post-release mirror step reuses matching Windows/Linux objects and
+uploads final signed macOS archives, not the pre-signing build inputs.
+Unpublished builds cannot assume either source is available. For offline use, select an existing `ebook-convert` path.
+Installed converters use per-user, hash-specific paths with a cross-process
+lease, without modifying the signed macOS application. macOS distribution
+builds still sign, notarize and staple the converter before compression.
+Existing system and custom Calibre installations remain supported.
 
 PDF output (`EPUB`/`AZW3`/`MOBI` → `PDF`, and `KFX` → `EPUB` → `PDF`) is
 rendered natively via `Libzora.Layout` and SkiaSharp (`EpubToPdfService`), without

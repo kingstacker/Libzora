@@ -24,7 +24,7 @@ struct CompanionPortrait {
     private static func image(_ name: String) -> CGImage? {
         let key = name as NSString
         if let image = images.object(forKey: key) { return image }
-        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "ReadingCompanions"),
+        guard let url = KkWidgetResources.companionURL(name),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)

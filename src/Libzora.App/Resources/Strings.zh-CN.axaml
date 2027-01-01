@@ -269,7 +269,7 @@
     <x:String x:Key="Ui.Auto.6A85554C141A6383">SMTP 服务器</x:String>
     <x:String x:Key="Ui.Auto.CB6DE497BBC98EBB">SMTP 用户名</x:String>
     <x:String x:Key="Ui.Auto.05F75734785394FA">USB 磁盘</x:String>
-    <x:String x:Key="Ui.Auto.68DBD3556A19C150">格式转换器已随应用提供，无需另行下载；路径留空时自动使用，也可指定已安装的 ebook-convert。</x:String>
+    <x:String x:Key="Ui.Auto.68DBD3556A19C150">可按需下载 Calibre 转换器，也可指定本机的 ebook-convert。已检测到的转换器不会重复下载。KFX Input 插件随应用提供，可离线安装。</x:String>
     <x:String x:Key="Ui.Auto.6160F42DABA0438E">ebook-convert 路径</x:String>
     <x:String x:Key="Ui.Auto.9DD9F8A0E4DE0220">一键打包书籍文件、封面、书库信息和阅读记录，生成 .libzora 备份文件。导入备份会覆盖当前书库；导入前会自动校验备份内容。</x:String>
     <x:String x:Key="Ui.Auto.393F2A5120AC2098">上一章</x:String>
@@ -277,7 +277,7 @@
     <x:String x:Key="Ui.Auto.9443994BC3B186C5">下一章</x:String>
     <x:String x:Key="Ui.Auto.8A8542F6964852DC">下一页</x:String>
     <x:String x:Key="Ui.Auto.4673A23061656125">下载</x:String>
-    <x:String x:Key="Ui.Auto.53E06E722B8528B0">准备转换器</x:String>
+    <x:String x:Key="Ui.Auto.53E06E722B8528B0">下载并安装转换器</x:String>
     <x:String x:Key="Ui.Auto.C1C79B63F418FD14">下载完成</x:String>
     <x:String x:Key="Ui.Auto.A050FE75C024404B">下载并更新封面</x:String>
     <x:String x:Key="Ui.Auto.61CD63ABFA7D1DAD">个人电子书架</x:String>
@@ -527,7 +527,7 @@
     <x:String x:Key="Ui.TxtImport.Cancel">取消本次导入</x:String>
     <x:String x:Key="Ui.Auto.A76D4E4052F3FA6F">导入书籍文件或文件夹</x:String>
     <x:String x:Key="Ui.Auto.F1675F4522D5A149">导入到设备</x:String>
-    <x:String x:Key="Ui.Auto.8B0CC19DB0791E72">导入后自动为缺失的格式生成 EPUB 与 AZW3 文件</x:String>
+    <x:String x:Key="Ui.Auto.8B0CC19DB0791E72">导入后使用本机转换器补齐缺少的 EPUB 和 AZW3 文件。不会自动下载转换器。</x:String>
     <x:String x:Key="Ui.Auto.55A2226420BCBF78">导入时自动生成 EPUB 和 AZW3</x:String>
     <x:String x:Key="Ui.Auto.EC217804074AC0BD">导入备份</x:String>
     <x:String x:Key="Ui.Auto.50751AA95894C7DB">导入字体</x:String>
@@ -1868,7 +1868,7 @@
     <x:String x:Key="Ui.Auto.A43615418478EEAC">设备连接与书库对比</x:String>
     <x:String x:Key="Ui.Auto.709BDE6F962E3F2A">常用偏好自动保存；服务配置展开后编辑</x:String>
     <x:String x:Key="Ui.Auto.39F073ED740B19B8">Calibre 格式转换</x:String>
-    <x:String x:Key="Ui.Auto.76B87E0C608BEE4A">转换工具路径与 KFX 插件</x:String>
+    <x:String x:Key="Ui.Auto.76B87E0C608BEE4A">按需下载转换器或指定 ebook-convert 路径</x:String>
     <x:String x:Key="Ui.Auto.CB3794787648BF83">本地字体与字典</x:String>
     <x:String x:Key="Ui.Auto.ECFAB6DAC176937A">导入、管理字体和字典，测试查词</x:String>
     <x:String x:Key="Ui.Auto.4E8CAA39D9545027">AI 服务配置</x:String>
@@ -2254,9 +2254,9 @@
     <x:String x:Key="Ui.Library.DeleteAnnotationsWhenDeletingBook">删除书籍时自动清理对应批注</x:String>
     <x:String x:Key="Ui.Library.DeleteAnnotationsWhenDeletingBookHelp">默认关闭。关闭时保留批注并继续多端同步；开启后，删除书籍时会一并删除批注，并同步删除操作。</x:String>
     <x:String x:Key="Ui.Library.CollectionsMutuallyExclusiveHelp">开启后，每本书只能属于一个收藏夹</x:String>
-    <x:String x:Key="Ui.Onboarding.CalibrePrompt">自动安装 Calibre 和 KFX Input 插件</x:String>
-    <x:String x:Key="Ui.Onboarding.CalibreHelp">用于电子书格式转换；已安装的组件会自动跳过，安装过程中可能需要系统授权</x:String>
-    <x:String x:Key="Ui.Onboarding.CalibreYes">是，自动安装</x:String>
+    <x:String x:Key="Ui.Onboarding.CalibrePrompt">下载 Calibre 转换器（可选）</x:String>
+    <x:String x:Key="Ui.Onboarding.CalibreHelp">可跳过，稍后在设置中下载。已有 Calibre 会直接使用，KFX Input 插件随应用提供。</x:String>
+    <x:String x:Key="Ui.Onboarding.CalibreYes">是，下载转换器</x:String>
     <x:String x:Key="Ui.Onboarding.CalibreNo">否，暂不安装</x:String>
     <x:String x:Key="Ui.Onboarding.CalibreSkipped">暂不安装，可稍后在设置中安装</x:String>
     <x:String x:Key="Ui.Onboarding.CalibreDone">Calibre 和 KFX Input 插件均已安装并验证</x:String>
@@ -4295,4 +4295,24 @@
     <x:String x:Key="Ui.Auto.3B6D414AFB834CB7">正在清理云数据，请稍后再申请注销。</x:String>
     <x:String x:Key="Ui.Auto.8FC3AE3656D1EF47">注销申请未获批准，账号未删除。请重新登录查看账号状态。</x:String>
     <x:String x:Key="Ui.Auto.D01A1E965FFAE67B">注销尚未完成，需要进一步核查。请在本机查询后续结果，无需重复提交。</x:String>
+    <x:String x:Key="Ui.Auto.3FC7C8F4466AD6DB">未找到 Calibre 转换器。请在设置中安装转换器或指定 ebook-convert 路径后重试。</x:String>
+    <x:String x:Key="Ui.Auto.472723F8A21244D9">正在下载 Calibre 转换器…</x:String>
+    <x:String x:Key="Ui.Auto.F4BF8DD190F67F8C">正在验证 Calibre 转换器…</x:String>
+    <x:String x:Key="Ui.Auto.8945E358B57B1C6E">正在解压 Calibre 转换器…</x:String>
+    <x:String x:Key="Ui.Auto.C8C97715634B3A56">Calibre 转换器已就绪。</x:String>
+    <x:String x:Key="Ui.Auto.7EC3A368209E4017">Calibre 转换器清单无效，请重新安装 Libzora。</x:String>
+    <x:String x:Key="Ui.Auto.2F497A23AF70CB72">Calibre 转换器下载失败，请检查网络和代理设置后重试。</x:String>
+    <x:String x:Key="Ui.Auto.091E61F0462413D4">Calibre 转换器校验失败，请重试。</x:String>
+    <x:String x:Key="Ui.Auto.90AB22F95D1DE8A1">Calibre 转换器签名校验失败：{0}</x:String>
+    <x:String x:Key="Ui.Auto.F5BBA26FAA72A211">下载前请开启“允许网络功能”，也可直接指定本机的 ebook-convert。</x:String>
+    <x:String x:Key="Ui.Auto.6CE450CD42CD0EC6">转换器可用。请重试安装 KFX Input。{0}</x:String>
+    <x:String x:Key="Ui.Auto.02E90EAA74EBE9AB">安装已取消，可随时重试。</x:String>
+    <x:String x:Key="Ui.Auto.156C21AE0D393180">安装失败，可重试。{0}</x:String>
+    <x:String x:Key="Ui.Auto.CDD2C93C9821D8A9">已取消。点击“下一步”跳过，或重新勾选后重试。</x:String>
+    <x:String x:Key="Ui.Auto.CFB53C647FF12E3C">将优先使用本机的 Calibre。若未找到，将联网下载并安装转换器。KFX Input 从本机安装。</x:String>
+    <x:String x:Key="Ui.Auto.CE7F9812986632CF">同时安装听书组件。</x:String>
+    <x:String x:Key="Ui.Auto.96F56F149F176E79">正在安装 KFX Input…</x:String>
+    <x:String x:Key="Ui.Auto.F99D3D4677EAEAE3">KFX Input 已安装。</x:String>
+    <x:String x:Key="Ui.Auto.D87FE0B13401E421">安装包缺少 KFX Input 插件，请重新安装 Libzora。</x:String>
+    <x:String x:Key="Ui.Auto.AC52A26A5BD358B7">KFX Input 安装完成，但 Calibre 未能识别该插件。</x:String>
 </ResourceDictionary>

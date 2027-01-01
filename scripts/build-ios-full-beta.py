@@ -199,6 +199,7 @@ def build_beta(args) -> None:
     ipa = packages[0]
     with tempfile.TemporaryDirectory() as tmp:
         check_app(VERIFY["_find_app_in_ipa"](ipa, Path(tmp)), args.version, args.build, exported=True, invited=invited)
+    run("python3", "-I", HERE / "check-ios-bundle-size.py", "--ipa", ipa)
     run("dotnet", "run", "--file", HERE / "verify-third-party.cs", "--", "--repository", ROOT,
         "--assets", APP / "obj/project.assets.json",
         "--resources", APP / "obj/Release/net10.0-ios/ios-arm64/third-party-resources.map",

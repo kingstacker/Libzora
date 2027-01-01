@@ -19,31 +19,33 @@ public partial class MainWindow
 
     private async Task<bool> InstallOnboardingCalibreAsync()
     {
-        if (_onboardingInstallingCalibre || _onboardingInstallingTts || _calibreSetupBusy) return false;
+        if (_onboardingInstallingCalibre || _onboardingInstallingTts || CalibreSetupBusy) return false;
         _onboardingInstallingCalibre = true;
-        _calibreSetupBusy = true;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+        _calibreSetupCancellation = cancellation;
+        var token = cancellation.Token;
         OnboardingCalibreProgress.IsVisible = true;
         OnboardingCalibreProgress.IsIndeterminate = true;
         OnboardingCalibreStatus.IsVisible = true;
         OnboardingCalibreStatus.Text = UiText.Get("正在检查 Calibre 和 KFX Input");
         var progress = new Progress<CalibreSetupProgress>(value =>
         {
-            if (!_onboardingInstallingCalibre) return;
+            if (_calibreSetupCancellation != cancellation || token.IsCancellationRequested) return;
             OnboardingCalibreStatus.Text = UiText.Localize(value.Message);
             OnboardingCalibreProgress.IsIndeterminate = value.Percentage is null;
             if (value.Percentage is { } percentage) OnboardingCalibreProgress.Value = percentage;
         });
         try
         {
-            using var setup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
-            var executable = setup.LocateCalibre(CalibrePathBox.Text);
-            if (executable is null)
-                executable = (await setup.InstallCalibreAsync(progress, _lifetimeCancellation.Token)).ExecutablePath;
-            if (!await setup.IsKfxInputInstalledAsync(executable, _lifetimeCancellation.Token))
-                executable = await setup.InstallKfxInputAsync(executable, progress, _lifetimeCancellation.Token);
+            using var setup = new CalibreSetupService();
+            var executable = await ResolveCalibreForSetupAsync(
+                setup, OnboardingInstallCalibreCheckBox.IsChecked == true, progress, token);
+            if (!await setup.IsKfxInputInstalledAsync(executable, token))
+                executable = await setup.InstallKfxInputAsync(executable, progress, token);
             if (setup.LocateCalibre(executable) is null ||
-                !await setup.IsKfxInputInstalledAsync(executable, _lifetimeCancellation.Token))
+                !await setup.IsKfxInputInstalledAsync(executable, token))
                 throw new InvalidOperationException(UiText.Get("组件验证失败"));
+            token.ThrowIfCancellationRequested();
             CalibrePathBox.Text = executable;
             _appSettings = _appSettings with { CalibrePath = executable };
             await _appSettingsStore.SaveAsync(_appSettings, _lifetimeCancellation.Token);
@@ -51,6 +53,12 @@ public partial class MainWindow
             return true;
         }
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            OnboardingInstallCalibreCheckBox.IsChecked = false;
+            OnboardingCalibreStatus.Text = T("已取消。点击“下一步”跳过，或重新勾选后重试。");
+            return false;
+        }
         catch (Exception exception)
         {
             OnboardingCalibreStatus.Text = string.Format(GetOnboardingResource("Ui.Onboarding.CalibreFailed", "安装失败，请点击“下一步”重试，或取消勾选后继续：{0}"), UiText.Localize(exception.Message));
@@ -59,7 +67,7 @@ public partial class MainWindow
         finally
         {
             _onboardingInstallingCalibre = false;
-            _calibreSetupBusy = false;
+            _calibreSetupCancellation = null;
             OnboardingCalibreProgress.IsVisible = false;
             UpdateCalibreDetectionStatus();
         }
@@ -84,7 +92,7 @@ public partial class MainWindow
 
     private async Task<bool> InstallOnboardingTtsAsync()
     {
-        if (_onboardingInstallingTts || _onboardingInstallingCalibre || _calibreSetupBusy)
+        if (_onboardingInstallingTts || _onboardingInstallingCalibre || CalibreSetupBusy)
             return false;
         _onboardingInstallingTts = true;
         OnboardingTtsProgress.IsVisible = true;
@@ -585,7 +593,13 @@ public partial class MainWindow
 
     private void OnboardingOverlay_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (_onboardingSetupRunning || _onboardingInstallingCalibre || _onboardingInstallingTts) { e.Handled = true; return; }
+        if (_onboardingSetupRunning || _onboardingInstallingCalibre || _onboardingInstallingTts)
+        {
+            if (_onboardingInstallingCalibre && e.Key == Key.Escape)
+                CancelQuietly(_calibreSetupCancellation);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && _onboardingStep > 1)
         {
             e.Handled = true;

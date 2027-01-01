@@ -1,11 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using System.Text.RegularExpressions;
+using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
@@ -19,34 +20,34 @@ public sealed record CalibreSetupProgress(string Message, long BytesReceived = 0
 public sealed record CalibreSetupResult(string ExecutablePath, string Message);
 
 /// <summary>
-/// Prepares the compressed Calibre converter and KFX Input supplied with the
-/// desktop application. Public installation methods do not download components.
+/// Installs the pinned desktop converter. Only an explicit opt-in can fetch
+/// a missing archive; KFX Input always comes from the local application.
 /// </summary>
 public sealed partial class CalibreSetupService : IDisposable
 {
-    internal static readonly Uri MirrorManifestUri = new("https://libzora.org/calibre.json");
-    internal static readonly Uri WindowsDownloadUri = new("https://calibre-ebook.com/dist/win64");
-    internal static readonly Uri MacOSDownloadUri = new("https://calibre-ebook.com/dist/osx");
-    internal static readonly Uri LinuxInstallerUri = new("https://download.calibre-ebook.com/linux-installer.sh");
-    internal static readonly Uri KfxInputPluginUri = new("https://plugins.calibre-ebook.com/291290.zip");
-
-    private const long MaximumCalibreDownloadBytes = 768L * 1024 * 1024;
     private const long MaximumPluginDownloadBytes = 64L * 1024 * 1024;
-    private static readonly byte[] MsiHeader = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     private readonly HttpClient _httpClient;
     private bool _disposed;
 
     public CalibreSetupService(HttpMessageHandler? handler = null, string? proxyAddress = null)
     {
-        var normalizedProxy = TranslationProxy.NormalizeAddress(proxyAddress);
-        handler ??= normalizedProxy.Length == 0
-            ? new HttpClientHandler { AllowAutoRedirect = true, UseProxy = false }
-            : TranslationProxy.CreateHandler(normalizedProxy);
+        handler ??= CreateDownloadHandler(proxyAddress);
         _httpClient = new HttpClient(handler, disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
         _httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Libzora", "1.0"));
+    }
+
+    internal static HttpClientHandler CreateDownloadHandler(string? proxyAddress)
+    {
+        var proxy = TranslationProxy.NormalizeAddress(proxyAddress);
+        // A blank setting means the system proxy, not a direct connection.
+        var handler = proxy.Length == 0 ? new HttpClientHandler() : TranslationProxy.CreateHandler(proxy);
+        handler.AllowAutoRedirect = false;
+        handler.UseCookies = false;
+        handler.AutomaticDecompression = DecompressionMethods.None;
+        return handler;
     }
 
     public string? LocateCalibre(string? userPath = null)
@@ -65,17 +66,128 @@ public sealed partial class CalibreSetupService : IDisposable
 
     public async Task<CalibreSetupResult> InstallCalibreAsync(
         IProgress<CalibreSetupProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool allowDownload = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
         var bundle = FindBundledConverterDirectory(AppContext.BaseDirectory)
-            ?? throw new InvalidOperationException("安装包中缺少随包转换器，请重新安装 Libzora 或指定 ebook-convert 路径。");
+            ?? throw new InvalidOperationException(allowDownload ? InvalidManifestMessage : MissingConverterMessage);
         var managedRoot = CalibreExecutableLocator.GetManagedConverterDirectory(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
             ?? throw new InvalidOperationException("无法确定转换器安装目录。");
         return await InstallBundledConverterAsync(bundle, managedRoot,
             CalibreExecutableLocator.CurrentOperatingSystem(), RuntimeInformation.ProcessArchitecture,
-            verifyMacOsSignature: true, progress, cancellationToken);
+            verifyMacOsSignature: true, progress, cancellationToken, allowDownload);
+    }
+
+    internal static string MissingConverterMessage =>
+        UiText.Get("未找到 Calibre 转换器。请在设置中安装转换器或指定 ebook-convert 路径后重试。");
+
+    private static string InvalidManifestMessage => UiText.Get("Calibre 转换器清单无效，请重新安装 Libzora。");
+    private static string VerificationFailedMessage => UiText.Get("Calibre 转换器校验失败，请重试。");
+
+    private static Uri GetReleaseAssetUri(string? releaseTag, CalibreMirrorFile file)
+    {
+        // SelectFile has already matched the entire file name to the local
+        // Calibre version and process RID. The tag is the desktop app version.
+        if (releaseTag is not { Length: <= 64 }
+            || !Regex.IsMatch(releaseTag, @"\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"))
+            throw new InvalidDataException(InvalidManifestMessage);
+        return new Uri($"https://github.com/kingstacker/Libzora/releases/download/{releaseTag}/{file.Name}");
+    }
+
+    private async Task DownloadConverterAsync(
+        Uri github, string version, CalibreMirrorFile file, string destination,
+        IProgress<CalibreSetupProgress>? progress, CancellationToken cancellationToken)
+    {
+        // Use the final, locally pinned asset hash, never the pre-signing macOS build input.
+        var mirror = new Uri($"https://dl.libzora.org/calibre/{version}/{file.Sha256!.ToLowerInvariant()}/{file.Name}");
+        try
+        {
+            await FetchConverterAsync(mirror, destination, file.Size, progress, cancellationToken).ConfigureAwait(false);
+            await VerifyConverterArchiveAsync(destination, file, progress, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested
+            && error is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
+        {
+            // The attempt owns this file under a new, private work directory. Never append to it.
+            File.Delete(destination);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            await FetchConverterAsync(github, destination, file.Size, progress, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && exception is HttpRequestException or OperationCanceledException or IOException)
+        {
+            throw new InvalidOperationException(
+                UiText.Get("Calibre 转换器下载失败，请检查网络和代理设置后重试。"), exception);
+        }
+        await VerifyConverterArchiveAsync(destination, file, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task FetchConverterAsync(
+        Uri uri, string destination, long expectedSize,
+        IProgress<CalibreSetupProgress>? progress, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        var token = timeout.Token;
+        var mirror = uri.IdnHost == "dl.libzora.org";
+        var message = UiText.Get("正在下载 Calibre 转换器…");
+        progress?.Report(new CalibreSetupProgress(message, 0, expectedSize));
+        for (var redirects = 0; ; redirects++)
+        {
+            token.ThrowIfCancellationRequested();
+            // A stale edge or disconnected route must not delay fallback for the entire transfer timeout.
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+            idle.CancelAfter(TimeSpan.FromSeconds(15));
+            using var response = await _httpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, idle.Token)
+                .ConfigureAwait(false);
+            if (response.RequestMessage?.RequestUri is { } actual && actual != uri)
+                throw new InvalidDataException(VerificationFailedMessage);
+            if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+            {
+                // Follow only GitHub's HTTPS release asset CDN, never a different
+                // repository, another GitHub service, or an arbitrary Location.
+                if (mirror || redirects >= 3 || response.Headers.Location is not { IsAbsoluteUri: true } next
+                    || next.Scheme != Uri.UriSchemeHttps || !next.IsDefaultPort
+                    || next.UserInfo.Length != 0 || next.Fragment.Length != 0
+                    || next.IdnHost is not ("release-assets.githubusercontent.com"
+                        or "objects.githubusercontent.com" or "github-releases.githubusercontent.com"))
+                    throw new InvalidDataException(VerificationFailedMessage);
+                uri = next;
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentEncoding.Count != 0
+                || response.Content.Headers.ContentLength is { } length && length != expectedSize)
+                throw new InvalidDataException(VerificationFailedMessage);
+
+            idle.CancelAfter(TimeSpan.FromSeconds(30));
+            await using var source = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+            await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var buffer = new byte[81920];
+            long received = 0;
+            while (true)
+            {
+                idle.CancelAfter(TimeSpan.FromSeconds(30));
+                var count = await source.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+                if (count == 0) break;
+                received += count;
+                if (received > expectedSize) throw new InvalidDataException(VerificationFailedMessage);
+                await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                progress?.Report(new CalibreSetupProgress(message, received, expectedSize));
+            }
+            if (received != expectedSize) throw new InvalidDataException(VerificationFailedMessage);
+            return;
+        }
     }
 
     public async Task<bool> IsKfxInputInstalledAsync(
@@ -150,243 +262,6 @@ public sealed partial class CalibreSetupService : IDisposable
         }
     }
 
-    private async Task<CalibreSetupResult> InstallWindowsAsync(
-        string workDirectory,
-        IProgress<CalibreSetupProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        var installer = Path.Combine(workDirectory, "calibre-installer.msi");
-        progress?.Report(new CalibreSetupProgress("正在下载 Calibre Windows 安装程序…"));
-        await DownloadCalibreArtifactAsync(CalibreMirrorTarget.WindowsMsi, WindowsDownloadUri, installer, MaximumCalibreDownloadBytes, progress, cancellationToken);
-        await ValidateMsiAsync(installer, cancellationToken);
-        await VerifyWindowsSignatureAsync(installer, cancellationToken);
-
-        progress?.Report(new CalibreSetupProgress("正在启动 Calibre 安装程序，请确认系统安装提示…"));
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "msiexec.exe",
-            UseShellExecute = true,
-            Verb = "runas"
-        };
-        startInfo.ArgumentList.Add("/i");
-        startInfo.ArgumentList.Add(installer);
-        startInfo.ArgumentList.Add("/passive");
-        startInfo.ArgumentList.Add("/norestart");
-        var result = await RunShellProcessAsync(startInfo, cancellationToken);
-        if (result is not (0 or 3010))
-            throw new InvalidOperationException($"Calibre 安装程序退出，代码 {result}。");
-
-        var executable = LocateCalibre()
-            ?? throw new InvalidOperationException("Calibre 安装已结束，但未找到 ebook-convert.exe。请完成安装后点击浏览指定路径。");
-        return new CalibreSetupResult(executable, result == 3010 ? "Calibre 已安装，系统建议稍后重启。" : "Calibre 已安装。");
-    }
-
-    private async Task<CalibreSetupResult> InstallLinuxAsync(
-        string workDirectory,
-        IProgress<CalibreSetupProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        var installer = Path.Combine(workDirectory, "linux-installer.sh");
-        progress?.Report(new CalibreSetupProgress("正在下载 Calibre 官方 Linux 安装器…"));
-        await DownloadAsync(LinuxInstallerUri, installer, 4 * 1024 * 1024, progress, cancellationToken);
-        await ValidateShellScriptAsync(installer, cancellationToken);
-
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(userProfile)) throw new InvalidOperationException("无法确定当前 Linux 用户目录。");
-        var installDirectory = Path.Combine(userProfile, "calibre-bin");
-        progress?.Report(new CalibreSetupProgress("正在安装 Calibre 到 ~/calibre-bin…"));
-        var result = await RunCommandAsync(
-            "/bin/sh",
-            [installer, $"install_dir={installDirectory}", "isolated=y"],
-            cancellationToken);
-        if (result.ExitCode != 0)
-            throw new InvalidOperationException($"Calibre Linux 安装失败：{result.Detail}");
-
-        var executable = Path.Combine(installDirectory, "ebook-convert");
-        if (!File.Exists(executable))
-            throw new InvalidOperationException("Calibre 安装已结束，但 ~/calibre-bin/ebook-convert 不存在。");
-        return new CalibreSetupResult(executable, "Calibre 已安装到 ~/calibre-bin。");
-    }
-
-    private async Task<CalibreSetupResult> InstallMacOSAsync(
-        string workDirectory,
-        IProgress<CalibreSetupProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        var image = Path.Combine(workDirectory, "calibre.dmg");
-        progress?.Report(new CalibreSetupProgress("正在下载 Calibre macOS 磁盘映像…"));
-        await DownloadCalibreArtifactAsync(CalibreMirrorTarget.MacOsDmg, MacOSDownloadUri, image, MaximumCalibreDownloadBytes, progress, cancellationToken);
-        await ValidateDmgAsync(image, cancellationToken);
-
-        var verify = await RunCommandAsync("/usr/bin/hdiutil", ["verify", image], cancellationToken);
-        if (verify.ExitCode != 0) throw new InvalidOperationException($"Calibre DMG 校验失败：{verify.Detail}");
-
-        var mountDirectory = Path.Combine(workDirectory, "mount");
-        Directory.CreateDirectory(mountDirectory);
-        var mounted = false;
-        try
-        {
-            progress?.Report(new CalibreSetupProgress("正在挂载并安装 Calibre…"));
-            var attach = await RunCommandAsync(
-                "/usr/bin/hdiutil",
-                ["attach", image, "-nobrowse", "-readonly", "-mountpoint", mountDirectory],
-                cancellationToken);
-            if (attach.ExitCode != 0) throw new InvalidOperationException($"无法挂载 Calibre DMG：{attach.Detail}");
-            mounted = true;
-
-            var sourceApp = Directory.EnumerateDirectories(mountDirectory, "*.app", SearchOption.TopDirectoryOnly)
-                .FirstOrDefault(path => Path.GetFileName(path).Equals("calibre.app", StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidOperationException("Calibre DMG 中未找到 calibre.app。");
-            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var applicationsDirectory = Path.Combine(userProfile, "Applications");
-            Directory.CreateDirectory(applicationsDirectory);
-            var destinationApp = Path.Combine(applicationsDirectory, "calibre.app");
-            var stagedApp = Path.Combine(workDirectory, "staged-calibre.app");
-            var copy = await RunCommandAsync("/usr/bin/ditto", [sourceApp, stagedApp], cancellationToken);
-            if (copy.ExitCode != 0) throw new InvalidOperationException($"无法复制 calibre.app：{copy.Detail}");
-            var signature = await RunCommandAsync(
-                "/usr/bin/codesign",
-                ["--verify", "--deep", "--strict", stagedApp],
-                cancellationToken);
-            if (signature.ExitCode != 0) throw new InvalidOperationException($"Calibre 应用签名校验失败：{signature.Detail}");
-
-            await ReplaceMacApplicationAsync(stagedApp, destinationApp, cancellationToken);
-
-            var executable = Path.Combine(destinationApp, "Contents", "MacOS", "ebook-convert");
-            if (!File.Exists(executable)) throw new InvalidOperationException("安装后的 calibre.app 缺少 ebook-convert。");
-            return new CalibreSetupResult(executable, "Calibre 已安装到 ~/Applications。");
-        }
-        finally
-        {
-            if (mounted)
-                await RunCommandAsync("/usr/bin/hdiutil", ["detach", mountDirectory, "-force"], CancellationToken.None);
-        }
-    }
-
-    private static async Task ReplaceMacApplicationAsync(
-        string stagedApp,
-        string destinationApp,
-        CancellationToken cancellationToken)
-    {
-        if (Directory.Exists(destinationApp) && new DirectoryInfo(destinationApp).LinkTarget is not null)
-            throw new InvalidOperationException("~/Applications/calibre.app 是符号链接，已拒绝自动覆盖。");
-
-        var backupApp = destinationApp + ".libzora-backup-" + Guid.NewGuid().ToString("N");
-        var hasBackup = false;
-        try
-        {
-            if (Directory.Exists(destinationApp))
-            {
-                Directory.Move(destinationApp, backupApp);
-                hasBackup = true;
-            }
-
-            var install = await RunCommandAsync("/usr/bin/ditto", [stagedApp, destinationApp], cancellationToken);
-            if (install.ExitCode != 0) throw new InvalidOperationException($"无法安装 calibre.app：{install.Detail}");
-            if (hasBackup)
-            {
-                TryDeleteDirectory(backupApp);
-                hasBackup = false;
-            }
-        }
-        catch
-        {
-            TryDeleteDirectory(destinationApp);
-            if (hasBackup && Directory.Exists(backupApp)) Directory.Move(backupApp, destinationApp);
-            throw;
-        }
-    }
-
-    internal async Task DownloadCalibreArtifactAsync(
-        CalibreMirrorTarget target,
-        Uri officialUri,
-        string destination,
-        long maximumBytes,
-        IProgress<CalibreSetupProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        // Bound mirror attempts separately; the existing official download keeps its timeout policy.
-        using var mirrorTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        mirrorTimeout.CancelAfter(TimeSpan.FromMinutes(10));
-        var mirrorToken = mirrorTimeout.Token;
-        var mirrorStarted = false;
-        var mirrorSucceeded = false;
-        try
-        {
-            using var response = await _httpClient.GetAsync(MirrorManifestUri, mirrorToken);
-            response.EnsureSuccessStatusCode();
-            EnsureTrustedDownloadUri(response.RequestMessage?.RequestUri ?? MirrorManifestUri);
-            await using var manifestStream = await response.Content.ReadAsStreamAsync(mirrorToken);
-            var manifest = await JsonSerializer.DeserializeAsync<CalibreMirrorManifest>(manifestStream, cancellationToken: mirrorToken);
-            var file = manifest?.SelectFile(target);
-            if (file is null || file.Size > maximumBytes)
-                throw new InvalidDataException("Calibre 镜像清单没有有效的下载项。");
-            var uri = file.GetDownloadUri();
-            EnsureTrustedDownloadUri(uri);
-            mirrorStarted = true;
-            await DownloadAsync(uri, destination, maximumBytes, progress, mirrorToken);
-            await using (var stream = File.OpenRead(destination))
-            {
-                if (stream.Length != file.Size)
-                    throw new InvalidDataException("Calibre 镜像文件大小校验失败。");
-                var hash = await SHA256.HashDataAsync(stream, mirrorToken);
-                if (!Convert.ToHexString(hash).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Calibre 镜像 SHA256 校验失败。");
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            mirrorSucceeded = true;
-            return;
-        }
-        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException
-            or JsonException or InvalidDataException or IOException)
-        {
-            if (cancellationToken.IsCancellationRequested) throw;
-        }
-        finally
-        {
-            if (mirrorStarted && !mirrorSucceeded) File.Delete(destination);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        await DownloadAsync(officialUri, destination, maximumBytes, progress, cancellationToken);
-    }
-
-    private async Task DownloadAsync(
-        Uri uri,
-        string destination,
-        long maximumBytes,
-        IProgress<CalibreSetupProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        using var response = await _httpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        EnsureTrustedDownloadUri(response.RequestMessage?.RequestUri ?? uri);
-        var length = response.Content.Headers.ContentLength;
-        if (length is > 0 && length > maximumBytes)
-            throw new InvalidDataException("下载文件超过允许的大小。");
-
-        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await using var destinationStream = new FileStream(
-            destination,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            81920,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var buffer = new byte[81920];
-        long received = 0;
-        while (true)
-        {
-            var count = await source.ReadAsync(buffer, cancellationToken);
-            if (count == 0) break;
-            received += count;
-            if (received > maximumBytes) throw new InvalidDataException("下载文件超过允许的大小。");
-            await destinationStream.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
-            progress?.Report(new CalibreSetupProgress("正在下载…", received, length));
-        }
-        await destinationStream.FlushAsync(cancellationToken);
-    }
-
     internal static void ValidateKfxPluginPackage(string path)
     {
         using var archive = ZipFile.OpenRead(path);
@@ -413,74 +288,6 @@ public sealed partial class CalibreSetupService : IDisposable
         if (exitCode != 0) return false;
         return string.Concat(output, Environment.NewLine, error)
             .Contains("KFX Input", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static async Task ValidateMsiAsync(string path, CancellationToken cancellationToken)
-    {
-        var header = new byte[MsiHeader.Length];
-        await using var stream = File.OpenRead(path);
-        if (await stream.ReadAsync(header, cancellationToken) != header.Length || !header.SequenceEqual(MsiHeader))
-            throw new InvalidDataException("下载内容不是有效的 Windows MSI 安装程序。");
-    }
-
-    private static async Task ValidateDmgAsync(string path, CancellationToken cancellationToken)
-    {
-        await using var stream = File.OpenRead(path);
-        if (stream.Length < 512) throw new InvalidDataException("下载的 DMG 文件不完整。");
-        stream.Seek(-512, SeekOrigin.End);
-        var signature = new byte[4];
-        if (await stream.ReadAsync(signature, cancellationToken) != signature.Length
-            || Encoding.ASCII.GetString(signature) != "koly")
-            throw new InvalidDataException("下载内容不是有效的 macOS DMG。");
-    }
-
-    private static async Task ValidateShellScriptAsync(string path, CancellationToken cancellationToken)
-    {
-        var prefix = new byte[2];
-        await using var stream = File.OpenRead(path);
-        if (await stream.ReadAsync(prefix, cancellationToken) != prefix.Length || prefix[0] != '#' || prefix[1] != '!')
-            throw new InvalidDataException("下载内容不是有效的 Linux 安装脚本。");
-    }
-
-    private static async Task VerifyWindowsSignatureAsync(string path, CancellationToken cancellationToken)
-    {
-        var result = await RunCommandAsync(
-            "powershell.exe",
-            BuildWindowsSignatureVerificationArguments(path),
-            cancellationToken);
-        if (result.ExitCode != 0) throw new InvalidDataException($"Calibre MSI 数字签名无效：{result.Detail}");
-    }
-
-    internal static IReadOnlyList<string> BuildWindowsSignatureVerificationArguments(string path)
-    {
-        // With -Command, arguments appended after the command are parsed as
-        // part of the command text by Windows PowerShell. That loses paths
-        // containing spaces and leaves the old $args[0] expression empty.
-        // Encode the complete script so the MSI path is passed as data.
-        var escapedPath = path.Replace("'", "''");
-        var securityModule = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.System),
-            "WindowsPowerShell",
-            "v1.0",
-            "Modules",
-            "Microsoft.PowerShell.Security",
-            "Microsoft.PowerShell.Security.psd1");
-        var escapedModule = securityModule.Replace("'", "''");
-        var command = $"Import-Module -Name '{escapedModule}' -ErrorAction Stop; $s=Get-AuthenticodeSignature -LiteralPath '{escapedPath}'; if($s.Status -ne 'Valid'){{Write-Error $s.Status; exit 2}}";
-        var encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-        return ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedCommand];
-    }
-
-    internal static void EnsureTrustedDownloadUri(Uri uri)
-    {
-        if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidDataException("下载地址不是 HTTPS。");
-        var host = uri.IdnHost;
-        var trusted = host.Equals("calibre-ebook.com", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".calibre-ebook.com", StringComparison.OrdinalIgnoreCase)
-            || host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase)
-            || host.Equals("libzora.org", StringComparison.OrdinalIgnoreCase);
-        if (!trusted) throw new InvalidDataException($"下载被重定向到未受信任的主机：{host}");
     }
 
     private static async Task<CommandResult> RunCommandAsync(
@@ -519,28 +326,6 @@ public sealed partial class CalibreSetupService : IDisposable
         catch (Win32Exception exception)
         {
             throw new InvalidOperationException($"系统无法启动 {executable}。", exception);
-        }
-    }
-
-    private static async Task<int> RunShellProcessAsync(ProcessStartInfo startInfo, CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"无法启动 {startInfo.FileName}。");
-            try
-            {
-                await process.WaitForExitAsync(cancellationToken);
-            }
-            catch
-            {
-                TryKill(process);
-                throw;
-            }
-            return process.ExitCode;
-        }
-        catch (Win32Exception exception)
-        {
-            throw new InvalidOperationException("Calibre 安装被取消或无法启动。", exception);
         }
     }
 

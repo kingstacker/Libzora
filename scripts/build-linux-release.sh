@@ -55,7 +55,10 @@ fi
 chmod 0755 "$publish_root/Libzora.McpServer"
 
 python3 -I "$repo_root/scripts/bundle-calibre-converter.py" \
-  --rid "$rid" --output "$publish_root/CalibreConverter"
+  --rid "$rid" --output "$work_root/converter"
+python3 -I "$repo_root/scripts/split-calibre-components.py" \
+  --rid "$rid" --version "$version" --bundle "$work_root/converter" \
+  --payload "$publish_root" --output-root "$output_root"
 
 cp "$repo_root/LICENSE" "$publish_root/LICENSE"
 cp "$repo_root/docs/cross-platform.md" "$publish_root/LINUX-README.md"
@@ -104,30 +107,12 @@ Categories=Office;Viewer;
 StartupWMClass=libzora
 EOF
 
-# Debian installation expands the compressed runtime once into the shared
-# read-only program tree. Portable archives prepare a per-user copy on launch.
-cat > "$package_root/DEBIAN/postinst" <<'EOF'
-#!/bin/sh
-set -eu
-if [ "$1" = configure ]; then
-  archive="$(/usr/bin/find /opt/libzora/CalibreConverter -maxdepth 1 -name 'calibre-converter-*-linux-*.tar.xz' -type f)"
-  [ -n "$archive" ]
-  stage="$(mktemp -d /opt/libzora/.calibre-install.XXXXXX)"
-  trap 'rm -rf "$stage"' EXIT
-  (cd /opt/libzora/CalibreConverter && sha256sum -c SHA256SUMS.txt)
-  /usr/bin/tar -xJf "$archive" -C "$stage"
-  [ ! -L /opt/libzora/Calibre ]
-  backup="/opt/libzora/.calibre-previous"
-  [ ! -e "$backup" ]
-  if [ -d /opt/libzora/Calibre ]; then /bin/mv /opt/libzora/Calibre "$backup"; fi
-  if ! /bin/mv "$stage/calibre-converter" /opt/libzora/Calibre; then
-    if [ -d "$backup" ]; then /bin/mv "$backup" /opt/libzora/Calibre; fi
-    exit 1
-  fi
-  /bin/rm -rf "$backup"
-fi
-EOF
-chmod 0755 "$package_root/DEBIAN/postinst"
-
 dpkg-deb --build --root-owner-group "$package_root" \
   "$output_root/libzora_${version}_${deb_arch}.deb"
+
+tar -xOzf "$output_root/Libzora-$version-$rid.tar.gz" ./CalibreConverter/manifest.json > "$work_root/tar.json"
+dpkg-deb --fsys-tarfile "$output_root/libzora_${version}_${deb_arch}.deb" | \
+  tar -xOf - ./opt/libzora/CalibreConverter/manifest.json > "$work_root/deb.json"
+cmp "$work_root/tar.json" "$work_root/deb.json"
+python3 -I "$repo_root/scripts/split-calibre-components.py" --rid "$rid" --version "$version" \
+  --output-root "$output_root" --verify-manifest "$work_root/tar.json"

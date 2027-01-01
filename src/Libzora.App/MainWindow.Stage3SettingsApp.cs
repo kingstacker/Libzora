@@ -36,7 +36,12 @@ public partial class MainWindow
         AiEnabledCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
         NetworkEnabledCheck.IsCheckedChanged += (_, _) =>
         {
-            if (NetworkEnabledCheck.IsChecked == false) CancelProxyConnectivityCheck();
+            if (NetworkEnabledCheck.IsChecked != true)
+            {
+                CancelProxyConnectivityCheck();
+                if (_calibreDownloading) CancelQuietly(_calibreSetupCancellation);
+            }
+            UpdateCalibreDetectionStatus();
             ScheduleAppSettingsAutoSave();
         };
         AutoUpdateCheck.IsCheckedChanged += (_, _) => ScheduleAppSettingsAutoSave();
@@ -106,7 +111,7 @@ public partial class MainWindow
 
     private async Task DetectCalibreAtStartupAsync(CancellationToken cancellationToken)
     {
-        using var setup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
+        using var setup = new CalibreSetupService();
         var detectedPath = setup.LocateCalibre(_appSettings.CalibrePath);
         if (string.IsNullOrWhiteSpace(detectedPath))
         {
@@ -140,21 +145,25 @@ public partial class MainWindow
         ToolTip.SetTip(CalibreDetectionStatusDot, status);
         AutomationProperties.SetName(CalibreDetectionStatusDot, status);
 
-        InstallCalibreButton.IsEnabled = !_calibreSetupBusy && !isDetected;
+        InstallCalibreButton.IsEnabled = !CalibreSetupBusy && !isDetected && NetworkEnabledCheck.IsChecked == true;
         _calibreDetectionCancellation?.Cancel();
         _calibreDetectionCancellation?.Dispose();
         _calibreDetectionCancellation = null;
 
         if (!isDetected)
         {
-            InstallKfxInputButton.IsEnabled = !_calibreSetupBusy;
-            ToolTip.SetTip(InstallKfxInputButton, T("安装 Calibre KFX Input 插件"));
+            InstallKfxInputButton.IsEnabled = false;
+            ToolTip.SetTip(InstallKfxInputButton, T("未检测到 Calibre"));
+            if (updateKfxStatusText && !CalibreSetupBusy)
+                CalibreSetupStatusText.Text = NetworkEnabledCheck.IsChecked == true
+                    ? T("未检测到 Calibre")
+                    : T("下载前请开启“允许网络功能”，也可直接指定本机的 ebook-convert。");
             return;
         }
 
         InstallKfxInputButton.IsEnabled = false;
         ToolTip.SetTip(InstallKfxInputButton, T("正在检查 KFX Input 安装状态"));
-        if (_calibreSetupBusy) return;
+        if (CalibreSetupBusy) return;
 
         var detectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
         detectionCancellation.CancelAfter(TimeSpan.FromSeconds(15));
@@ -169,7 +178,7 @@ public partial class MainWindow
     {
         try
         {
-            using var setup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
+            using var setup = new CalibreSetupService();
             var installed = await setup.IsKfxInputInstalledAsync(calibrePath, detectionCancellation.Token);
             if (!ReferenceEquals(_calibreDetectionCancellation, detectionCancellation)) return;
 

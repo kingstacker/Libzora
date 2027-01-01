@@ -28,7 +28,7 @@ Choose a desktop package on the [download page](https://libzora.org/#downloads).
 | iPhone / iPad | Beta via TestFlight. No public download on the website yet. |
 | Android | No public download yet. |
 
-Desktop packages include a trimmed version of Calibre’s command-line converter packaged by Libzora, along with the KFX Input plugin. You don’t need to install the full Calibre app. For problems with reading, conversion, or device connections, start with **Settings → Integrations & diagnostics → Runtime environment checks**.
+Local reading does not require Calibre. For formats that need it, choose the optional converter download in Settings or select your existing `ebook-convert` executable. KFX Input is included and can be installed locally. For problems with reading, conversion, or device connections, start with **Settings → Integrations & diagnostics → Runtime environment checks**.
 
 ## Features
 

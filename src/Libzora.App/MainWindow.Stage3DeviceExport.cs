@@ -86,10 +86,10 @@ public partial class MainWindow
 
         if (pending.Any(card => BookFormatConversionPolicy.Normalize(card.Book.Format) == "kfx"))
         {
-            using var calibreSetup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
+            using var calibreSetup = new CalibreSetupService();
             if (string.IsNullOrWhiteSpace(calibreSetup.LocateCalibre(_appSettings.CalibrePath)))
             {
-                var message = T("未安装 Calibre，无法完成此导出。请先安装 Calibre，或在设置中指定 ebook-convert.exe 后重试。");
+                var message = T("未找到 Calibre 转换器。请在设置中安装转换器或指定 ebook-convert 路径后重试。");
                 DevicePageStatusText.Text = message;
                 await ShowMessageAsync(T("未安装 Calibre"), message);
                 return;
@@ -235,7 +235,7 @@ public partial class MainWindow
                 {
                     await ShowMessageAsync(
                         T("未安装 Calibre"),
-                        T("未安装 Calibre，无法完成此导出。请先安装 Calibre，或在设置中指定 ebook-convert.exe 后重试。"));
+                        T("未找到 Calibre 转换器。请在设置中安装转换器或指定 ebook-convert 路径后重试。"));
                 }
                 else
                 {
@@ -272,7 +272,8 @@ public partial class MainWindow
 
     private static bool IsCalibreMissingMessage(string? message) =>
         !string.IsNullOrWhiteSpace(message)
-        && (message.Contains("未找到 Calibre", StringComparison.OrdinalIgnoreCase)
+        && (message.Contains(T("未找到 Calibre 转换器。请在设置中安装转换器或指定 ebook-convert 路径后重试。"), StringComparison.Ordinal)
+            || message.Contains("未找到 Calibre", StringComparison.OrdinalIgnoreCase)
             || message.Contains("Calibre converter was not found", StringComparison.OrdinalIgnoreCase)
             || message.Contains("Calibre was not found", StringComparison.OrdinalIgnoreCase)
             || message.Contains("Calibre not found", StringComparison.OrdinalIgnoreCase));

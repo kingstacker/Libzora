@@ -29,7 +29,10 @@
 
 ## 可选格式转换组件
 
-主下载清单仍是八个桌面安装包。`Calibre-*` 构建产物与 `Libzora-*` 分开：五个平台架构各有一个转换器压缩包和一个配套源码 ZIP。两次发布核验都要检查完整组件清单、版本、大小、摘要及锁定的源码，审批摘要同时覆盖主包和组件。组件与 `CALIBRE-SHA256SUMS.txt` 在同一 GitHub Release 下提供，不写入主包的 `SHA256SUMS.txt`、自动更新清单或安装包版本目录。不要单独删除已发布的组件或配套源码。
+主下载清单仍是八个桌面安装包。`Calibre-*` 构建产物与 `Libzora-*` 分开：五个平台架构各有一个转换器压缩包和一个配套源码 ZIP。两次发布核验都要检查完整组件清单、版本、大小、摘要及锁定的源码，审批摘要同时覆盖主包和组件。自 1.1.10 之后，`publish` 先在 [Libzora-components](https://github.com/kingstacker/Libzora-components/releases) 创建与客户端同名的版本标签和 Release（开发版标记为预发行），发布 5 份转换器、5 份对应源码和 `CALIBRE-SHA256SUMS.txt`。核验 GitHub 返回的 11 个文件大小、摘要和渠道后，才预留主仓库标签并发布 8 个安装包、`SHA256SUMS.txt` 与 `update-manifest.json`。组件不进入自动更新清单。
+
+- 在主仓库的 `client-production` 与 `client-beta` 环境配置 `COMPONENTS_RELEASE_TOKEN`，使用只授权 `kingstacker/Libzora-components` 的细粒度令牌（Contents 读写，Metadata 只读）。不要使用管理员令牌或在 PR、打包、镜像步骤传递令牌。到期前轮换。组件仓库以自己的 `main` 提交打标签，发布说明链接到客户端的构建提交。
+- 若发现已有组件标签、同版草稿或发布内容不符，停止并核查两个仓库。两仓发布并非原子操作；不要覆盖或删除已有资产。1.1.10 的客户端仍引用主仓库同版本附件，保留该版原文件和地址，镜像重试也从原位置核验。
 
 用户主动选择下载时，优先从 `https://dl.libzora.org/calibre/<转换器版本>/<最终压缩包 SHA-256>/<文件名>` 获取。R2 缺失、超时、重定向或校验不符时，只回退一次到应用内清单锁定的同版本 GitHub Release 附件。两源使用相同的大小与摘要校验。用户取消、签名或解压失败不重试。
 

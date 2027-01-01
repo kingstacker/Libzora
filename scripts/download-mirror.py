@@ -15,6 +15,9 @@ import time
 from urllib.request import Request, urlopen
 
 REPO = 'kingstacker/Libzora'
+COMPONENT_REPO = 'kingstacker/Libzora-components'
+COMPONENT_API = f'https://api.github.com/repos/{COMPONENT_REPO}/releases'
+COMPONENT_SUMS = 'CALIBRE-SHA256SUMS.txt'
 API = f'https://api.github.com/repos/{REPO}/releases'
 GITHUB = f'https://github.com/{REPO}/releases'
 DIRECT = 'https://dl.libzora.org'
@@ -261,7 +264,7 @@ def verify_local_files(folder, assets, sums):
         raise ValueError('Checksum file does not match published assets')
 
 
-def publish_converters(store, folder, release, tag):
+def component_names():
     # Never mirror a macOS pretrimmed input. Only allow final files from this published release.
     tool = json.loads(Path(__file__).with_name('calibre-bundles.lock.json').read_bytes())['version']
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', tool):
@@ -269,9 +272,21 @@ def publish_converters(store, folder, release, tag):
     rids = ('win-x64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64')
     converters = {f'calibre-converter-{tool}-{rid}.' + ('zip' if rid == 'win-x64' else 'tar.xz') for rid in rids}
     sources = {f'calibre-source-{tool}-{rid}.zip' for rid in rids}
-    sums = 'CALIBRE-SHA256SUMS.txt'
-    assets = inventory(release, tag, converters | sources | {sums})
-    verify_local_files(folder, assets, sums)
+    return tool, converters, converters | sources | {COMPONENT_SUMS}
+
+
+def verify_components(folder, release, tag):
+    _, _, names = component_names()
+    assets = inventory(release, tag, names)
+    if tag != 'v1.1.10' and len(release['assets']) != len(names):
+        raise ValueError('Unexpected component release assets')
+    verify_local_files(folder, assets, COMPONENT_SUMS)
+    return assets
+
+
+def publish_converters(store, folder, release, tag):
+    tool, converters, _ = component_names()
+    assets = verify_components(folder, release, tag)
     for name in sorted(converters):
         asset = assets[name]
         key = f"calibre/{tool}/{asset['digest'][7:]}/{name}"
@@ -301,7 +316,9 @@ def publish(store, folder, tag, components=None):
             verify_range(url, assets[name]['size'])
         print(f'Verified {key}')
     if components is not None:
-        publish_converters(store, components, release, tag)
+        # Only the already-shipped 1.1.10 desktop build used a combined Release.
+        component_release = release if tag == 'v1.1.10' else read_json(f'{COMPONENT_API}/tags/{tag}')
+        publish_converters(store, components, component_release, tag)
 
 
 def main():

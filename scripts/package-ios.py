@@ -42,7 +42,7 @@ def check_source(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('--deployment', required=True, choices=PREFLIGHT['BRANCH'])
+    parser.add_argument('--deployment', required=True, choices=('beta', 'production'))
     parser.add_argument('--source', required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--build', required=True)

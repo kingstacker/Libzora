@@ -6,10 +6,14 @@
 | --- | --- | --- | --- | --- | --- |
 | `dev` | `beta` | `1.1.9-dev.1` | `dry-run`（默认） | 留空 | 只读预检 |
 | `dev` | `beta` | `1.1.9-dev.1` | `package` 或 `publish` | 留空 | 仅打包或发布 GitHub 预发行版 |
+| `master` | `stable-beta` | `1.1.9` | `dry-run` | 留空 | 桌面稳定版，国际区 Beta 账号，预检 |
+| `master` | `stable-beta` | `1.1.9` | `package` | `PACKAGE BETA-ACCOUNTS 1.1.9` | 只打包，使用 Beta iCloud 描述文件 |
+| `master` | `stable-beta` | `1.1.9` | `publish` | `PUBLISH BETA-ACCOUNTS 1.1.9` | 公开稳定版，仍须所有者审批 |
 | `master` | `production` | `1.1.9` | `dry-run` | 留空 | 只读预检 |
 | `master` | `production` | `1.1.9` | `package` | `PACKAGE 1.1.9` | 仅打包 |
 | `master` | `production` | `1.1.9` | `publish` | `PUBLISH 1.1.9` | 打包后等待仓库所有者手动批准 |
 
+- **1.1.9 桌面稳定版使用 `stable-beta`。** 它是发行组合，不是新的服务环境。`master`、中英文更新日志、稳定版标签、下载清单、回滚和 `client-production` 审批不变。三端主程序及 MCP 使用 `full-beta`，macOS 签名使用 Beta 描述文件；不切换到正式账号，不启用中国区。`ios_build` 必须留空，TestFlight 单独走受邀外测流程。`production` 仍只用于正式账号。
 - `dry-run` 核对分支、工作流与源码 SHA、版本、现有标签与 Release、回滚版本、固定 API、上传域名、R2 摘要和 Apple 配置。它不访问签名凭据、不打包、不公证、不写标签。正式版预检会提示缺失的日志章节或无法确认的审批规则，实际发布时强制检查。真实证书、描述文件和公证权限在打包时检查。
 - `package` 和 `publish` 都会签名并提交 macOS 公证，生成 Windows x64、Linux x64/arm64、macOS Intel/Apple Silicon 共八个文件，保留 14 天。`package` 只留 Actions 产物和摘要。`publish` 在同一次运行中完成构建与分发，重新触发会重新构建。Windows 沿用现有安装包与便携包流程，未验证 Authenticode。
 - **发布前**按[签名指南](macos-notarization.md)配置 Developer ID、公证及分环境描述文件。将 `client-production` 限定到 `master`，将仓库所有者设为唯一必审人，允许本人审批自己发起的发布，禁止管理员绕过。`client-beta` 限定到 `dev`。保护这两个分支和工作流变更。仅在稳定版准备分支维护中英文变更日志，通过 PR 合入 `dev`，再由维护者合入 `master`。Beta 不检查也不生成变更说明。
@@ -89,10 +93,10 @@ location /dl/ { return 410; }
 
 ```sh
 python3 -I scripts/release-preflight.py --deployment beta --version 1.1.9-dev.1 --ref refs/heads/dev
-python3 -I scripts/release-preflight.py --deployment production --version 1.1.9 --ref refs/heads/master
+python3 -I scripts/release-preflight.py --deployment stable-beta --version 1.1.9 --ref refs/heads/master
 ```
 
-`--ref` 仅模拟目标分支，省略时检查当前分支。本机不查询 GitHub、Apple 或业务服务。两套环境共用源码，国际区 Full Beta 仅向 `https://sandbox.libzora.org` 的账号和云控制接口发送 `X-Libzora-Full-Beta: 1` 与 `X-Libzora-Region: international`。握手失败或响应缺少标记时停止。正式版固定 `https://api.libzora.org`，不带 Beta 标记。上传 Worker 不带账号路由头。中国区规则保持不变。
+`--ref` 仅模拟目标分支，省略时检查当前分支。本机不查询 GitHub、Apple 或业务服务。两套环境共用源码，国际区 Full Beta 仅向 `https://sandbox.libzora.org` 的账号和云控制接口发送 `X-Libzora-Full-Beta: 1` 与 `X-Libzora-Region: international`。握手失败或响应缺少标记时停止。正式账号模式固定 `https://api.libzora.org`，不带 Beta 标记。上传 Worker 不带账号路由头。中国区规则保持不变。
 
 ## iOS 本机签名与审核
 
@@ -104,7 +108,7 @@ python3 -I scripts/release-preflight.py --deployment production --version 1.1.9 
 
 ## Local development and manual plan inspection
 
-Build directly from the checkout, including local edits for development. The client needs no external Beta bindings. Run `python3 -I scripts/check-beta-config.py` to check the account origins, Worker hosts, R2 digests and Apple configuration offline. Desktop packaging selects Beta for prerelease versions and production for X.Y.Z. Raw desktop builds default to Beta even in Release unless explicitly compiled with `LibzoraProductionAccounts=true`.
+Build directly from the checkout, including local edits for development. The client needs no external Beta bindings. Run `python3 -I scripts/check-beta-config.py` to check the account origins, Worker hosts, R2 digests and Apple configuration offline. Desktop packaging defaults to Beta for prereleases and production accounts for X.Y.Z. For stable distribution with Beta accounts, select `stable-beta` on `master`; the workflow explicitly passes `full-beta` to all desktop packagers. Raw desktop builds default to Beta even in Release unless explicitly compiled with `LibzoraProductionAccounts=true`.
 
 Prepare Beta first. Beta and production are the only deployment environments. This command only generates a local plan:
 

@@ -19,6 +19,7 @@ internal sealed class McpToolCatalog : IDisposable
     private readonly object _sessionLock = new();
     private readonly List<WeakReference<ProtocolServer>> _sessions = [];
     private readonly FileSystemWatcher? _settingsWatcher;
+    private readonly FileSystemWatcher? _sessionWatcher;
     private readonly Dictionary<string, (McpServerTool Tool, Func<McpServerSettings, bool> Allowed)> _tools;
 
     public McpToolCatalog(LibzoraMcpTools target, McpSettingsReader settings, JsonSerializerOptions serializerOptions,
@@ -73,25 +74,10 @@ internal sealed class McpToolCatalog : IDisposable
             var tool = McpServerTool.Create(method, target, new McpServerToolCreateOptions { SerializerOptions = serializerOptions });
             return (tool.ProtocolTool.Name, Tool: tool, entry.Allowed);
         }).ToDictionary(entry => entry.Name, entry => (entry.Tool, entry.Allowed), StringComparer.Ordinal);
-        try
+        if (transport == "stdio")
         {
-            var directory = Path.GetDirectoryName(settings.SettingsPath)!;
-            if (Directory.Exists(directory))
-            {
-                _settingsWatcher = new FileSystemWatcher(directory, Path.GetFileName(settings.SettingsPath))
-                {
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
-                };
-                _settingsWatcher.Changed += SettingsChanged;
-                _settingsWatcher.Created += SettingsChanged;
-                _settingsWatcher.Deleted += SettingsChanged;
-                _settingsWatcher.Renamed += SettingsChanged;
-                _settingsWatcher.EnableRaisingEvents = true;
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            _settingsWatcher?.Dispose();
+            _settingsWatcher = WatchPermission(settings.SettingsPath, SettingsChanged);
+            _sessionWatcher = WatchPermission(settings.SessionPath, SettingsChanged);
         }
     }
 
@@ -113,7 +99,11 @@ internal sealed class McpToolCatalog : IDisposable
         }
     }
 
-    public void Dispose() => _settingsWatcher?.Dispose();
+    public void Dispose()
+    {
+        _settingsWatcher?.Dispose();
+        _sessionWatcher?.Dispose();
+    }
 
     public ValueTask<ListToolsResult> ListAsync(RequestContext<ListToolsRequestParams> context, CancellationToken cancellationToken)
     {
@@ -144,12 +134,22 @@ internal sealed class McpToolCatalog : IDisposable
         // A running operation observes revocation even when its client has not
         // disconnected. Completed external effects cannot be rolled back.
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using var watcher = WatchPermission(entry.Allowed, token, cancellation);
+        void Recheck(object sender, FileSystemEventArgs args)
+        {
+            try { if (!IsAllowed(entry.Allowed, token)) cancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        using var settingsWatcher = WatchPermission(_settings.SettingsPath, Recheck);
+        using var sessionWatcher = WatchPermission(_settings.SessionPath, Recheck);
         if (!IsAllowed(entry.Allowed, token)) throw new McpException("The requested tool is disabled or unavailable.");
         var monitor = MonitorPermissionAsync(entry.Allowed, token, cancellation);
         try
         {
-            return await entry.Tool.InvokeAsync(context, cancellation.Token);
+            var result = await entry.Tool.InvokeAsync(context, cancellation.Token);
+            // A tool can finish before a file notification arrives or ignore cancellation.
+            if (cancellation.IsCancellationRequested || !IsAllowed(entry.Allowed, token))
+                throw new McpException("The requested tool is disabled or unavailable.");
+            return result;
         }
         finally
         {
@@ -176,29 +176,26 @@ internal sealed class McpToolCatalog : IDisposable
         return IsAuthorized(current, token) && predicate(current!);
     }
 
-    private FileSystemWatcher? WatchPermission(Func<McpServerSettings, bool> predicate, string? token, CancellationTokenSource cancellation)
+    private static FileSystemWatcher? WatchPermission(string path, FileSystemEventHandler recheck)
     {
+        FileSystemWatcher? watcher = null;
         try
         {
-            var watcher = new FileSystemWatcher(Path.GetDirectoryName(_settings.SettingsPath)!, Path.GetFileName(_settings.SettingsPath))
+            watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
             };
-            void Recheck(object sender, FileSystemEventArgs args)
-            {
-                try { if (!IsAllowed(predicate, token)) cancellation.Cancel(); }
-                catch (ObjectDisposedException) { }
-            }
-            watcher.Changed += Recheck;
-            watcher.Created += Recheck;
-            watcher.Deleted += Recheck;
-            watcher.Renamed += Recheck;
+            watcher.Changed += recheck;
+            watcher.Created += recheck;
+            watcher.Deleted += recheck;
+            watcher.Renamed += (sender, args) => recheck(sender, args);
             watcher.EnableRaisingEvents = true;
             return watcher;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             // Periodic checks remain in force if the platform cannot watch the directory.
+            watcher?.Dispose();
             return null;
         }
     }

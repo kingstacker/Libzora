@@ -13,22 +13,23 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 POLICY = runpy.run_path(str(HERE / 'client-release.py'))
-BRANCH = {'beta': 'refs/heads/dev', 'production': 'refs/heads/master'}
+BRANCH = {'beta': 'refs/heads/dev', 'production': 'refs/heads/master', 'stable-beta': 'refs/heads/master'}
 NUMBER = r'(?:0|[1-9][0-9]{0,4})'
 BASE = rf'{NUMBER}\.{NUMBER}\.{NUMBER}'
 
 
 def validate(deployment, version, ref, mode='dry-run', confirmation=''):
     if deployment not in BRANCH or ref != BRANCH[deployment]:
-        raise ValueError('Beta requires dev. Production requires master. Tags are forbidden.')
+        raise ValueError('Development Beta requires dev. Stable releases require master. Tags are forbidden.')
     if mode not in ('dry-run', 'package', 'publish'):
         raise ValueError('Unknown release action.')
     suffix = r'-dev\.[1-9][0-9]{0,8}' if deployment == 'beta' else ''
     if not re.fullmatch(BASE + suffix, version) or max(map(int, version.split('-')[0].split('.'))) > 65534:
-        raise ValueError('Use X.Y.Z-dev.N for Beta or X.Y.Z for production, without v or leading zeros.')
-    expected = f'{mode.upper()} {version}' if deployment == 'production' and mode != 'dry-run' else ''
+        raise ValueError('Use X.Y.Z-dev.N for development Beta or X.Y.Z for stable releases, without v or leading zeros.')
+    qualifier = ' BETA-ACCOUNTS' if deployment == 'stable-beta' else ''
+    expected = f'{mode.upper()}{qualifier} {version}' if deployment != 'beta' and mode != 'dry-run' else ''
     if confirmation != expected:
-        raise ValueError('Production requires the exact action and version. Otherwise leave confirmation empty.')
+        raise ValueError('Stable releases require the exact action, account choice and version. Otherwise leave confirmation empty.')
     forbidden = (*POLICY['OVERRIDES'], 'LibzoraProductionAccounts', 'LibzoraDesktopFixture', 'LibzoraDesktopMode')
     if {name.lower() for name in forbidden}.intersection(key.lower() for key in os.environ) or os.getenv('UPLOAD_TO_TESTFLIGHT', '0') != '0':
         raise ValueError('Remove deployment, endpoint, fixture and upload overrides.')
@@ -88,11 +89,11 @@ def main():
         print(checksums(args.version, args.packages), end='')
         return
     if args.notes:
-        if args.deployment != 'production':
+        if args.deployment == 'beta':
             raise ValueError('Development releases have no change notes.')
         print(notes(args.version, ROOT / ('CHANGELOG.md' if args.notes == 'zh-CN' else 'CHANGELOG.en.md')), end='')
         return
-    if args.deployment == 'production':
+    if args.deployment != 'beta':
         for name in ('CHANGELOG.md', 'CHANGELOG.en.md'):
             try:
                 notes(args.version, ROOT / name)
@@ -100,12 +101,15 @@ def main():
                 if mode == 'publish':
                     raise ValueError(f'Stable publication requires a single nonempty section in {name}.') from None
                 print(f'Pending before publication: prepare {name} for {args.version}.')
-    api, worker, bucket = POLICY['PINNED'][args.deployment]
-    beta = args.deployment == 'beta'
+    beta = args.deployment != 'production'
+    api, worker, bucket = POLICY['PINNED']['beta' if beta else 'production']
     print(f"{mode} | {args.deployment} | {ref} | v{args.version}")
     print(f'International: {api} | {worker} | {bucket}')
     print('macOS Developer ID + notarization | iCloud.com.kingstacker.libzora' + ('.beta' if beta else ''))
-    print('iOS local only: Apple Distribution | ' + ('internal TestFlight' if beta else 'separate App Store build'))
+    if args.deployment == 'stable-beta':
+        print('Stable desktop only. International Beta accounts. No iOS handoff or mainland China service.')
+    else:
+        print('iOS local only: Apple Distribution | ' + ('internal TestFlight' if beta else 'separate App Store build'))
     print('Static checks only. Credentials and signing are checked during packaging.')
     if args.actions:
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:

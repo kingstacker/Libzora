@@ -77,6 +77,32 @@ class ReleaseFlow(unittest.TestCase):
         self.assertFalse(plan["ios"]["submit_for_app_review"])
         self.assertFalse(self.receipt.exists())
 
+    def test_stable_beta_is_desktop_only_and_bound_to_the_reviewed_environment(self):
+        args = ('plan', '--environment', 'stable-beta', '--version', '1.1.9', '--build', 71,
+                '--rollback', '1.1.8', '--channel', 'desktop-stable', '--out', self.path)
+        self.assertNotEqual(0, self.cli(*args, '--channel', 'ios-app-store-review').returncode)
+        self.assertNotEqual(0, self.cli(*args, '--channel', 'beta').returncode)
+        self.assertEqual(0, self.cli(*args).returncode)
+        raw = self.path.read_bytes()
+        plan = json.loads(raw)
+        self.assertIsNone(plan['ios'])
+        self.assertFalse(plan['enable_china'])
+        self.assertEqual('international-only', plan['region'])
+        self.assertEqual('client-production', plan['desktop']['github_environment'])
+        self.assertEqual('iCloud.com.kingstacker.libzora.beta', plan['desktop']['cloudkit_container'])
+        self.assertEqual('full-beta', plan['desktop']['account_channel'])
+        self.assertEqual('https://sandbox.libzora.org', plan['account_vps'])
+        self.assertEqual('https://uploads-beta.libzora.org', plan['worker_upload'])
+        self.assertEqual(PREFLIGHT['POLICY']['PINNED']['beta'][2], plan['r2_bucket'])
+        check = ('verify-ci', '--environment', 'stable-beta', '--sha', self.git('rev-parse', 'HEAD'),
+                 '--tag', 'v1.1.9', '--channel', 'desktop-stable')
+        digest = hashlib.sha256(raw).hexdigest()
+        self.assertEqual(0, self.cli(*check, '--digest', digest, data=raw.decode()).returncode)
+        self.assertNotEqual(0, self.verify(digest, tag='v1.1.9').returncode)
+        plan['account_vps'] = 'https://api.libzora.org'
+        forged = PREFLIGHT['POLICY']['canonical'](plan)
+        self.assertNotEqual(0, self.cli(*check, '--digest', hashlib.sha256(forged).hexdigest(), data=forged.decode()).returncode)
+
     def test_production_never_selects_testflight(self):
         result = self.cli("plan", "--environment", "production", "--version", "1.2.3", "--build", 27,
                           "--rollback", "1.2.2", "--channel", "ios-testflight-internal", "--out", self.path)
@@ -207,7 +233,7 @@ class ReleaseFlow(unittest.TestCase):
         workflow_dir = HERE.parent / ".github" / "workflows"
         text = (workflow_dir / "release.yml").read_text()
         self.assertNotRegex(text, r"(?m)^  push:")
-        self.assertIn("inputs.deployment == 'production' && 'client-production'", text)
+        self.assertIn("inputs.deployment == 'beta' && 'client-beta' || 'client-production'", text)
         self.assertIn("inputs.mode == 'publish'", text)
         self.assertIn("needs: [prepare, review]", text)
         self.assertIn("scripts/client-release.py verify-ci", text)
@@ -231,6 +257,14 @@ class DispatchChecks(unittest.TestCase):
         validate(*prod)
         validate(*prod, 'package', 'PACKAGE 1.1.9')
         validate(*prod, 'publish', 'PUBLISH 1.1.9')
+        stable = ('stable-beta', '1.1.9', 'refs/heads/master')
+        validate(*stable)
+        validate(*stable, 'package', 'PACKAGE BETA-ACCOUNTS 1.1.9')
+        validate(*stable, 'publish', 'PUBLISH BETA-ACCOUNTS 1.1.9')
+        for bad in [(*stable[:2], beta[2]), (stable[0], beta[1], stable[2]),
+                    (*stable, 'publish', 'PUBLISH 1.1.9'), (*prod, 'publish', 'PUBLISH BETA-ACCOUNTS 1.1.9')]:
+            with self.subTest(args=bad), self.assertRaises(ValueError):
+                validate(*bad)
         for args in [(*prod, 'publish'), (*prod, 'package', 'PUBLISH 1.1.9'), (*prod, 'publish', 'PUBLISH 1.1.8'),
                      (*beta, 'publish', 'PUBLISH 1.1.9'), ('beta', prod[1], beta[2]), ('production', beta[1], prod[2]),
                      (*prod[:2], beta[2]), (*beta[:2], prod[2]), (*prod[:2], 'refs/tags/v1.1.9'),

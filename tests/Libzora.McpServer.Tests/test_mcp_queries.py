@@ -13,7 +13,8 @@ repo = str(pathlib.Path(__file__).resolve().parents[2])
 local_dotnet = os.path.join(repo, '.dotnet', 'dotnet.exe' if os.name == 'nt' else 'dotnet')
 dotnet = local_dotnet if os.path.isfile(local_dotnet) else shutil.which('dotnet')
 framework = 'net10.0-windows10.0.19041.0' if sys.platform == 'win32' else 'net10.0'
-server = os.path.join(repo, 'src', 'Libzora.McpServer', 'bin', 'Debug', framework, 'Libzora.McpServer.dll')
+server = os.environ.get('LIBZORA_MCP_TEST_SERVER') or os.path.join(
+    repo, 'src', 'Libzora.McpServer', 'bin', 'Debug', framework, 'Libzora.McpServer.dll')
 with tempfile.TemporaryDirectory(prefix='libzora-mcp-test-') as root:
     os.makedirs(os.path.join(root, 'data'))
     with open(os.path.join(root, 'data', 'app-settings.json'), 'w', encoding='utf-8') as settings:

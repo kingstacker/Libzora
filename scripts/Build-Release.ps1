@@ -6,14 +6,24 @@ param(
 
     [string]$OutputRoot,
 
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+
+    [ValidateNotNullOrEmpty()]
+    [ValidateSet('auto', 'full-beta', 'production', IgnoreCase = $false)]
+    [string]$AccountChannel = 'auto'
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+$isStableVersion = $Version -match '^[0-9]+\.[0-9]+\.[0-9]+\z'
+if ($AccountChannel -eq 'production' -and -not $isStableVersion) {
+    throw 'Production accounts require a stable X.Y.Z version.'
+}
+$productionAccounts = if ($isStableVersion -and $AccountChannel -ne 'full-beta') { 'true' } else { 'false' }
+
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+if ($productionAccounts -eq 'false') {
     & python -I (Join-Path $PSScriptRoot 'check-beta-config.py')
     if ($LASTEXITCODE -ne 0) { throw 'Invalid Beta configuration.' }
 }
@@ -96,7 +106,7 @@ $publishArguments = @(
     '-r', 'win-x64',
     '--self-contained', 'true',
     "-p:Version=$Version",
-    "-p:LibzoraProductionAccounts=$(if ($Version -match '^\d+\.\d+\.\d+$') { 'true' } else { 'false' })",
+    "-p:LibzoraProductionAccounts=$productionAccounts",
     '-o', $publishDirectory
 )
 
@@ -215,7 +225,7 @@ $mcpPublishArguments = @(
     '-r', 'win-x64',
     '--self-contained', 'true',
     "-p:Version=$Version",
-    "-p:LibzoraProductionAccounts=$(if ($Version -match '^\d+\.\d+\.\d+$') { 'true' } else { 'false' })",
+    "-p:LibzoraProductionAccounts=$productionAccounts",
     '-o', $mcpStagingDirectory
 )
 

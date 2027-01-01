@@ -67,6 +67,8 @@ public partial class MainWindow
             if (_readerWords is { } words) await words.LoadAsync();
             token.ThrowIfCancellationRequested();
             await RefreshReaderAnnotationsAsync(token);
+            if (SupportsReaderPageTabs) await UpdateReaderPageTabsAsync(file.Id, token);
+            if (token.IsCancellationRequested || _readerBookFile?.Id != file.Id) return;
             if (IsLinuxReaderTextFallbackActive())
                 ApplyLinuxReaderTextFallbackAnnotationRanges();
             if (_readerIsPdf)

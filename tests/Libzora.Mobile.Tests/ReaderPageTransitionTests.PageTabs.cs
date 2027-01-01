@@ -9,6 +9,28 @@ namespace Libzora.Mobile.Tests;
 public sealed partial class ReaderPageTransitionTests
 {
     [Fact]
+    public Task PageTabsRefreshInOpenMobileReaderWithoutTruncatingDesktopTitles() => session.Session.Dispatch(async () =>
+    {
+        await using var f = await ScrollFixture.Create([50, 5]);
+        var reader = f.Reader;
+        var file = GetField<BookFile>(reader, "_bookFile");
+        var tab = new Infrastructure.LocalPageTab(Guid.NewGuid(), "An English title from the desktop", "#FBE6A8",
+            "chapter.xhtml", 1, 6, "quote", "a", "b");
+        var changes = 0;
+        reader.NativePageTabsChanged += () => changes++;
+        await f.Modules.Reader.Data.UpdatePageTabsAsync(file.BookId, file.Id, rows => rows.Add(tab));
+        await reader.ApplySyncedRemoteUpdateAsync();
+        Assert.Equal(tab.Title, Assert.Single(reader.NativeVisiblePageTabs()).Title);
+        await reader.ApplySyncedRemoteUpdateAsync();
+        Assert.Equal(1, changes);
+        await reader.NativeSavePageTabAsync(tab.Id.ToString(), tab.Title, "#FFA800");
+        Assert.Equal(tab.Title, Assert.Single(reader.NativeVisiblePageTabs()).Title);
+        await f.Modules.Reader.Data.UpdatePageTabsAsync(file.BookId, file.Id, rows => rows.Clear());
+        await reader.ApplySyncedRemoteUpdateAsync();
+        Assert.Empty(reader.NativeVisiblePageTabs());
+    }, CancellationToken.None);
+
+    [Fact]
     public Task PageTabSelectionPersistsWhileHiddenAndStaysScopedToItsFile() => session.Session.Dispatch(async () =>
     {
         await using var f = await ScrollFixture.Create([50, 5]);
@@ -118,7 +140,8 @@ public sealed partial class ReaderPageTransitionTests
         await reader.NativeJumpToPageTabAsync(tabs[1].Id);
         Assert.True(f.Host.IsContentPositionVisible(target));
         Assert.Same(tabs, reader.NativeVisiblePageTabs());
-        var json = await File.ReadAllTextAsync(Path.Combine(f.Modules.Paths.Root, "page-tabs", $"{f.FileId:N}.json"));
+        Assert.False(File.Exists(Path.Combine(f.Modules.Paths.Root, "page-tabs", $"{f.FileId:N}.json")));
+        var json = System.Text.Json.JsonSerializer.Serialize(await f.Modules.Reader.Data.UpdatePageTabsAsync(GetField<BookFile>(reader, "_bookFile").BookId, f.FileId));
         Assert.DoesNotContain(first.Note, json);
         Assert.DoesNotContain(first.Id.ToString(), json);
         Assert.Empty(await f.Modules.Reader.Data.GetAnnotationsAsync(f.FileId));
@@ -147,8 +170,7 @@ public sealed partial class ReaderPageTransitionTests
         await ReloadPageTabs(reader);
         var tabs = reader.NativeVisiblePageTabs();
         Assert.Equal(new[] { "第一章", "第二章" }, tabs.Select(tab => tab.Title));
-        var path = Path.Combine(f.Modules.Paths.Root, "page-tabs", $"{f.FileId:N}.json");
-        var saved = await File.ReadAllTextAsync(path);
+        var saved = await f.Modules.Reader.Data.UpdatePageTabsAsync(GetField<BookFile>(reader, "_bookFile").BookId, f.FileId);
 
         // A nearer duplicate has the wrong context; the saved quote moved many pages.
         var filler = string.Concat(Enumerable.Repeat("<p>新增内容使段落位置发生变化。</p>", 70));
@@ -172,7 +194,7 @@ public sealed partial class ReaderPageTransitionTests
         Assert.Equal(prior, f.Host.GetScrollState());
         Assert.Equal(progress, GetField<double>(reader, "_overallProgress"));
         Assert.Same(tabs, reader.NativeVisiblePageTabs());
-        Assert.Equal(saved, await File.ReadAllTextAsync(path));
+        Assert.Equal(saved, await f.Modules.Reader.Data.UpdatePageTabsAsync(GetField<BookFile>(reader, "_bookFile").BookId, f.FileId));
         Assert.Empty(await f.Modules.Reader.Data.GetAnnotationsAsync(f.FileId));
     }, CancellationToken.None);
 
@@ -193,6 +215,7 @@ public sealed partial class ReaderPageTransitionTests
         await reader.NativeSavePageTabAsync(null, "标题", "#F8CDBD", source.Id);
         var tab = Assert.Single(reader.NativeVisiblePageTabs());
         var path = Path.Combine(f.Modules.Paths.Root, "page-tabs", $"{f.FileId:N}.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, "[");
         await Assert.ThrowsAsync<InvalidOperationException>(() => reader.NativeDeletePageTabAsync(tab.Id));
         Assert.Equal("[", await File.ReadAllTextAsync(path));

@@ -54,9 +54,30 @@ public sealed class ReaderDoubleClickSelectionTests(SettingsUiSession session)
                 await ReaderTests.Render();
                 Assert.Equal(i + 1, rows.Children.Count);
             }
-            Assert.Equal(words, (await LocalPageTabStore.UpdateAsync(scope.Paths.Root, file.Id)).Select(t => t.Quote));
+            Assert.Equal(words, (await scope.Field<ReaderDataService>("_readerData").UpdatePageTabsAsync(file.BookId, file.Id)).Select(t => t.Quote));
             Assert.Null(scope.Field<string?>("_readerPendingSelection"));
         }, fragment: fragment);
+
+    [Fact]
+    public Task PageTabsRefreshInOpenDesktopReaderAfterSync() => WithReader(
+        new ReaderLayoutSettings(FlowMode: 1), async (scope, host, _) =>
+        {
+            var file = new BookFile { Id = Guid.NewGuid(), BookId = Guid.NewGuid(), Format = "epub" };
+            scope.Set("_readerBookFile", file);
+            var data = scope.Field<ReaderDataService>("_readerData");
+            await data.InitializeAsync();
+            var start = host.BodyText!.IndexOf("English", StringComparison.Ordinal);
+            var tab = new LocalPageTab(Guid.NewGuid(), "Remote", "#FBE6A8", "double-click.xhtml",
+                start, start + 7, "English", "", "");
+            await data.UpdatePageTabsAsync(file.BookId, file.Id, rows => rows.Add(tab));
+            await scope.Call<Task>("RefreshOpenReaderAfterS3SyncAsync");
+            await ReaderTests.Render();
+            var rows = scope.Get<StackPanel>("ReaderPageTabRows");
+            Assert.Equal(tab, Assert.Single(rows.Children.OfType<Button>()).Tag);
+            await data.UpdatePageTabsAsync(file.BookId, file.Id, list => list.Clear());
+            await scope.Call<Task>("RefreshOpenReaderAfterS3SyncAsync");
+            Assert.False(scope.Get<ScrollViewer>("ReaderPageTabRail").IsVisible);
+        });
 
     [Theory]
     [InlineData(24)]
@@ -206,7 +227,7 @@ public sealed class ReaderDoubleClickSelectionTests(SettingsUiSession session)
             for (var i = 0; i < 50 && !rail.IsVisible; i++) await Task.Delay(20);
             await ReaderTests.Render();
             Assert.True(rail.IsEffectivelyVisible);
-            var tab = Assert.Single(await LocalPageTabStore.UpdateAsync(scope.Paths.Root, file.Id));
+            var tab = Assert.Single(await scope.Field<ReaderDataService>("_readerData").UpdatePageTabsAsync(file.BookId, file.Id));
             Assert.Equal("重点", tab.Title);
             Assert.Equal("English", tab.Quote);
             var rows = scope.Get<StackPanel>("ReaderPageTabRows");

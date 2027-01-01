@@ -137,7 +137,7 @@ public sealed partial class SqliteBookLibraryService
                             await DeletePurgeReaderRowsAsync(
                                 connection,
                                 transaction,
-                                "DELETE FROM ReaderAnnotations WHERE BookId = $bookId;",
+                                "DELETE FROM ReaderAnnotations WHERE BookId = $bookId; DELETE FROM ReaderPageTabs WHERE BookId = $bookId;",
                                 "$bookId",
                                 entry.BookId,
                                 cancellationToken);
@@ -156,7 +156,7 @@ public sealed partial class SqliteBookLibraryService
                         await DeletePurgeReaderRowsAsync(
                             connection,
                             transaction,
-                            "DELETE FROM ReaderAnnotations WHERE BookFileId = $bookFileId;",
+                            "DELETE FROM ReaderAnnotations WHERE BookFileId = $bookFileId; DELETE FROM ReaderPageTabs WHERE BookFileId = $bookFileId;",
                             "$bookFileId",
                             purgedFileId,
                             cancellationToken);
@@ -289,7 +289,7 @@ public sealed partial class SqliteBookLibraryService
                 {
                     var annotations = connection.CreateCommand();
                     annotations.Transaction = transaction;
-                    annotations.CommandText = "DELETE FROM ReaderAnnotations WHERE BookId = $id;";
+                    annotations.CommandText = "DELETE FROM ReaderAnnotations WHERE BookId = $id; DELETE FROM ReaderPageTabs WHERE BookId = $id;";
                     annotations.Parameters.AddWithValue("$id", book.Id.ToString());
                     await annotations.ExecuteNonQueryAsync(cancellationToken);
                 }

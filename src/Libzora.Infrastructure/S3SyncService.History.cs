@@ -234,6 +234,8 @@ public sealed partial class S3SyncService
         result.Files = result.Files.UnionBy(old.Files.Where(f => chosen.Contains(f.BookId)), f => f.Id).ToList();
         // Annotations outlive library membership, even on older snapshots without archived metadata.
         result.Annotations = result.Annotations.UnionBy(old.Annotations.Where(x => selected is null || x.BookId == selected), x => x.Id).ToList();
+        var tabs = (result.PageTabs ?? []).UnionBy((old.PageTabs ?? []).Where(x => selected is null || x.BookId == selected), x => x.Id).ToList();
+        result.PageTabs = tabs.Count == 0 ? null : tabs;
         if (selected is null)
         {
             var archived = result.Annotations.Select(x => x.BookId).ToHashSet();

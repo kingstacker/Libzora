@@ -29,6 +29,11 @@ internal sealed class S3SyncSnapshot : S3SyncExtensibleData
     public List<S3SyncCollection> Collections { get; set; } = [];
     public List<S3SyncCollectionItem> CollectionItems { get; set; } = [];
     public List<S3SyncAnnotation> Annotations { get; set; } = [];
+    // Separate identity space, same merge fields. For a tab Note holds only its title.
+    // Omitting the empty collection preserves legacy checkpoint hashes.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonPropertyOrder(100)]
+    [JsonConverter(typeof(PageTabRowsConverter))]
+    public List<S3SyncAnnotation>? PageTabs { get; set; }
     public List<S3SyncBookReflection> BookReflections { get; set; } = [];
     public List<S3SyncProgress> Progress { get; set; } = [];
     public List<S3SyncBookmark> Bookmarks { get; set; } = [];
@@ -74,6 +79,18 @@ internal sealed class S3SyncSnapshot : S3SyncExtensibleData
     public bool OnlyProgressChanged { get; set; }
     [JsonIgnore]
     public CloudDeltaHead? PublishedDeltaHead { get; set; }
+}
+
+// v7 authenticates the exact preceding JSON. An older reader serializes the
+// unknown array through JsonElement, which escapes the plus in UTC timestamps.
+// Write the same bytes without changing the encoding of existing collections.
+internal sealed class PageTabRowsConverter : JsonConverter<List<S3SyncAnnotation>>
+{
+    public override List<S3SyncAnnotation>? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        JsonSerializer.Deserialize(ref reader, PageTabJsonContext.Default.SyncPageTabs);
+
+    public override void Write(Utf8JsonWriter writer, List<S3SyncAnnotation> value, JsonSerializerOptions options) =>
+        JsonSerializer.SerializeToElement(value, PageTabJsonContext.Default.SyncPageTabs).WriteTo(writer);
 }
 
 internal sealed class S3SyncBook : S3SyncVersionedData

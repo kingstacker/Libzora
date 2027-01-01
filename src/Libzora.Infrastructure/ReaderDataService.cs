@@ -254,6 +254,7 @@ public sealed partial class ReaderDataService
             await EnsureReaderLayoutParagraphIndentColumnAsync(connection, cancellationToken);
             await EnsureReaderLayoutProfileColumnsAsync(connection, cancellationToken);
             await EnsureReaderAnnotationStyleColumnAsync(connection, cancellationToken);
+            await InitializePageTabsAsync(_paths, connection, cancellationToken);
             await EnsureReaderBookmarkPositionColumnsAsync(connection, cancellationToken);
             await EnsureReaderContentPositionColumnsAsync(connection, cancellationToken);
             await EnsureTextExtractionVersionColumnAsync(connection, cancellationToken);

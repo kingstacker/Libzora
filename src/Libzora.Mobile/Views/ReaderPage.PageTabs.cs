@@ -37,7 +37,8 @@ public partial class ReaderPage
         if (!SupportsPageTabs) throw new InvalidOperationException(UiText.Get("操作失败"));
         title = title.Trim();
         color = color.Trim();
-        if (!LocalPageTab.IsValidLabel(title, color))
+        var original = Guid.TryParse(id, out var existingId) ? _pageTabs.Find(t => t.Id == existingId) : null;
+        if (!LocalPageTab.IsValidLabel(title, color, original?.Title))
             throw new InvalidOperationException(UiText.Get("操作失败"));
         if (!string.IsNullOrWhiteSpace(id))
         {
@@ -46,7 +47,11 @@ public partial class ReaderPage
             {
                 var index = tabs.FindIndex(tab => tab.Id == tabId);
                 if (index < 0) throw new InvalidOperationException(UiText.Get("操作失败"));
-                tabs[index] = tabs[index] with { Title = title, Color = color };
+                tabs[index] = tabs[index] with
+                {
+                    Title = title == original?.Title ? tabs[index].Title : title,
+                    Color = color == original?.Color ? tabs[index].Color : color
+                };
             }, _selection);
         }
 
@@ -80,13 +85,15 @@ public partial class ReaderPage
         var fileId = _bookFile!.Id;
         try
         {
-            var tabs = await LocalPageTabStore.UpdateAsync(_modules.Paths.Root, fileId, change);
+            var tabs = await _modules.Reader.Data.UpdatePageTabsAsync(_bookFile.BookId, fileId, change, _lifetime.Token);
             if (_disposed || CurrentBookFileId != fileId) return;
+            if (change is null && _pageTabFileId == fileId && _pageTabs.SequenceEqual(tabs)) return;
             _pageTabs = tabs;
             _pageTabFileId = fileId;
             _nativePageTabs = null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (OperationCanceledException) when (_disposed) { return; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or Microsoft.Data.Sqlite.SqliteException)
         {
             if (_disposed) return;
             throw new InvalidOperationException(UiText.Get("操作失败"), error);

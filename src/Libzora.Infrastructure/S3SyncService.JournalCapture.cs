@@ -115,6 +115,8 @@ public sealed partial class S3SyncService
         delta.CollectionItems = Overlay("BookCollectionItems", baseline.CollectionItems, delta.CollectionItems,
             row => row.CollectionId + "|" + row.BookId);
         delta.Annotations = Overlay("ReaderAnnotations", baseline.Annotations, delta.Annotations, row => row.Id.ToString());
+        var tabs = Overlay("ReaderPageTabs", baseline.PageTabs ?? [], delta.PageTabs ?? [], row => row.Id.ToString());
+        delta.PageTabs = tabs.Count == 0 ? null : tabs;
         delta.BookReflections = Overlay("ReaderBookReflections", baseline.BookReflections, delta.BookReflections, row => row.BookId.ToString());
         delta.Progress = Overlay("ReaderProgress", baseline.Progress, delta.Progress, row => row.BookFileId.ToString());
         delta.Bookmarks = Overlay("ReaderBookmarks", baseline.Bookmarks, delta.Bookmarks, row => row.Id.ToString());

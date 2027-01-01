@@ -134,6 +134,7 @@ public sealed partial class S3SyncService
             (Name: "收藏夹", Type: "collection", Total: previous.Collections.Count),
             (Name: "收藏夹条目", Type: "collection-item", Total: previous.CollectionItems.Count),
             (Name: "批注", Type: "annotation", Total: previous.Annotations.Count),
+            (Name: "页边贴", Type: "page-tab", Total: previous.PageTabs?.Count ?? 0),
             (Name: "读后思考", Type: "reflection", Total: previous.BookReflections.Count),
             (Name: "阅读进度", Type: "progress", Total: previous.Progress.Count),
             (Name: "书签", Type: "bookmark", Total: previous.Bookmarks.Count),

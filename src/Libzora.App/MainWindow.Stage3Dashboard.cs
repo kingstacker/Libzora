@@ -447,7 +447,7 @@ public partial class MainWindow
     private async Task RepairDiagnosticsAsync(
         PlatformDiagnosticRepairKind? requestedKind = null)
     {
-        if (_diagnosticsRepairBusy || _diagnosticsRefreshing) return;
+        if (_diagnosticsRepairBusy || _diagnosticsRefreshing || CalibreSetupBusy) return;
 
         PlatformDiagnosticRepairKind[] repairKinds;
         if (requestedKind is { } requested)
@@ -471,23 +471,25 @@ public partial class MainWindow
             return;
         }
 
-        if (NetworkEnabledCheck.IsChecked == false)
+        if (NetworkEnabledCheck.IsChecked != true)
         {
             SetLocalizedStatusText(DiagnosticsStatusText, () => T("请先开启“允许网络功能”。"));
             return;
         }
 
-        var repairNames = repairKinds
-            .Select(GetDiagnosticRepairName)
-            .ToArray();
-        var message = T(
-            "将尝试自动安装 {0}。安装程序可能请求系统权限，是否继续？",
-            string.Join("、", repairNames));
+        var includesCalibre = repairKinds.Contains(PlatformDiagnosticRepairKind.InstallCalibre);
+        var message = includesCalibre
+            ? T("将优先使用本机的 Calibre。若未找到，将联网下载并安装转换器。KFX Input 从本机安装。")
+            : T("将尝试自动安装 {0}。安装程序可能请求系统权限，是否继续？",
+                string.Join("、", repairKinds.Select(GetDiagnosticRepairName)));
+        if (includesCalibre && repairKinds.Contains(PlatformDiagnosticRepairKind.InstallTts))
+            message += " " + T("同时安装听书组件。");
         if (!await ConfirmAsync(
                 T("一键修复"),
                 message,
-                T("继续安装"),
-                _lifetimeCancellation.Token))
+                includesCalibre ? T("下载/安装 Calibre") : T("继续安装"),
+                _lifetimeCancellation.Token,
+                allowDiagnosticAutoConfirm: !includesCalibre))
         {
             return;
         }
@@ -511,8 +513,8 @@ public partial class MainWindow
                 switch (repairKind)
                 {
                     case PlatformDiagnosticRepairKind.InstallCalibre:
-                        await RunCalibreSetupAsync(
-                            installPlugin: false,
+                        var completed = await RunCalibreSetupAsync(
+                            downloadRequested: true,
                             value =>
                             {
                                 var progressMessage = value.Message;
@@ -521,6 +523,12 @@ public partial class MainWindow
                                     UiText.Localize(progressMessage)
                                     + (progressPercentage is { } percentage ? $" {percentage:0}%" : string.Empty));
                             });
+                        if (!completed)
+                        {
+                            var status = CalibreSetupStatusText.Text ?? string.Empty;
+                            SetLocalizedStatusText(DiagnosticsStatusText, () => status);
+                            return;
+                        }
                         break;
                     case PlatformDiagnosticRepairKind.InstallTts:
                         await RunTtsDiagnosticRepairAsync();
@@ -600,7 +608,7 @@ public partial class MainWindow
     private static string GetDiagnosticRepairName(
         PlatformDiagnosticRepairKind repairKind) => repairKind switch
     {
-        PlatformDiagnosticRepairKind.InstallCalibre => T("下载/安装 Calibre"),
+        PlatformDiagnosticRepairKind.InstallCalibre => "Calibre",
         PlatformDiagnosticRepairKind.InstallTts => T("安装 TTS"),
         _ => T("修复")
     };

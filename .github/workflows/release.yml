@@ -152,7 +152,17 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Libzora-${{ steps.version.outputs.version }}-linux
-          path: artifacts/linux/*
+          path: |
+            artifacts/linux/*.deb
+            artifacts/linux/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Keep optional converters separate from desktop downloads
+        uses: actions/upload-artifact@v7
+        with:
+          name: Calibre-${{ steps.version.outputs.version }}-linux
+          path: artifacts/linux/components/*
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
@@ -289,6 +299,9 @@ jobs:
             --install-to "$work/Libzora.app" --no-launch --no-eject
           hdiutil detach "$mountpoint" >/dev/null
           trap - EXIT
+          python3 -I scripts/split-calibre-components.py --rid '${{ matrix.rid }}' \
+            --version "${RELEASE_TAG#v}" --output-root artifacts/macos \
+            --verify-manifest "$work/Libzora.app/Contents/Resources/CalibreConverter/manifest.json"
           info="$work/Libzora.app/Contents/Info.plist"
           plutil -lint "$info"
           test "$(plutil -extract LibzoraAccountDeployment raw "$info")" = "$EXPECTED_CHANNEL"
@@ -327,6 +340,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Keep optional converters separate from desktop downloads
+        uses: actions/upload-artifact@v7
+        with:
+          name: Calibre-${{ steps.version.outputs.version }}-${{ matrix.rid }}
+          path: artifacts/macos/components/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
   review:
     needs: [prepare, windows, linux, macos]
@@ -349,17 +370,24 @@ jobs:
           pattern: Libzora-*
           path: artifacts
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Calibre-*
+          path: obj/release-components
+          merge-multiple: true
       - name: Review exact desktop assets
         id: inventory
         run: |
           set -euo pipefail
           python3 -I scripts/release-preflight.py --deployment "$DEPLOYMENT" --ref "$GITHUB_REF" \
             --version "${RELEASE_TAG#v}" --packages artifacts > "$RUNNER_TEMP/checksums"
-          echo "digest=$(sha256sum < "$RUNNER_TEMP/checksums" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          python3 -I scripts/release-preflight.py --deployment "$DEPLOYMENT" --ref "$GITHUB_REF" \
+            --version "${RELEASE_TAG#v}" --components obj/release-components > "$RUNNER_TEMP/components.sha256"
+          echo "digest=$(cat "$RUNNER_TEMP/checksums" "$RUNNER_TEMP/components.sha256" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           {
             echo "### $RELEASE_TAG @ $GITHUB_SHA"
             echo '```'
-            cat "$RUNNER_TEMP/checksums"
+            cat "$RUNNER_TEMP/checksums" "$RUNNER_TEMP/components.sha256"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       # The 45-minute review window starts after notarization, not at dispatch.
@@ -398,6 +426,11 @@ jobs:
           pattern: Libzora-*
           path: artifacts
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Calibre-*
+          path: obj/release-components
+          merge-multiple: true
       - name: Recheck reviewed inventory
         env:
           REVIEWED_DIGEST: ${{ needs.review.outputs.digest }}
@@ -405,8 +438,11 @@ jobs:
           set -euo pipefail
           python3 -I scripts/release-preflight.py --deployment "$DEPLOYMENT" --ref "$GITHUB_REF" \
             --version "${RELEASE_TAG#v}" --packages artifacts > "$RUNNER_TEMP/checksums"
-          test "$(sha256sum < "$RUNNER_TEMP/checksums" | cut -d' ' -f1)" = "$REVIEWED_DIGEST"
+          python3 -I scripts/release-preflight.py --deployment "$DEPLOYMENT" --ref "$GITHUB_REF" \
+            --version "${RELEASE_TAG#v}" --components obj/release-components > "$RUNNER_TEMP/components.sha256"
+          test "$(cat "$RUNNER_TEMP/checksums" "$RUNNER_TEMP/components.sha256" | sha256sum | cut -d' ' -f1)" = "$REVIEWED_DIGEST"
           mv "$RUNNER_TEMP/checksums" artifacts/SHA256SUMS.txt
+          mv "$RUNNER_TEMP/components.sha256" obj/release-components/CALIBRE-SHA256SUMS.txt
       - name: Generate detailed changelog
         if: inputs.deployment != 'beta'
         shell: bash
@@ -499,7 +535,7 @@ jobs:
           else
             args=(--notes-file "$RUNNER_TEMP/libzora-release-notes.md")
           fi
-          gh release create "$RELEASE_TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+          gh release create "$RELEASE_TAG" artifacts/* obj/release-components/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Libzora $RELEASE_TAG" "${args[@]}"
       - name: Mirror published desktop packages
         id: downloads
@@ -512,7 +548,7 @@ jobs:
           DOWNLOAD_R2_BUCKET_SHA256: ${{ vars.DOWNLOAD_R2_BUCKET_SHA256 }}
           AWS_ACCESS_KEY_ID: ${{ secrets.DOWNLOAD_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.DOWNLOAD_R2_SECRET_ACCESS_KEY }}
-        run: python3 -I scripts/download-mirror.py publish --tag "$RELEASE_TAG" --packages artifacts --prune
+        run: python3 -I scripts/download-mirror.py publish --tag "$RELEASE_TAG" --packages artifacts --components obj/release-components --prune
       - name: Report mirror failure separately from publication
         if: always() && steps.downloads.outcome == 'failure'
         run: |

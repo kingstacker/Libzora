@@ -79,3 +79,11 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.retention }}
           compression-level: 0
+      - name: Keep optional converters separate from desktop downloads
+        uses: actions/upload-artifact@v7
+        with:
+          name: Calibre-${{ inputs.version }}-win-x64
+          path: ${{ env.RELEASE_DIR }}/components/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention }}
+          compression-level: 0

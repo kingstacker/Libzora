@@ -270,7 +270,7 @@
     <x:String x:Key="Ui.Auto.6A85554C141A6383">SMTP server</x:String>
     <x:String x:Key="Ui.Auto.CB6DE497BBC98EBB">SMTP username</x:String>
     <x:String x:Key="Ui.Auto.05F75734785394FA">USB drive</x:String>
-    <x:String x:Key="Ui.Auto.68DBD3556A19C150">The converter is included with the app; no separate download is needed. Leave the path empty to use it automatically, or choose an installed ebook-convert.</x:String>
+    <x:String x:Key="Ui.Auto.68DBD3556A19C150">Download the Calibre converter when needed or select an existing ebook-convert. Libzora reuses detected converters. The included KFX Input plugin installs offline.</x:String>
     <x:String x:Key="Ui.Auto.6160F42DABA0438E">ebook-convert path</x:String>
     <x:String x:Key="Ui.Auto.9DD9F8A0E4DE0220">Package book files, covers, library data, and reading records into a .libzora backup with one click. Importing a backup replaces the current library; its contents are verified first.</x:String>
     <x:String x:Key="Ui.Auto.393F2A5120AC2098">Previous chapter</x:String>
@@ -278,7 +278,7 @@
     <x:String x:Key="Ui.Auto.9443994BC3B186C5">Next chapter</x:String>
     <x:String x:Key="Ui.Auto.8A8542F6964852DC">Next page</x:String>
     <x:String x:Key="Ui.Auto.4673A23061656125">Download</x:String>
-    <x:String x:Key="Ui.Auto.53E06E722B8528B0">Prepare converter</x:String>
+    <x:String x:Key="Ui.Auto.53E06E722B8528B0">Download and install converter</x:String>
     <x:String x:Key="Ui.Auto.C1C79B63F418FD14">Download complete</x:String>
     <x:String x:Key="Ui.Auto.A050FE75C024404B">Download and update cover</x:String>
     <x:String x:Key="Ui.Auto.61CD63ABFA7D1DAD">Personal bookshelf</x:String>
@@ -528,7 +528,7 @@
     <x:String x:Key="Ui.TxtImport.Cancel">Cancel import</x:String>
     <x:String x:Key="Ui.Auto.A76D4E4052F3FA6F">Import book files or folders</x:String>
     <x:String x:Key="Ui.Auto.F1675F4522D5A149">Import to device</x:String>
-    <x:String x:Key="Ui.Auto.8B0CC19DB0791E72">Automatically generate EPUB and AZW3 files for missing formats after import</x:String>
+    <x:String x:Key="Ui.Auto.8B0CC19DB0791E72">Use a local converter to generate missing EPUB and AZW3 files after import. The converter is never downloaded automatically.</x:String>
     <x:String x:Key="Ui.Auto.55A2226420BCBF78">Generate EPUB and AZW3 on import</x:String>
     <x:String x:Key="Ui.Auto.EC217804074AC0BD">Import backup</x:String>
     <x:String x:Key="Ui.Auto.50751AA95894C7DB">Import fonts</x:String>
@@ -1869,7 +1869,7 @@ Book excerpts:
     <x:String x:Key="Ui.Auto.A43615418478EEAC">Device connection &amp; library comparison</x:String>
     <x:String x:Key="Ui.Auto.709BDE6F962E3F2A">Preferences save automatically. Expand a service to edit its configuration</x:String>
     <x:String x:Key="Ui.Auto.39F073ED740B19B8">Calibre conversion</x:String>
-    <x:String x:Key="Ui.Auto.76B87E0C608BEE4A">Converter location and KFX plugin</x:String>
+    <x:String x:Key="Ui.Auto.76B87E0C608BEE4A">Download the converter on demand or choose an existing ebook-convert</x:String>
     <x:String x:Key="Ui.Auto.CB3794787648BF83">Local fonts &amp; dictionaries</x:String>
     <x:String x:Key="Ui.Auto.ECFAB6DAC176937A">Import and manage fonts and dictionaries, and test lookups</x:String>
     <x:String x:Key="Ui.Auto.4E8CAA39D9545027">AI service configuration</x:String>
@@ -2255,9 +2255,9 @@ Book excerpts:
     <x:String x:Key="Ui.Library.DeleteAnnotationsWhenDeletingBook">Automatically delete a book’s annotations when deleting the book</x:String>
     <x:String x:Key="Ui.Library.DeleteAnnotationsWhenDeletingBookHelp">Off by default. When off, keep annotations and sync them across devices. When on, delete the annotations with the book and sync that deletion.</x:String>
     <x:String x:Key="Ui.Library.CollectionsMutuallyExclusiveHelp">When enabled, each book can belong to only one collection</x:String>
-    <x:String x:Key="Ui.Onboarding.CalibrePrompt">Automatically install Calibre and the KFX Input plugin</x:String>
-    <x:String x:Key="Ui.Onboarding.CalibreHelp">Used for ebook conversion; existing components are skipped. System permission may be required during installation</x:String>
-    <x:String x:Key="Ui.Onboarding.CalibreYes">Yes, install automatically</x:String>
+    <x:String x:Key="Ui.Onboarding.CalibrePrompt">Download Calibre converter (optional)</x:String>
+    <x:String x:Key="Ui.Onboarding.CalibreHelp">You can skip this and download it later in Settings. Existing Calibre installations are reused. KFX Input is included.</x:String>
+    <x:String x:Key="Ui.Onboarding.CalibreYes">Yes, download the converter</x:String>
     <x:String x:Key="Ui.Onboarding.CalibreNo">No, not now</x:String>
     <x:String x:Key="Ui.Onboarding.CalibreSkipped">Skipped; you can install them later in Settings</x:String>
     <x:String x:Key="Ui.Onboarding.CalibreDone">Calibre and KFX Input are installed and verified</x:String>
@@ -4306,4 +4306,24 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.3B6D414AFB834CB7">Cloud cleanup is in progress. Try requesting deletion again later.</x:String>
     <x:String x:Key="Ui.Auto.8FC3AE3656D1EF47">Your deletion request was not approved. Your account was not deleted. Sign in again to check its status.</x:String>
     <x:String x:Key="Ui.Auto.D01A1E965FFAE67B">Deletion is not complete. Further review is needed. Check again on this device without submitting another request.</x:String>
+    <x:String x:Key="Ui.Auto.3FC7C8F4466AD6DB">Calibre converter was not found. Install it in Settings or specify the path to ebook-convert, then try again.</x:String>
+    <x:String x:Key="Ui.Auto.472723F8A21244D9">Downloading the Calibre converter…</x:String>
+    <x:String x:Key="Ui.Auto.F4BF8DD190F67F8C">Verifying the Calibre converter…</x:String>
+    <x:String x:Key="Ui.Auto.8945E358B57B1C6E">Extracting the Calibre converter…</x:String>
+    <x:String x:Key="Ui.Auto.C8C97715634B3A56">The Calibre converter is ready.</x:String>
+    <x:String x:Key="Ui.Auto.7EC3A368209E4017">The Calibre converter manifest is invalid. Reinstall Libzora.</x:String>
+    <x:String x:Key="Ui.Auto.2F497A23AF70CB72">Could not download the Calibre converter. Check your network and proxy settings and try again.</x:String>
+    <x:String x:Key="Ui.Auto.091E61F0462413D4">Calibre converter verification failed. Try again.</x:String>
+    <x:String x:Key="Ui.Auto.90AB22F95D1DE8A1">Could not verify the Calibre converter signature. {0}</x:String>
+    <x:String x:Key="Ui.Auto.F5BBA26FAA72A211">Enable “Allow network features” to download, or select a local ebook-convert.</x:String>
+    <x:String x:Key="Ui.Auto.6CE450CD42CD0EC6">The converter is ready. Try installing KFX Input again. {0}</x:String>
+    <x:String x:Key="Ui.Auto.02E90EAA74EBE9AB">Installation canceled. You can try again at any time.</x:String>
+    <x:String x:Key="Ui.Auto.156C21AE0D393180">Installation failed. You can try again. {0}</x:String>
+    <x:String x:Key="Ui.Auto.CDD2C93C9821D8A9">Canceled. Select Next to skip, or check the box again to retry.</x:String>
+    <x:String x:Key="Ui.Auto.CFB53C647FF12E3C">Libzora will use an existing Calibre installation if available. Otherwise, it will download and install the converter. KFX Input installs offline.</x:String>
+    <x:String x:Key="Ui.Auto.CE7F9812986632CF">Read-aloud components will also be installed.</x:String>
+    <x:String x:Key="Ui.Auto.96F56F149F176E79">Installing KFX Input…</x:String>
+    <x:String x:Key="Ui.Auto.F99D3D4677EAEAE3">KFX Input is installed.</x:String>
+    <x:String x:Key="Ui.Auto.D87FE0B13401E421">The KFX Input plugin is missing. Reinstall Libzora.</x:String>
+    <x:String x:Key="Ui.Auto.AC52A26A5BD358B7">KFX Input was installed, but Calibre did not recognize it.</x:String>
 </ResourceDictionary>

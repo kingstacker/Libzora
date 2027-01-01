@@ -213,27 +213,69 @@ public partial class MainWindow
     }
 
     private async void InstallCalibreButton_Click(object? sender, RoutedEventArgs e) =>
-        await RunCalibreSetupAsync(installPlugin: false);
+        await RunCalibreSetupAsync(downloadRequested: true);
 
     private async void InstallKfxInputButton_Click(object? sender, RoutedEventArgs e) =>
-        await RunCalibreSetupAsync(installPlugin: true);
+        await RunCalibreSetupAsync(downloadRequested: false);
 
-    private async Task RunCalibreSetupAsync(
-        bool installPlugin,
+    private void CancelCalibreSetupButton_Click(object? sender, RoutedEventArgs e) =>
+        CancelQuietly(_calibreSetupCancellation);
+
+    // The welcome page is interactive before the settings controls are populated.
+    private Task<string> ResolveCalibreForSetupAsync(
+        CalibreSetupService setup,
+        bool downloadRequested,
+        IProgress<CalibreSetupProgress> progress,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var configuredPath = _appSettingsAutoSaveConfigured ? CalibrePathBox.Text : _appSettings.CalibrePath;
+        var networkEnabled = _appSettingsAutoSaveConfigured ? NetworkEnabledCheck.IsChecked == true : _appSettings.NetworkEnabled;
+        return ResolveCalibreAsync(setup.LocateCalibre(configuredPath), downloadRequested, networkEnabled, DownloadAsync);
+
+        async Task<string> DownloadAsync()
+        {
+            var proxy = _appSettingsAutoSaveConfigured ? NetworkProxyBox.Text : _appSettings.Translation.GoogleProxyAddress;
+            using var downloader = new CalibreSetupService(proxyAddress: proxy);
+            _calibreDownloading = true;
+            try
+            {
+                return (await downloader.InstallCalibreAsync(progress, token, allowDownload: true)).ExecutablePath;
+            }
+            finally { _calibreDownloading = false; }
+        }
+    }
+
+    internal static async Task<string> ResolveCalibreAsync(
+        string? existingPath, bool downloadRequested, bool networkEnabled, Func<Task<string>> download)
+    {
+        if (!string.IsNullOrWhiteSpace(existingPath)) return existingPath;
+        if (!downloadRequested)
+            throw new InvalidOperationException(T("未找到 Calibre 转换器。请在设置中安装转换器或指定 ebook-convert 路径后重试。"));
+        if (!networkEnabled)
+            throw new InvalidOperationException(T("下载前请开启“允许网络功能”，也可直接指定本机的 ebook-convert。"));
+        return await download();
+    }
+
+    private async Task<bool> RunCalibreSetupAsync(
+        bool downloadRequested,
         Action<CalibreSetupProgress>? progressSink = null)
     {
-        if (_calibreSetupBusy) return;
-        // Converter and KFX Input are supplied locally with the application.
-        // Preparing them never requires the network permission.
-        _calibreSetupBusy = true;
-        InstallCalibreButton.IsEnabled = false;
-        InstallKfxInputButton.IsEnabled = false;
+        if (CalibreSetupBusy) return false;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+        _calibreSetupCancellation = cancellation;
+        var token = cancellation.Token;
+        CalibrePathBox.IsEnabled = BrowseCalibreButton.IsEnabled = false;
+        UpdateCalibreDetectionStatus();
+        CancelDiagnosticCalibreButton.IsVisible = progressSink is not null;
         CalibreSetupProgressBar.IsVisible = true;
         CalibreSetupProgressBar.IsIndeterminate = true;
         CalibreSetupProgressBar.Value = 0;
         CalibreSetupPercentageText.Text = "—";
+        CalibreSetupStatusText.Text = T("正在检查 Calibre 和 KFX Input");
         var progress = new Progress<CalibreSetupProgress>(value =>
         {
+            if (_calibreSetupCancellation != cancellation || token.IsCancellationRequested) return;
             CalibreSetupStatusText.Text = UiText.Localize(value.Message);
             CalibreSetupProgressBar.IsIndeterminate = value.Percentage is null;
             if (value.Percentage is { } percentage) CalibreSetupProgressBar.Value = percentage;
@@ -242,66 +284,48 @@ public partial class MainWindow
             progressSink?.Invoke(value);
         });
 
-        var setupFailed = false;
         try
         {
-            using var setup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
-            if (installPlugin)
+            using var setup = new CalibreSetupService();
+            var executable = await ResolveCalibreForSetupAsync(setup, downloadRequested, progress, token);
+            token.ThrowIfCancellationRequested();
+            CalibrePathBox.Text = executable;
+            // Keep a working converter even if the optional local plugin fails.
+            if (!await SaveAppSettingsCoreAsync())
+                throw new InvalidOperationException(SettingsStatusText.Text);
+            try
             {
-                var executable = await setup.InstallKfxInputAsync(
-                    CalibrePathBox.Text,
-                    progress,
-                    _lifetimeCancellation.Token);
-                CalibrePathBox.Text = executable;
-                CalibreSetupStatusText.Text = T("KFX Input 已安装，可以转换无 DRM 的 KFX 文件。");
+                if (!downloadRequested || !await setup.IsKfxInputInstalledAsync(executable, token))
+                    await setup.InstallKfxInputAsync(executable, progress, token);
+                token.ThrowIfCancellationRequested();
+                CalibreSetupStatusText.Text = T("Calibre 转换器已就绪。") + " "
+                    + T("KFX Input 已安装，可以转换无 DRM 的 KFX 文件。");
             }
-            else
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                var result = await setup.InstallCalibreAsync(progress, _lifetimeCancellation.Token);
-                CalibrePathBox.Text = result.ExecutablePath;
-                CalibreSetupStatusText.Text = UiText.Localize(result.Message);
-                // KFX conversion depends on the Input plugin, so a fresh
-                // Calibre install includes it instead of leaving a second
-                // manual step. A plugin failure keeps the Calibre result.
-                try
-                {
-                    await setup.InstallKfxInputAsync(
-                        result.ExecutablePath,
-                        progress,
-                        _lifetimeCancellation.Token);
-                    CalibreSetupStatusText.Text =
-                        UiText.Localize(result.Message) + " · "
-                        + T("KFX Input 已安装，可以转换无 DRM 的 KFX 文件。");
-                }
-                catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception pluginException)
-                {
-                    CalibreSetupStatusText.Text =
-                        UiText.Localize(result.Message) + " · "
-                        + UiText.Localize(pluginException.Message);
-                }
+                CalibreSetupStatusText.Text = T("转换器可用。请重试安装 KFX Input。{0}", UiText.Localize(exception.Message));
+                return false;
             }
-            await SaveAppSettingsCoreAsync();
+            return true;
         }
-        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            CalibreSetupStatusText.Text = T("安装已取消。");
+            CalibreSetupStatusText.Text = T("安装已取消，可随时重试。");
         }
         catch (Exception exception)
         {
-            setupFailed = true;
-            CalibreSetupStatusText.Text = T("安装失败：{0}", UiText.Localize(exception.Message));
+            CalibreSetupStatusText.Text = T("安装失败，可重试。{0}", UiText.Localize(exception.Message));
         }
         finally
         {
-            _calibreSetupBusy = false;
+            _calibreSetupCancellation = null;
+            CalibrePathBox.IsEnabled = BrowseCalibreButton.IsEnabled = true;
+            CancelDiagnosticCalibreButton.IsVisible = false;
             CalibreSetupProgressBar.IsVisible = false;
             CalibreSetupProgressBar.IsIndeterminate = false;
-            UpdateCalibreDetectionStatus(updateKfxStatusText: !setupFailed);
+            UpdateCalibreDetectionStatus(updateKfxStatusText: false);
         }
+        return false;
     }
 
     private void OpenDataDirectoryButton_Click(object? sender, RoutedEventArgs e)

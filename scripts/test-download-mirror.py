@@ -85,6 +85,54 @@ class MirrorTests(unittest.TestCase):
         m.refresh(self.root, 'stable', github_only=True)
         self.assertNotIn(m.DIRECT, target.read_text())
 
+    def converter_files(self):
+        folder = self.root / 'components'
+        folder.mkdir()
+        files = {}
+        for rid in ('win-x64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64'):
+            ext = 'zip' if rid == 'win-x64' else 'tar.xz'
+            files[f'calibre-converter-9.21.0-{rid}.{ext}'] = ('final-' + rid).encode()
+            files[f'calibre-source-9.21.0-{rid}.zip'] = ('source-' + rid).encode()
+        files['CALIBRE-SHA256SUMS.txt'] = ''.join(
+            f'{hashlib.sha256(content).hexdigest()}  {name}\n' for name, content in files.items()).encode()
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+            self.release['assets'].append(dict(name=name, size=len(data), state='uploaded',
+                                                digest='sha256:' + hashlib.sha256(data).hexdigest()))
+        self.store.call.side_effect = lambda op, option, key: {
+            'Contents': [{'Key': key}] if key in self.remote else []}
+        return folder
+
+    def test_mirrors_final_converters_only_and_reuses_immutable_objects(self):
+        folder = self.converter_files()
+        (folder / 'calibre-pretrimmed-9.21.0-osx-x64.tar.xz').write_bytes(b'not a release')
+        keys = {f'calibre/9.21.0/{hashlib.sha256(p.read_bytes()).hexdigest()}/{p.name}': p.read_bytes()
+                for p in folder.glob('calibre-converter-*')}
+        first = next(iter(keys))
+        self.remote[first] = keys[first]
+        m.publish(self.store, self.root, self.tag, folder)
+        self.assertEqual(9 + 4, self.store.put.call_count)
+        self.assertEqual(keys, {k: v for k, v in self.remote.items() if k.startswith('calibre/')})
+        m.publish(self.store, self.root, self.tag, folder)
+        self.assertEqual(9 + 4, self.store.put.call_count)
+        self.remote[first] = b'corrupt'
+        with self.assertRaises(ValueError):
+            m.publish_converters(self.store, folder, self.release, self.tag)
+        self.assertEqual(9 + 4, self.store.put.call_count)
+
+    def test_incomplete_or_modified_converter_set_refused_before_component_upload(self):
+        folder = self.converter_files()
+        source = next(folder.glob('calibre-source-*'))
+        original = source.read_bytes()
+        source.write_bytes(b'unreviewed')
+        with self.assertRaises(ValueError):
+            m.publish_converters(self.store, folder, self.release, self.tag)
+        source.write_bytes(original)
+        self.release['assets'].pop()  # No published component checksums.
+        with self.assertRaises(ValueError):
+            m.publish_converters(self.store, folder, self.release, self.tag)
+        self.store.put.assert_not_called()
+
     def test_no_upload_of_modified_packages_or_incomplete_releases(self):
         name = next(iter(self.files))
         (self.root / name).write_bytes(b'changed')

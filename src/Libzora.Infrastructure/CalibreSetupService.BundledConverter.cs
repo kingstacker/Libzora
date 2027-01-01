@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Libzora.Core;
 
 namespace Libzora.Infrastructure;
 
@@ -8,46 +9,58 @@ public sealed partial class CalibreSetupService
 {
     internal static string? FindBundledConverterDirectory(string applicationDirectory)
     {
-        // macOS puts compressed data in Resources, never in the signed code tree.
-        var candidates = new[]
-        {
-            Path.Combine(applicationDirectory, "CalibreConverter"),
-            Path.Combine(applicationDirectory, "..", "Resources", "CalibreConverter"),
-            Path.Combine(applicationDirectory, "..", "..", "Resources", "CalibreConverter")
-        };
-        return candidates.Select(Path.GetFullPath)
-            .FirstOrDefault(path => File.Exists(Path.Combine(path, "manifest.json")));
+        // The only parent-directory layout is Contents/MacOS[/<arch>] in
+        // a macOS app. Never search unrelated directories above a portable app.
+        var app = new DirectoryInfo(applicationDirectory);
+        var mac = app.Name == "MacOS" ? app : app.Parent;
+        var directory = mac is { Name: "MacOS", Parent.Name: "Contents" }
+            ? Path.Combine(mac.Parent.FullName, "Resources", "CalibreConverter")
+            : Path.Combine(app.FullName, "CalibreConverter");
+        return File.Exists(Path.Combine(directory, "manifest.json")) ? directory : null;
     }
 
-    internal static CalibreMirrorFile ReadBundledConverterFile(
+    private static CalibreMirrorManifest ReadBundledManifest(string directory)
+    {
+        var path = Path.Combine(directory, "manifest.json");
+        if (new DirectoryInfo(directory).LinkTarget is not null || new FileInfo(path).LinkTarget is not null)
+            throw new InvalidDataException(InvalidManifestMessage);
+        using var input = File.OpenRead(path);
+        if (input.Length is <= 0 or > 64 * 1024) throw new InvalidDataException(InvalidManifestMessage);
+        try
+        {
+            return JsonSerializer.Deserialize<CalibreMirrorManifest>(input)
+                ?? throw new InvalidDataException(InvalidManifestMessage);
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException(InvalidManifestMessage, exception);
+        }
+    }
+
+    private static (CalibreMirrorFile File, string Version, string? ReleaseTag) ReadBundledConverterFile(
         string bundleDirectory, DesktopOperatingSystem operatingSystem, Architecture architecture)
     {
         var target = GetTrimmedConverterTarget(operatingSystem, architecture)
             ?? throw new PlatformNotSupportedException("当前架构没有随包转换器。");
-        var manifest = JsonSerializer.Deserialize<CalibreMirrorManifest>(
-            File.ReadAllText(Path.Combine(bundleDirectory, "manifest.json")));
-        var file = manifest?.SelectFile(target)
-            ?? throw new InvalidDataException("安装包缺少当前架构的精简转换器。");
-        if (file.Size is <= 0 or > MaximumTrimmedConverterDownloadBytes
-            || string.IsNullOrWhiteSpace(file.Name) || Path.GetFileName(file.Name) != file.Name
-            || file.Name.Contains('\\') || file.Name.Contains('/')
+        var manifest = ReadBundledManifest(bundleDirectory);
+        var file = manifest.SelectFile(target);
+        if (file is null || file.Size is <= 0 or > MaximumTrimmedConverterDownloadBytes
             || file.Sha256 is not { Length: 64 } || !file.Sha256.All(Uri.IsHexDigit))
-            throw new InvalidDataException("随包转换器清单无效。");
-        return file;
+            throw new InvalidDataException(InvalidManifestMessage);
+        return (file, manifest.Version!, manifest.ReleaseTag);
     }
 
     internal static string? LocateBundledKfxInputPackage(string applicationDirectory)
     {
         var directory = FindBundledConverterDirectory(applicationDirectory);
         if (directory is null) return null;
-        var manifest = JsonSerializer.Deserialize<CalibreMirrorManifest>(
-            File.ReadAllText(Path.Combine(directory, "manifest.json")));
-        var file = manifest?.SelectFile(CalibreMirrorTarget.KfxInputPlugin);
-        if (file?.Name is not { } name || Path.GetFileName(name) != name || name.Contains('\\')
+        var file = ReadBundledManifest(directory).SelectFile(CalibreMirrorTarget.KfxInputPlugin);
+        if (file?.Name is not { } name
             || file.Size is <= 0 or > MaximumPluginDownloadBytes || file.Sha256 is not { Length: 64 }
             || !file.Sha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("随包 KFX Input 清单无效。");
         var path = Path.Combine(directory, name);
+        if (new FileInfo(path).LinkTarget is not null) throw new InvalidDataException(InvalidManifestMessage);
         using var stream = File.OpenRead(path);
         if (stream.Length != file.Size || !Convert.ToHexString(SHA256.HashData(stream))
                 .Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -59,6 +72,11 @@ public sealed partial class CalibreSetupService
     private static string BundledInstallDirectory(string managedRoot, CalibreMirrorFile file) =>
         Path.Combine(managedRoot, file.Sha256!.ToLowerInvariant());
 
+    private static string InstalledExecutable(string root, DesktopOperatingSystem operatingSystem) =>
+        operatingSystem == DesktopOperatingSystem.MacOS
+            ? Path.Combine(root, "calibre-converter.app", "Contents", "MacOS", "ebook-convert")
+            : Path.Combine(root, CalibreExecutableLocator.ToolName("ebook-convert", operatingSystem));
+
     internal static string? LocateInstalledBundledConverter(
         string applicationDirectory, string? localApplicationData,
         DesktopOperatingSystem operatingSystem, Architecture architecture)
@@ -68,54 +86,73 @@ public sealed partial class CalibreSetupService
         if (bundleDirectory is null || managedRoot is null) return null;
         try
         {
-            var file = ReadBundledConverterFile(bundleDirectory, operatingSystem, architecture);
-            var root = BundledInstallDirectory(managedRoot, file);
-            var executable = operatingSystem == DesktopOperatingSystem.MacOS
-                ? Path.Combine(root, "calibre-converter.app", "Contents", "MacOS", "ebook-convert")
-                : Path.Combine(root, CalibreExecutableLocator.ToolName("ebook-convert", operatingSystem));
+            var (file, _, _) = ReadBundledConverterFile(bundleDirectory, operatingSystem, architecture);
+            var executable = InstalledExecutable(BundledInstallDirectory(managedRoot, file), operatingSystem);
             return File.Exists(executable) ? executable : null;
         }
-        catch (Exception exception) when (exception is IOException or JsonException or InvalidDataException
-            or PlatformNotSupportedException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or InvalidDataException or PlatformNotSupportedException)
         {
             return null;
         }
     }
 
+    private static async Task VerifyConverterArchiveAsync(
+        string path, CalibreMirrorFile file, IProgress<CalibreSetupProgress>? progress, CancellationToken token)
+    {
+        progress?.Report(new CalibreSetupProgress(UiText.Get("正在验证 Calibre 转换器…")));
+        if (new FileInfo(path).LinkTarget is not null) throw new InvalidDataException(InvalidManifestMessage);
+        await using var stream = File.OpenRead(path);
+        if (stream.Length != file.Size) throw new InvalidDataException(VerificationFailedMessage);
+        var hash = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
+        if (!Convert.ToHexString(hash).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(VerificationFailedMessage);
+    }
+
     internal async Task<CalibreSetupResult> InstallBundledConverterAsync(
         string bundleDirectory, string managedRoot, DesktopOperatingSystem operatingSystem,
         Architecture architecture, bool verifyMacOsSignature,
-        IProgress<CalibreSetupProgress>? progress, CancellationToken cancellationToken)
+        IProgress<CalibreSetupProgress>? progress, CancellationToken cancellationToken, bool allowDownload = false)
     {
-        var file = ReadBundledConverterFile(bundleDirectory, operatingSystem, architecture);
-        var archivePath = Path.Combine(bundleDirectory, file.Name!);
-        progress?.Report(new CalibreSetupProgress("正在验证随包转换器…"));
-        await using (var stream = File.OpenRead(archivePath))
-        {
-            if (stream.Length != file.Size)
-                throw new InvalidDataException("随包转换器大小校验失败。");
-            var hash = await SHA256.HashDataAsync(stream, cancellationToken);
-            if (!Convert.ToHexString(hash).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("随包转换器 SHA256 校验失败。");
-        }
-
-        Directory.CreateDirectory(managedRoot);
-        // A hash-specific immutable installation survives app upgrades and does
-        // not replace a converter that another app/MCP process is still using.
+        cancellationToken.ThrowIfCancellationRequested();
+        var (file, version, releaseTag) = ReadBundledConverterFile(bundleDirectory, operatingSystem, architecture);
         var destination = BundledInstallDirectory(managedRoot, file);
-        var executable = operatingSystem == DesktopOperatingSystem.MacOS
-            ? Path.Combine(destination, "calibre-converter.app", "Contents", "MacOS", "ebook-convert")
-            : Path.Combine(destination, CalibreExecutableLocator.ToolName("ebook-convert", operatingSystem));
-        await using var lease = await AcquireBundleInstallLeaseAsync(managedRoot, cancellationToken);
-        if (File.Exists(executable))
-            return new CalibreSetupResult(executable, "随包转换器已就绪。");
+        var executable = InstalledExecutable(destination, operatingSystem);
+        var result = new CalibreSetupResult(executable, UiText.Get("Calibre 转换器已就绪。"));
+        if (File.Exists(executable)) return result;
+
+        var archivePath = Path.Combine(bundleDirectory, file.Name!);
+        Uri? download = null;
+        // An in-place upgrade may leave a previous installer's archive beside a
+        // slim manifest. Only legacy bundles actually ship an offline archive.
+        if (releaseTag is null && File.Exists(archivePath))
+            await VerifyConverterArchiveAsync(archivePath, file, progress, cancellationToken).ConfigureAwait(false);
+        else if (allowDownload)
+            download = GetReleaseAssetUri(releaseTag, file);
+        else
+            throw new InvalidOperationException(MissingConverterMessage);
+
+        // Take the lease before requesting any bytes. Another app instance may
+        // already be installing this hash; never replace a live converter.
+        Directory.CreateDirectory(managedRoot);
+        await using var lease = await AcquireBundleInstallLeaseAsync(managedRoot, cancellationToken).ConfigureAwait(false);
+        if (File.Exists(executable)) return result;
+        if (Directory.Exists(destination))
+            throw new IOException("转换器安装目录不完整，请移除该损坏目录后重试。");
 
         var work = CreateWorkDirectory();
         var staging = destination + ".staging-" + Guid.NewGuid().ToString("N");
         try
         {
+            if (download is not null)
+            {
+                archivePath = Path.Combine(work, file.Name!);
+                await DownloadConverterAsync(download, version, file, archivePath, progress, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
             var extraction = Path.Combine(work, "extracted");
-            progress?.Report(new CalibreSetupProgress("正在解压随包转换器…"));
+            progress?.Report(new CalibreSetupProgress(UiText.Get("正在解压 Calibre 转换器…")));
             await ExtractTrimmedArchiveSafelyAsync(archivePath, extraction, cancellationToken);
             var stagedExecutable = LocateExtractedConverterExecutable(extraction, operatingSystem)
                 ?? throw new InvalidDataException("随包转换器缺少 ebook-convert。");
@@ -123,12 +160,12 @@ public sealed partial class CalibreSetupService
             {
                 var app = FindEnclosingMacAppBundle(stagedExecutable)
                     ?? throw new InvalidDataException("随包转换器缺少 macOS 应用结构。");
-                if (verifyMacOsSignature)
+                if (verifyMacOsSignature || download is not null)
                 {
                     var signature = await RunCommandAsync("/usr/bin/codesign",
                         ["--verify", "--deep", "--strict", app], cancellationToken);
                     if (signature.ExitCode != 0)
-                        throw new InvalidDataException($"随包转换器签名校验失败：{signature.Detail}");
+                        throw new InvalidDataException(UiText.Get("Calibre 转换器签名校验失败：{0}", signature.Detail));
                 }
                 Directory.CreateDirectory(staging);
                 var copy = await RunCommandAsync("/usr/bin/ditto",
@@ -137,15 +174,18 @@ public sealed partial class CalibreSetupService
             }
             else
             {
-                CopyDirectoryPreservingLinks(Path.GetDirectoryName(stagedExecutable)!, staging);
+                CopyDirectoryPreservingLinks(Path.GetDirectoryName(stagedExecutable)!, staging, cancellationToken);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (Directory.Exists(destination))
-                throw new IOException("转换器安装目录不完整，请移除该损坏目录后重试。");
+            if (!File.Exists(InstalledExecutable(staging, operatingSystem)))
+                throw new InvalidDataException(VerificationFailedMessage);
+            // Copying a subtree can change where relative links resolve.
+            if (operatingSystem != DesktopOperatingSystem.Windows)
+                ValidateExtractedDirectoryContainment(staging, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
-            if (!File.Exists(executable)) throw new InvalidDataException("安装后的转换器不完整。");
-            progress?.Report(new CalibreSetupProgress("随包转换器已就绪。", file.Size, file.Size));
-            return new CalibreSetupResult(executable, "随包转换器已就绪。");
+            progress?.Report(new CalibreSetupProgress(result.Message, file.Size, file.Size));
+            return result;
         }
         finally
         {
@@ -179,18 +219,28 @@ public sealed partial class CalibreSetupService
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Libzora", "CalibreConfig");
     }
 
+    internal static bool HasBundledConverterArchive(
+        string applicationDirectory, DesktopOperatingSystem operatingSystem, Architecture architecture)
+    {
+        var directory = FindBundledConverterDirectory(applicationDirectory);
+        if (directory is null) return false;
+        var (file, _, releaseTag) = ReadBundledConverterFile(directory, operatingSystem, architecture);
+        return releaseTag is null && File.Exists(Path.Combine(directory, file.Name!));
+    }
+
     /// <summary>Installer command and portable first-launch preparation; no UI, account or network access.</summary>
     public static bool PrepareBundledConverterForStartup(string[] arguments)
     {
         var installerCommand = arguments.Contains("--install-bundled-converter", StringComparer.Ordinal);
-        if (!installerCommand && FindBundledConverterDirectory(AppContext.BaseDirectory) is null) return false;
         try
         {
+            // A manifest-only installation is complete as shipped. Do not
+            // install anything, run a customizer, or fail the installer.
+            if (!HasBundledConverterArchive(AppContext.BaseDirectory,
+                    CalibreExecutableLocator.CurrentOperatingSystem(), RuntimeInformation.ProcessArchitecture))
+                return installerCommand;
             using var setup = new CalibreSetupService();
-            var executable = LocateInstalledBundledConverter(AppContext.BaseDirectory,
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                CalibreExecutableLocator.CurrentOperatingSystem(), RuntimeInformation.ProcessArchitecture);
-            executable ??= setup.InstallCalibreAsync().GetAwaiter().GetResult().ExecutablePath;
+            var executable = setup.InstallCalibreAsync().GetAwaiter().GetResult().ExecutablePath;
             if (!setup.IsKfxInputInstalledAsync(executable).GetAwaiter().GetResult())
                 setup.InstallKfxInputAsync(executable).GetAwaiter().GetResult();
         }

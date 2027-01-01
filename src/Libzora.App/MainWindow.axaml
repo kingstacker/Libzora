@@ -3002,6 +3002,7 @@
                                                     <TextBlock Text="{DynamicResource Ui.Auto.6160F42DABA0438E}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                     <Ellipse x:Name="CalibreDetectionStatusDot" Width="7" Height="7" VerticalAlignment="Center" Fill="#D6A100" ToolTip.Tip="{DynamicResource Ui.Auto.FE66F3C4D3165B5D}" AutomationProperties.Name="{DynamicResource Ui.Auto.FE66F3C4D3165B5D}" />
                                                 </StackPanel>
+                                                <TextBlock x:Name="CalibreSetupHelp" Text="{DynamicResource Ui.Auto.68DBD3556A19C150}" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                     <TextBox x:Name="CalibrePathBox" PlaceholderText="{DynamicResource Ui.Auto.A5D0920936DC7153}" AutomationProperties.Name="{DynamicResource Ui.Auto.68DBD3556A19C150}" FontSize="14">
                                                         <ToolTip.Tip>
@@ -3016,9 +3017,10 @@
                                                     <Button x:Name="InstallCalibreButton" Content="{DynamicResource Ui.Auto.53E06E722B8528B0}" Classes="quiet" Click="InstallCalibreButton_Click" />
                                                     <Button x:Name="InstallKfxInputButton" Content="{DynamicResource Ui.Auto.E1D76CA786897DA7}" Classes="quiet" Click="InstallKfxInputButton_Click" />
                                                 </StackPanel>
-                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" IsVisible="{Binding IsVisible, ElementName=CalibreSetupProgressBar}">
+                                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" IsVisible="{Binding IsVisible, ElementName=CalibreSetupProgressBar}">
                                                     <ProgressBar x:Name="CalibreSetupProgressBar" Height="3" Minimum="0" Maximum="100" IsVisible="False" VerticalAlignment="Center" />
                                                     <TextBlock x:Name="CalibreSetupPercentageText" Grid.Column="1" MinWidth="42" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource MutedInkBrush}" />
+                                                    <Button x:Name="CancelCalibreSetupButton" Grid.Column="2" Classes="quiet" Content="{DynamicResource Ui.Auto.2CD0F3BE8738A86C}" Click="CancelCalibreSetupButton_Click" />
                                                 </Grid>
                                                 <TextBlock x:Name="CalibreSetupStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                             </StackPanel>
@@ -3723,6 +3725,7 @@
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
+                                            <Button x:Name="CancelDiagnosticCalibreButton" IsVisible="False" Classes="quiet" Content="{DynamicResource Ui.Auto.2CD0F3BE8738A86C}" Click="CancelCalibreSetupButton_Click" />
                                             <TextBlock x:Name="DiagnosticsStatusText" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Border>
@@ -8440,11 +8443,14 @@
                                 </Border>
                                 <Grid Grid.Row="4" ColumnDefinitions="*,20,*">
                                     <StackPanel Grid.Column="0" Spacing="6">
-                                        <CheckBox x:Name="OnboardingInstallCalibreCheckBox" IsChecked="True">
+                                        <CheckBox x:Name="OnboardingInstallCalibreCheckBox" IsChecked="False">
                                             <TextBlock Text="{DynamicResource Ui.Onboarding.CalibrePrompt}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                         </CheckBox>
-                                        <TextBlock Text="{DynamicResource Ui.Onboarding.CalibreHelp}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
-                                        <ProgressBar x:Name="OnboardingCalibreProgress" Height="3" IsVisible="False" />
+                                        <TextBlock x:Name="OnboardingCalibreHelp" Text="{DynamicResource Ui.Onboarding.CalibreHelp}" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" TextWrapping="Wrap" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding IsVisible, ElementName=OnboardingCalibreProgress}">
+                                            <ProgressBar x:Name="OnboardingCalibreProgress" Height="3" VerticalAlignment="Center" IsVisible="False" />
+                                            <Button x:Name="OnboardingCancelCalibreButton" Grid.Column="1" Classes="quiet" Content="{DynamicResource Ui.Auto.2CD0F3BE8738A86C}" Click="CancelCalibreSetupButton_Click" />
+                                        </Grid>
                                         <TextBlock x:Name="OnboardingCalibreStatus" FontSize="11" TextWrapping="Wrap" IsVisible="False" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Spacing="6">

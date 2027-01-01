@@ -75,7 +75,7 @@ def main() -> None:
                 "browser_download_url": asset.get("browser_download_url"),
             }
             for asset in release.get("assets", [])
-            if asset.get("name")
+            if asset.get("name") and not asset["name"].lower().startswith("calibre-")
         ],
     }
 

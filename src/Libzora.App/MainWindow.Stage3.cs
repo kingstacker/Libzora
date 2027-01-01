@@ -226,7 +226,9 @@ public partial class MainWindow
     // Until startup has fully settled, those saves persist silently instead of
     // popping the “设置已保存” capsule.
     private bool _appSettingsStartupSettled;
-    private bool _calibreSetupBusy;
+    private CancellationTokenSource? _calibreSetupCancellation;
+    private bool CalibreSetupBusy => _calibreSetupCancellation is not null;
+    private bool _calibreDownloading;
     private CancellationTokenSource? _calibreDetectionCancellation;
     private bool _diagnosticsRepairBusy;
     private bool _diagnosticsRefreshing;

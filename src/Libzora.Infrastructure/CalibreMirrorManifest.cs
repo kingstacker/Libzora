@@ -1,11 +1,10 @@
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Libzora.Infrastructure;
 
 internal enum CalibreMirrorTarget
 {
-    WindowsMsi,
-    MacOsDmg,
     KfxInputPlugin,
     WindowsX64Converter,
     MacOsArm64Converter,
@@ -14,42 +13,27 @@ internal enum CalibreMirrorTarget
     LinuxArm64Converter
 }
 
+// Only the manifest packaged with the application is authoritative. In
+// particular, never deserialize a mirror URL as a source for executable code.
 internal sealed class CalibreMirrorManifest
 {
     [JsonPropertyName("version")]
     public string? Version { get; init; }
+    [JsonPropertyName("releaseTag")]
+    public string? ReleaseTag { get; init; }
     [JsonPropertyName("files")]
     public CalibreMirrorFile[] Files { get; init; } = [];
 
     internal CalibreMirrorFile? SelectFile(CalibreMirrorTarget target)
     {
-        var files = Files ?? [];
-        if (target == CalibreMirrorTarget.WindowsMsi
-            && files.FirstOrDefault(file => file.Name == $"calibre-64bit-{Version}.msi") is { } exact)
-            return exact;
+        if (Files is null || Files.Any(file => file is null)) return null;
+        if (target == CalibreMirrorTarget.KfxInputPlugin)
+            return Files.FirstOrDefault(file => file.Name is { Length: <= 128 } name
+                && Regex.IsMatch(name, @"\Akfx-input-[a-zA-Z0-9_.-]+\.zip\z"));
 
-        if (IsTrimmedConverterTarget(target))
-            return SelectTrimmedConverterFile(files, target);
-
-        return files.FirstOrDefault(file => file.Name is { } name && target switch
-        {
-            CalibreMirrorTarget.WindowsMsi => name.StartsWith("calibre-64bit-", StringComparison.Ordinal) && name.EndsWith(".msi", StringComparison.Ordinal),
-            CalibreMirrorTarget.MacOsDmg => name.StartsWith("calibre-", StringComparison.Ordinal) && name.EndsWith(".dmg", StringComparison.Ordinal) && !name.Contains("portable", StringComparison.OrdinalIgnoreCase),
-            CalibreMirrorTarget.KfxInputPlugin => name.StartsWith("kfx-input-", StringComparison.Ordinal) && name.EndsWith(".zip", StringComparison.Ordinal),
-            _ => false
-        });
-    }
-
-    internal static bool IsTrimmedConverterTarget(CalibreMirrorTarget target) => target is
-        CalibreMirrorTarget.WindowsX64Converter
-        or CalibreMirrorTarget.MacOsArm64Converter
-        or CalibreMirrorTarget.MacOsX64Converter
-        or CalibreMirrorTarget.LinuxX64Converter
-        or CalibreMirrorTarget.LinuxArm64Converter;
-
-    private CalibreMirrorFile? SelectTrimmedConverterFile(CalibreMirrorFile[] files, CalibreMirrorTarget target)
-    {
-        var (platformToken, preferredExtensions) = target switch
+        if (Version is not { Length: <= 32 } || !Regex.IsMatch(Version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z"))
+            return null;
+        var (rid, extensions) = target switch
         {
             CalibreMirrorTarget.WindowsX64Converter => ("win-x64", new[] { ".zip", ".tar.xz", ".tar.gz" }),
             CalibreMirrorTarget.MacOsArm64Converter => ("osx-arm64", new[] { ".tar.xz", ".tar.gz" }),
@@ -58,31 +42,12 @@ internal sealed class CalibreMirrorManifest
             CalibreMirrorTarget.LinuxArm64Converter => ("linux-arm64", new[] { ".tar.xz", ".tar.gz" }),
             _ => (string.Empty, Array.Empty<string>())
         };
-        if (platformToken.Length == 0) return null;
-
-        // Prefer exact manifest version and smallest archive format (.tar.xz on Unix, .zip on Windows).
-        if (!string.IsNullOrWhiteSpace(Version))
+        foreach (var extension in extensions)
         {
-            foreach (var ext in preferredExtensions)
-            {
-                var exactName = $"calibre-converter-{Version}-{platformToken}{ext}";
-                if (files.FirstOrDefault(file => string.Equals(file.Name, exactName, StringComparison.Ordinal)) is { } exact)
-                    return exact;
-            }
+            var name = $"calibre-converter-{Version}-{rid}{extension}";
+            var matches = Files.Where(file => file.Name == name).Take(2).ToArray();
+            if (matches.Length != 0) return matches.Length == 1 ? matches[0] : null;
         }
-
-        foreach (var ext in preferredExtensions)
-        {
-            var suffix = $"-{platformToken}{ext}";
-            if (files.FirstOrDefault(file =>
-                    file.Name is { } name
-                    && name.StartsWith("calibre-converter-", StringComparison.Ordinal)
-                    && name.EndsWith(suffix, StringComparison.Ordinal)) is { } fallback)
-            {
-                return fallback;
-            }
-        }
-
         return null;
     }
 }
@@ -95,22 +60,4 @@ internal sealed class CalibreMirrorFile
     public long Size { get; init; }
     [JsonPropertyName("sha256")]
     public string? Sha256 { get; init; }
-    [JsonPropertyName("url")]
-    public string? Url { get; init; }
-    [JsonPropertyName("official_url")]
-    public string? OfficialUrl { get; init; }
-
-    internal Uri GetDownloadUri()
-    {
-        if (Size <= 0 || Sha256 is not { Length: 64 } || !Sha256.All(Uri.IsHexDigit)
-            || string.IsNullOrWhiteSpace(Url))
-            throw new InvalidDataException("Calibre 镜像下载项无效。");
-        var value = Url.StartsWith('/') ? "https://libzora.org" + Url : Url;
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            || uri.Scheme != Uri.UriSchemeHttps
-            || !uri.IdnHost.Equals("libzora.org", StringComparison.OrdinalIgnoreCase)
-            || !uri.IsDefaultPort || uri.UserInfo.Length != 0)
-            throw new InvalidDataException("Calibre 镜像地址无效。");
-        return uri;
-    }
 }

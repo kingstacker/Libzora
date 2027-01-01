@@ -4,16 +4,16 @@
 
 | 分支 | `deployment` | `version` | `mode` | `confirmation` | 结果 |
 | --- | --- | --- | --- | --- | --- |
-| `dev` | `beta` | `1.1.9-dev.1` | `dry-run`（默认） | 留空 | 只读预检 |
-| `dev` | `beta` | `1.1.9-dev.1` | `package` 或 `publish` | 留空 | 仅打包或发布 GitHub 预发行版 |
-| `master` | `stable-beta` | `1.1.9` | `dry-run` | 留空 | 桌面稳定版，国际区 Beta 账号，预检 |
-| `master` | `stable-beta` | `1.1.9` | `package` | `PACKAGE BETA-ACCOUNTS 1.1.9` | 只打包，使用 Beta iCloud 描述文件 |
-| `master` | `stable-beta` | `1.1.9` | `publish` | `PUBLISH BETA-ACCOUNTS 1.1.9` | 公开稳定版，仍须所有者审批 |
-| `master` | `production` | `1.1.9` | `dry-run` | 留空 | 只读预检 |
-| `master` | `production` | `1.1.9` | `package` | `PACKAGE 1.1.9` | 仅打包 |
-| `master` | `production` | `1.1.9` | `publish` | `PUBLISH 1.1.9` | 打包后等待仓库所有者手动批准 |
+| `dev` | `beta` | `1.1.10-dev.1` | `dry-run`（默认） | 留空 | 只读预检 |
+| `dev` | `beta` | `1.1.10-dev.1` | `package` 或 `publish` | 留空 | 仅打包或发布 GitHub 预发行版 |
+| `master` | `stable-beta` | `1.1.10` | `dry-run` | 留空 | 桌面稳定版，国际区 Beta 账号，预检 |
+| `master` | `stable-beta` | `1.1.10` | `package` | `PACKAGE BETA-ACCOUNTS 1.1.10` | 只打包，使用 Beta iCloud 描述文件 |
+| `master` | `stable-beta` | `1.1.10` | `publish` | `PUBLISH BETA-ACCOUNTS 1.1.10` | 公开稳定版，仍须所有者审批 |
+| `master` | `production` | `1.1.10` | `dry-run` | 留空 | 只读预检 |
+| `master` | `production` | `1.1.10` | `package` | `PACKAGE 1.1.10` | 仅打包 |
+| `master` | `production` | `1.1.10` | `publish` | `PUBLISH 1.1.10` | 打包后等待仓库所有者手动批准 |
 
-- **1.1.9 桌面稳定版使用 `stable-beta`。** 它是发行组合，不是新的服务环境。`master`、中英文更新日志、稳定版标签、下载清单、回滚和 `client-production` 审批不变。三端主程序及 MCP 使用 `full-beta`，macOS 签名使用 Beta 描述文件；不切换到正式账号，不启用中国区。`ios_build` 必须留空，TestFlight 单独走受邀外测流程。`production` 仍只用于正式账号。
+- **1.1.10 桌面稳定版使用 `stable-beta`。** 它是发行组合，不是新的服务环境。`master`、中英文更新日志、稳定版标签、下载清单、回滚和 `client-production` 审批不变。三端主程序及 MCP 使用 `full-beta`，macOS 签名使用 Beta 描述文件；不切换到正式账号，不启用中国区。`ios_build` 必须留空，TestFlight 单独走受邀外测流程。`production` 仍只用于正式账号。
 - `dry-run` 核对分支、工作流与源码 SHA、版本、现有标签与 Release、回滚版本、固定 API、上传域名、R2 摘要和 Apple 配置。它不访问签名凭据、不打包、不公证、不写标签。正式版预检会提示缺失的日志章节或无法确认的审批规则，实际发布时强制检查。真实证书、描述文件和公证权限在打包时检查。
 - `package` 和 `publish` 都会签名并提交 macOS 公证，生成 Windows x64、Linux x64/arm64、macOS Intel/Apple Silicon 共八个文件，保留 14 天。`package` 只留 Actions 产物和摘要。`publish` 在同一次运行中完成构建与分发，重新触发会重新构建。Windows 沿用现有安装包与便携包流程，未验证 Authenticode。
 - **发布前**按[签名指南](macos-notarization.md)配置 Developer ID、公证及分环境描述文件。将 `client-production` 限定到 `master`，将仓库所有者设为唯一必审人，允许本人审批自己发起的发布，禁止管理员绕过。`client-beta` 限定到 `dev`。保护这两个分支和工作流变更。仅在稳定版准备分支维护中英文变更日志，通过 PR 合入 `dev`，再由维护者合入 `master`。Beta 不检查也不生成变更说明。
@@ -26,6 +26,14 @@
 - 桌面：在 `dev` 完成 Beta 发布、核对签名、校验和与沙盒路由后，把已批准的完整 `vX.Y.Z-dev.N` 标签填入 `data-desktop-tag`。仅当 `/update-manifest-dev.json` 返回该版本且安装包和地址校验通过才展示下载。开发清单改版后须重新验收并更新标签；不得回退到稳定包或自动接受其它开发包。
 - iOS：按[首轮受邀公测](ios-testflight.md#首轮受邀公测)完成外测审核和账号准入验收后，用 App Store Connect 确认的公开加入链接填写 `data-testflight-url`。不使用内部专用构建或个人邀请链接。
 - 发布前运行 `node --test scripts/test-public-updates.mjs scripts/test-website-downloads.mjs`，确认稳定版入口不受影响。要暂停官网分发，清空对应属性并更新静态站点。已分享链接须在对应发布平台另行管理；关闭注册或撤销资格是独立的服务端操作。
+
+## 可选格式转换组件
+
+主下载清单仍是八个桌面安装包。`Calibre-*` 构建产物与 `Libzora-*` 分开：五个平台架构各有一个转换器压缩包和一个配套源码 ZIP。两次发布核验都要检查完整组件清单、版本、大小、摘要及锁定的源码，审批摘要同时覆盖主包和组件。组件与 `CALIBRE-SHA256SUMS.txt` 在同一 GitHub Release 下提供，不写入主包的 `SHA256SUMS.txt`、自动更新清单或安装包版本目录。不要单独删除已发布的组件或配套源码。
+
+用户主动选择下载时，优先从 `https://dl.libzora.org/calibre/<转换器版本>/<最终压缩包 SHA-256>/<文件名>` 获取。R2 缺失、超时、重定向或校验不符时，只回退一次到应用内清单锁定的同版本 GitHub Release 附件。两源使用相同的大小与摘要校验。用户取消、签名或解压失败不重试。
+
+未发布的 Actions 构建没有可用的 GitHub 组件地址，不能把本地拆包测试视为线上下载验收。发布后应逐个平台验证下载、签名、首次安装、取消重试、离线复用，以及源码 ZIP 可访问。旧版本保持原标签，不在旧标签下替换文件。
 
 ## 桌面下载双源（按需启用）
 
@@ -45,7 +53,7 @@ GitHub Releases 是永久归档。原始 `update-manifest.json` 只写 GitHub，
 - 在受保护的 `client-production` 和 `client-beta` 环境分别配置专用 S3 凭据，仅能对下载桶列举、读、写和删除对象。环境 Secrets：`DOWNLOAD_R2_ACCOUNT_ID`、`DOWNLOAD_R2_BUCKET`、`DOWNLOAD_R2_ACCESS_KEY_ID`、`DOWNLOAD_R2_SECRET_ACCESS_KEY`。环境变量 `DOWNLOAD_R2_BUCKET_SHA256` 为桶名原始 UTF-8 字节的 SHA-256 小写十六进制（无换行、无前缀）。不要把真实桶名或密钥提交到仓库、打印到日志或传给 VPS。两个环境均可写此公开桶，须保护两个分支和工作流，禁止不受信任的代码使用发布环境。
 - 发布端需要 Python 3.9+ 和支持 `s3api put-object --if-none-match` 的 AWS CLI v2。上传前对照 GitHub Release API 的 `digest`、大小和 `SHA256SUMS.txt` 核实八个安装包；只补缺失对象，同名不覆盖。用公开域名流式复核 SHA-256，检查 `bytes=0-0` 返回 206、正确总长和范围；全部通过后才上传 `SHA256SUMS.txt` 作为完成标记。历史版本缺少 GitHub SHA-256 元数据时不绕过校验。
 
-[Calibre 预制包](cross-platform.md#calibre-build-inputs)使用独立的 `calibre/` 前缀，按摘要寻址，由维护者单独发布。PR 和打包工作流只读公开资源，不配置写权限；安装包的版本清理不处理此前缀。
+[Calibre 预制包](cross-platform.md#calibre-build-inputs)使用独立的 `calibre/` 前缀，按摘要寻址，构建输入仍由维护者单独发布。只有发布后的镜像步骤在启用 `DOWNLOAD_R2_ENABLED` 时同步五个已发布的最终转换器，按摘要复用已有对象；macOS 使用已签名和公证的最终档，绝不分发 `pretrimmed` 中间包。PR 和仅打包流程不写入 R2，安装包的版本清理不处理此前缀。重试时在原 `publish` 命令中追加 `--components <独立组件目录>`，该目录需包含五组已发布的转换器和源码附件以及 `CALIBRE-SHA256SUMS.txt`。
 
 ### 2. 历史方案：VPS 刷新（Pages 方案不启用）
 

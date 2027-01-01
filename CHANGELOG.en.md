@@ -2,6 +2,14 @@
 
 This changelog covers highlights from stable releases and follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). It is also available in [Chinese](CHANGELOG.md).
 
+## 1.1.10 (2027-01-01)
+
+This stable desktop release keeps International Beta accounts invitation-only. Local reading does not require an account.
+
+- Windows, macOS and Linux packages no longer include the large Calibre converter or standalone debug symbols. Installing the app, starting it, importing books and reading do not trigger a converter download.
+- For additional format conversions, download the trimmed converter in Settings or use an existing `ebook-convert` installation. You can track progress, cancel and retry. KFX Input is still included.
+- The converter downloads from the official mirror first, with the matching GitHub release asset as a fallback. The app verifies the size and SHA-256 before installation. Installed components work offline.
+
 ## 1.1.9 (2027-01-01)
 
 This is a stable desktop release. You can read local books without signing in. Account services are currently limited to invited Beta testers in the International region.

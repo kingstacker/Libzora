@@ -212,14 +212,12 @@ class MacOSDmgInstallerTests(unittest.TestCase):
             main_c = root / "app.c"
             main_c.write_text('''#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-int main(int argc, char **argv) {
-    if (argc != 2 || strcmp(argv[1], "--install-bundled-converter") != 0) return 2;
+int main(void) {
     const char *path = getenv("LIBZORA_INSTALLER_PROBE");
     if (!path) return 3;
     FILE *file = fopen(path, "w");
     if (!file) return 4;
-    fputs("converter prepared during install", file);
+    fputs("application started during install", file);
     fclose(file);
     return 0;
 }
@@ -300,7 +298,7 @@ int main(int argc, char **argv) {
                 check=True,
                 env={**os.environ, "LIBZORA_INSTALLER_PROBE": str(probe)},
             )
-            self.assertEqual(probe.read_text(), "converter prepared during install")
+            self.assertFalse(probe.exists(), "--no-launch must not run the installed app for converter setup")
             self.assertFalse((dest_app / "Contents" / "stale-marker.txt").exists())
             self.assertFalse((dest_apps / "Libzora.app.libzora-old").exists())
             self.assertTrue((dest_app / "Contents" / "MacOS" / "Libzora").is_file())

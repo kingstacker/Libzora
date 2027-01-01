@@ -4,6 +4,41 @@ namespace Libzora.Ui.Tests;
 
 public sealed class OnboardingInstallationTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task CalibreRequiresAnExplicitRequestAndNetworkPermission(bool requested, bool networkEnabled)
+    {
+        var downloads = 0;
+        Task<string> Download()
+        {
+            downloads++;
+            return Task.FromResult("downloaded");
+        }
+
+        Assert.Equal("existing", await MainWindow.ResolveCalibreAsync("existing", requested, networkEnabled, Download));
+        Assert.Equal(0, downloads);
+        if (requested && networkEnabled)
+            Assert.Equal("downloaded", await MainWindow.ResolveCalibreAsync(null, requested, networkEnabled, Download));
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                MainWindow.ResolveCalibreAsync(null, requested, networkEnabled, Download));
+        Assert.Equal(requested && networkEnabled ? 1 : 0, downloads);
+    }
+
+    [Fact]
+    public async Task SkippingCalibreStillPreparesSelectedSpeechComponents()
+    {
+        var coordinator = new OnboardingInstallationCoordinator();
+        var checkedSpeech = false;
+        Assert.True(await coordinator.PrepareAsync(false, true,
+            () => throw new InvalidOperationException("Calibre was not selected"),
+            () => Task.FromResult(checkedSpeech = true)));
+        Assert.True(checkedSpeech);
+    }
+
     [Fact]
     public async Task RunsOnlySelectedInstallationsAndRetriesOnlyFailures()
     {

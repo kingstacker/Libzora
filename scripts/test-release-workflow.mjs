@@ -214,7 +214,7 @@ test('optional R2 sync is only after reviewed publication, never in preview or p
   const step = workflow.slice(start, workflow.indexOf('\n      - name:', start));
   assert.match(step, /github.repository == 'kingstacker\/Libzora' && vars.DOWNLOAD_R2_ENABLED == 'true'/);
   assert.match(step, /continue-on-error: true/);
-  assert.match(step, /python3 -I scripts\/download-mirror.py publish --tag "\$RELEASE_TAG" --packages artifacts --prune/);
+  assert.match(step, /python3 -I scripts\/download-mirror.py publish --tag "\$RELEASE_TAG" --packages artifacts --components obj\/release-components --prune/);
   assert.doesNotMatch(step, /GH_TOKEN|github\.token|APPLE_/);
   assert.match(step, /secrets\.DOWNLOAD_R2_SECRET_ACCESS_KEY/);
   for (const other of [workflow.replace(step, ''), developmentWorkflow, windowsWorkflow]) {
@@ -252,6 +252,10 @@ for (const { label, source, version, publishStep, stable, changelogState } of pu
     const bin = join(root, 'bin');
     mkdirSync(artifacts);
     mkdirSync(bin);
+    const components = join(root, 'obj', 'release-components');
+    mkdirSync(components, { recursive: true });
+    const extras = ['calibre-converter-9.21.0-win-x64.zip', 'calibre-source-9.21.0-win-x64.zip', 'CALIBRE-SHA256SUMS.txt'];
+    for (const file of extras) writeFileSync(join(components, file), 'fixture');
     const names = [`Libzora-${version}-win-x64-setup.exe`, `Libzora-${version}-win-x64-portable.zip`,
       `Libzora-${version}-osx-arm64.dmg`, `Libzora-${version}-osx-x64.dmg`,
       `libzora_${version}_amd64.deb`, `libzora_${version}_arm64.deb`, `Libzora-${version}-linux-x64.tar.gz`, `Libzora-${version}-linux-arm64.tar.gz`, 'SHA256SUMS.txt'];
@@ -298,6 +302,7 @@ for (const { label, source, version, publishStep, stable, changelogState } of pu
     assert.equal(args.includes('--notes-file'), !!stable);
     assert(args.includes('artifacts/update-manifest.json'));
     for (const name of names) assert(args.includes(`artifacts/${name}`));
+    for (const file of extras) assert(args.includes(`obj/release-components/${file}`));
     if (stable) return;
     const description = args[args.indexOf('--notes') + 1];
     assert.match(description, /Development build/);
@@ -320,4 +325,17 @@ test('only stable releases extract both prepared changelog sections', () => {
     assert(notes.includes(`<!-- libzora-release-notes:${language} -->`));
   }
   assert.doesNotMatch(notes, /git log/);
+});
+
+
+test('component archives stay out of the desktop inventory and are bound to both review passes', () => {
+  for (const source of [workflow, developmentWorkflow, windowsWorkflow]) {
+    assert.match(source, /name: Calibre-/);
+    assert.match(source, /\/components\/\*/);
+    assert.doesNotMatch(source, /path: artifacts\/(development-)?linux\/\*\s*\n/);
+  }
+  assert.equal((workflow.match(/pattern: Calibre-\*/g) || []).length, 2);
+  assert.equal((workflow.match(/--components obj\/release-components > "\$RUNNER_TEMP\/components\.sha256"/g) || []).length, 2);
+  assert.equal((workflow.match(/components\.sha256" \| sha256sum/g) || []).length, 2);
+  assert(workflow.includes('components/CALIBRE-SHA256SUMS.txt'));
 });

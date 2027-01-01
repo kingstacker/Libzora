@@ -54,6 +54,21 @@ class IOSAccountActionsTests(unittest.TestCase):
         self.assertNotIn('正在退出', logout)
         self.assertIn('status = error.localizedDescription', logout)
 
+    def test_beta_invitation_and_guest_exit_are_scoped_to_signed_out_international_auth(self):
+        account = (NATIVE / "NativeAccount.swift").read_text(encoding="utf-8")
+        auth = (NATIVE / "NativeAccountAuth.swift").read_text(encoding="utf-8")
+        self.assertIn('"LibzoraAccountDeployment") as? String == "full-beta"', account)
+        self.assertIn('fullBeta: fullBeta', account)
+        self.assertIn('fullBeta && !resetMode && store.account?.region == NativeAccountRegionPolicy.internationalRegion', auth)
+        self.assertLess(auth.index('header\n'), auth.index('fieldCard\n'))
+        self.assertIn('if showInvitationNotice { return L("账号仅向受邀用户开放，无需登录即可本地阅读。") }', auth)
+        self.assertIn('else if showInvitationNotice {\n                Button { dismiss() }', auth)
+        self.assertIn('accessibilityIdentifier("account.guest.back")', auth)
+        apple = auth.split('if NativeAppleSignInCoordinator.available', 1)[1].split('appleButton', 1)[0]
+        self.assertIn('if showInvitationNotice', apple)
+        self.assertIn('转发地址须与受邀邮箱一致。建议先用受邀邮箱注册，再绑定 Apple ID。', apple)
+        self.assertIn('NativeRegistrationPolicy.endsRegistration(code)', auth)
+
     def test_auth_busy_state_uses_only_button_spinner_and_keeps_errors(self):
         auth = (NATIVE / "NativeAccountAuth.swift").read_text(encoding="utf-8")
         display = auth.split('private var displayStatus:', 1)[1].split('var body:', 1)[0]

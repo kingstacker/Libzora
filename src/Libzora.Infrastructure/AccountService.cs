@@ -160,7 +160,7 @@ public sealed partial class AccountService : IDisposable
         throw new InvalidOperationException(message ?? "账号服务暂时不可用，请稍后重试。");
     }
 
-    private async Task InvalidateAsync(CancellationToken token, bool expiredNaturally = false)
+    private async Task InvalidateAsync(CancellationToken token, bool expiredNaturally = false, string? reason = null)
     {
         var hadSession = _session is not null;
         try
@@ -175,7 +175,7 @@ public sealed partial class AccountService : IDisposable
         if (hadSession)
             DeviceInvalidated?.Invoke(this, new(_localClearPending
                 ? "此设备已退出登录或会话已过期，但清除本地缓存失败，请检查存储空间后重新登录。"
-                : "此设备已退出登录或会话已过期，请重新登录。"));
+                : reason ?? "此设备已退出登录或会话已过期，请重新登录。"));
     }
 
     private static string? TryGetHeaderErrorCode(HttpResponseMessage response) =>
@@ -208,6 +208,8 @@ public sealed partial class AccountService : IDisposable
         "session_revoked" or "session_expired" or "token_invalid" => "会话已失效，请重新登录。",
         "invalid_device" => "设备信息无效，请检查系统密钥库或更新客户端。",
         "beta_invitation_required" => UiText.Get("此账号未获公测邀请。"),
+        "beta_capacity_reached" => UiText.Get("本轮测试名额已满，仍可使用本地阅读功能。"),
+        "beta_account_access_expired" => UiText.Get("测试资格已到期，仍可使用本地阅读功能。"),
         "beta_expired" => UiText.Get("公测已结束，本地书库仍可使用。"),
         "beta_read_only" => UiText.Get("公测云空间已只读，请及时导出备份。"),
         "beta_purchase_disabled" => UiText.Get("公测账号不支持购买。"),
@@ -222,7 +224,7 @@ public sealed partial class AccountService : IDisposable
         "apple_credential_refresh_required" => UiText.Get("请先用已绑定的 Apple 账户重新登录，再申请注销。"),
         "erasure_apple_operation_pending" => UiText.Get("正在处理 Apple 解绑，请稍后再申请注销。"),
         "cloud_purge_pending" => UiText.Get("正在清理云数据，请稍后再申请注销。"),
-        "registration_not_allowed" => "当前仅开放受邀邮箱注册，请联系管理员。",
+        "registration_not_allowed" => UiText.Get("当前仅开放受邀邮箱注册，请联系管理员。"),
         "registration_limit_reached" => "此网络的注册次数已达上限，请稍后再试或联系管理员。",
         "registration_blocked" => "此网络或账号信息暂不支持注册，请联系管理员。",
         "invalid_registration_code" => "注册验证码不正确，请检查邮件中的验证码。",

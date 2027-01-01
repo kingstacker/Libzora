@@ -81,7 +81,7 @@ struct NativeAccountPage: View {
             if store.account?.isLoggedIn == true {
                 signedInForm
             } else {
-                NativeAccountAuthView(store: store, serverUrl: serverUrl, loading: loading,
+                NativeAccountAuthView(store: store, serverUrl: serverUrl, loading: loading, fullBeta: fullBeta,
                                       loadError: status, showDeletionProgress: receiptAction)
             }
         }

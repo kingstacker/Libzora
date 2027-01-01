@@ -397,7 +397,12 @@
             <Grid ColumnDefinitions="18,*" ColumnSpacing="10">
               <Path Classes="accountIcon" Data="{StaticResource AccountClockGeometry}" VerticalAlignment="Top"
                     Stroke="{DynamicResource WarningBrush}" Margin="0,2,0,0" />
-              <TextBlock Name="RegistrationNoticeText" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Name="RegistrationNoticeText" FontSize="12" TextWrapping="Wrap" />
+                <Button Name="ContinueLocalReadingButton" Classes="accountInlineRetry" HorizontalAlignment="Left"
+                        Content="{DynamicResource Ui.Account.ContinueLocalReading}" IsVisible="False"
+                        AutomationProperties.Name="{DynamicResource Ui.Account.ContinueLocalReading}" Click="OnContinueLocalReadingClick" />
+              </StackPanel>
             </Grid>
           </Border>
           <Border Classes="accountSection" Padding="8,14,8,0">
@@ -479,6 +484,8 @@
               <Button Name="ForgotPasswordButton" Content="{DynamicResource Ui.Account.ForgotPassword}" Classes="accountTextAction"
                       HorizontalAlignment="Left" Click="OnForgotPasswordClick" />
               <StackPanel Name="AppleSignInPanel" IsVisible="False" Spacing="8">
+                <TextBlock Name="AppleInvitationHint" Text="{DynamicResource Ui.Account.AppleInvitationHint}"
+                           Classes="accountMuted" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
                 <!-- Unmodified Apple logo artwork with original 24x44 padding; see src/Libzora.Mobile.iOS/Assets/SignInWithApple-LICENSE.txt. -->
                 <Button Name="AppleSignInButton" Classes="appleSignInAction"
                         HorizontalAlignment="Stretch"
@@ -492,7 +499,7 @@
                                VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
-                <TextBlock Text="{DynamicResource Ui.Account.AppleSignInHint}" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
+                <TextBlock Name="AppleSignInHint" Text="{DynamicResource Ui.Account.AppleSignInHint}" Classes="accountMuted" FontSize="11" TextWrapping="Wrap" />
               </StackPanel>
               <StackPanel Name="ResetPanel" Spacing="7" IsVisible="False">
                 <TextBlock Text="{DynamicResource Ui.Account.EmailCode}" FontSize="13" />

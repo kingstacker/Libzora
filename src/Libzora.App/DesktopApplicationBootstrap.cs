@@ -43,6 +43,8 @@ internal static class DesktopApplicationBootstrap
                 : AccountServerEndpoints.IsDesktopFixture && services?.UseOfficialCloudSandbox != true
                     ? null : services?.OfficialCloudCacheRoot,
             UseOfficialCloudSandbox = AccountServerEndpoints.IsFullBetaBuild || services?.UseOfficialCloudSandbox == true,
+            // Keep the desktop gate enabled in both builds. Only Full Beta can verify
+            // internal or active invited access against the sandbox account service.
             RequireInternalBetaForCloudSync = requireInternalBetaForCloudSync
                 ?? (AccountServerEndpoints.IsFullBetaBuild || AccountServerEndpoints.IsProductionBuild),
             TtsCacheDirectory = services?.TtsCacheDirectory,

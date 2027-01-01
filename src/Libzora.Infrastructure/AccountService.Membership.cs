@@ -63,16 +63,7 @@ public sealed partial class AccountService
         using (request)
         using (var response = await SendControlWithoutCaptchaAsync(request, token))
         {
-            if (IsSessionInvalidationFailure(response))
-            {
-                await _gate.WaitAsync(token);
-                try
-                {
-                    if (MatchesAccountScope(boundScope)) await InvalidateAsync(token);
-                }
-                finally { _gate.Release(); }
-                throw new DeviceFeatureRequiredException("此设备已退出登录或账号已失效，请重新登录。");
-            }
+            await CheckReadSessionAsync(response, boundScope, token, checkAdmission: typeof(T) == typeof(DeviceFeatureStatus));
             if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
                     or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
                 && TryGetHeaderErrorCode(response) is null or "maintenance" or "service_unavailable")

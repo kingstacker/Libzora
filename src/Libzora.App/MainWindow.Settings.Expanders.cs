@@ -185,7 +185,7 @@ public partial class MainWindow
         var officialQa = SelectedOfficialSync;
         _wasOfficialSyncSelected = officialQa;
         var restricted = IsSelectedDesktopCloudSyncRestricted;
-        DesktopCloudSyncRestrictionText.Text = UiText.Get(AccountService.InternalBetaSyncRequirement);
+        DesktopCloudSyncRestrictionText.Text = AccountService.BetaSyncRequirement;
         SetProviderVisibility(DesktopCloudSyncRestrictionText, restricted);
         SetProviderVisibility(S3ConnectionPanel, s3);
         SetProviderVisibility(WebDavConnectionPanel, webDav);

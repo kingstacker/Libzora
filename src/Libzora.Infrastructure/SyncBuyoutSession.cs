@@ -11,6 +11,7 @@ public sealed class SyncBuyoutSession : IDisposable
     private readonly DeviceFeature _feature;
     private readonly CancellationTokenSource _stop;
     private readonly ITimer _expiry;
+    private ITimer? _invitationExpiry;
     private bool _verifiedCloud;
 
     private SyncBuyoutSession(AccountService accounts, DeviceMembershipService membership,
@@ -21,8 +22,7 @@ public sealed class SyncBuyoutSession : IDisposable
         _initial = initial;
         _feature = feature;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        _expiry = accounts.Clock.CreateTimer(static state => ((SyncBuyoutSession)state!).Stop(),
-            this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _expiry = CreateExpiryTimer();
         LimitTo(initial.ExpiresAt);
         accounts.StatusChanged += AccountChanged;
         accounts.MembershipChecked += MembershipChecked;
@@ -105,7 +105,7 @@ public sealed class SyncBuyoutSession : IDisposable
         var personal = _feature is DeviceFeature.ICloud or DeviceFeature.CustomS3 or DeviceFeature.CustomWebDav;
         if (personal && !checkBeta)
         {
-            // Never bypass an independent internal-Beta gate, nor reuse personal proof for R2.
+            // The desktop Beta gate and R2 always require live checks, even with a personal grant.
             if (await _accounts.ReadPersonalSyncAsync(scope, Token) is { } cached) return UsePersonalGrant(cached);
             try
             {
@@ -122,7 +122,7 @@ public sealed class SyncBuyoutSession : IDisposable
         }
         // Run live server preflight checks concurrently to avoid serial RTT latency while
         // preserving identical fail-closed authorization order and error messages.
-        var betaTask = checkBeta ? _accounts.HasInternalBetaCloudSyncAccessAsync(scope, Token) : null;
+        var betaTask = checkBeta ? _accounts.GetBetaCloudSyncAccessAsync(scope, Token) : null;
         var deviceTask = _membership.RefreshAsync(Token, scope);
         var cloudTask = _feature == DeviceFeature.OfficialR2Sync
             ? _accounts.GetOfficialCloudStorageAsync(scope, Token,
@@ -130,19 +130,36 @@ public sealed class SyncBuyoutSession : IDisposable
                 syncGeneration: officialCloudGeneration,
                 excludeReadDeviceId: excludeReadDeviceId)
             : null;
-        if (betaTask is not null && !await betaTask)
+        DateTimeOffset? invitationEnd = null;
+        if (betaTask is not null)
         {
-            ObserveFaults(deviceTask, cloudTask);
-            throw new DeviceFeatureRequiredException(AccountService.InternalBetaSyncRequirement);
+            try
+            {
+                var beta = await betaTask ?? throw new DeviceFeatureRequiredException(AccountService.BetaSyncRequirement);
+                invitationEnd = beta.BetaExpiresAt;
+            }
+            catch
+            {
+                ObserveFaults(deviceTask, cloudTask);
+                throw;
+            }
         }
         if (cloudTask is not null) await Task.WhenAll(deviceTask, cloudTask);
         var status = await deviceTask;
         if (!status.IsCurrentDeviceActive || !Allows(status.Membership, status))
             throw new DeviceFeatureRequiredException(Requirement);
-        // Refresh also publishes the verified decision to all observers,
-        // arming their expiry timers before this operation can reach storage.
+        // A longer cloud grant or a later device refresh must never extend an invitation.
+        if (invitationEnd is { } invitationDeadline)
+        {
+            if (invitationDeadline <= _accounts.Clock.GetUtcNow())
+                throw new DeviceFeatureRequiredException(AccountService.BetaSyncRequirement);
+            LimitTo(invitationDeadline, _invitationExpiry ??= CreateExpiryTimer());
+        }
+        DateTimeOffset? CapByInvitation(DateTimeOffset? expiry) =>
+            expiry is null || invitationEnd < expiry ? invitationEnd : expiry;
+
         Token.ThrowIfCancellationRequested();
-        if (_feature != DeviceFeature.OfficialR2Sync) return status.Membership.EntitlementExpiresAt;
+        if (_feature != DeviceFeature.OfficialR2Sync) return CapByInvitation(status.Membership.EntitlementExpiresAt);
         var grant = await cloudTask!;
         if (allowRetainedRead && grant.Retention is { } retained && retained.MayRead(_accounts.Clock.GetUtcNow()))
         {
@@ -150,7 +167,7 @@ public sealed class SyncBuyoutSession : IDisposable
             var end = retained.RetentionExpiresAt;
             LimitTo(_initial.ExpiresAt is { } deadline && deadline < end ? deadline : end);
             Token.ThrowIfCancellationRequested();
-            return end;
+            return CapByInvitation(end);
         }
         var grantExpiry = grant.NeverExpires ? _initial.ExpiresAt : grant.ExpiresAt;
         if (!grant.SyncAvailable || grantExpiry is not { } expiry || expiry <= _accounts.Clock.GetUtcNow())
@@ -158,7 +175,7 @@ public sealed class SyncBuyoutSession : IDisposable
         LimitTo(_initial.ExpiresAt is { } sessionExpiry && sessionExpiry < expiry ? sessionExpiry : expiry);
         VerifiedOfficialCloud = grant;
         Token.ThrowIfCancellationRequested();
-        return expiry;
+        return CapByInvitation(expiry);
     }
 
     private DateTimeOffset? UsePersonalGrant(PersonalSyncGrant proof)
@@ -170,14 +187,17 @@ public sealed class SyncBuyoutSession : IDisposable
         return until;
     }
 
-    private void LimitTo(DateTimeOffset? expiry)
+    private ITimer CreateExpiryTimer() => _accounts.Clock.CreateTimer(static state => ((SyncBuyoutSession)state!).Stop(),
+        this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+    private void LimitTo(DateTimeOffset? expiry, ITimer? timer = null)
     {
         if (expiry is null) return;
         var remaining = expiry.Value - _accounts.Clock.GetUtcNow();
         if (remaining <= TimeSpan.Zero) { Stop(); return; }
         try
         {
-            _expiry.Change(remaining > TimeSpan.FromDays(48) ? TimeSpan.FromDays(48) : remaining,
+            (timer ?? _expiry).Change(remaining > TimeSpan.FromDays(48) ? TimeSpan.FromDays(48) : remaining,
                 Timeout.InfiniteTimeSpan);
         }
         catch (ObjectDisposedException) { }
@@ -278,6 +298,7 @@ public sealed class SyncBuyoutSession : IDisposable
         _accounts.StatusChanged -= AccountChanged;
         _accounts.MembershipChecked -= MembershipChecked;
         _accounts.StoreKitMembershipVerified -= EntitlementChecked;
+        _invitationExpiry?.Dispose();
         _expiry.Dispose();
         _stop.Dispose();
     }

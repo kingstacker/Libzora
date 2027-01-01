@@ -3931,6 +3931,13 @@
     <x:String x:Key="Ui.Auto.A569D2989A926F5E">Fish Audio 模型 {0} 不可用或账号权限不足，请检查模型和 API Key；不会自动切换模型。</x:String>
     <x:String x:Key="Ui.Account.AppleId">Apple ID</x:String>
     <x:String x:Key="Ui.Account.AppleSignIn">通过 Apple 登录</x:String>
+    <x:String x:Key="Ui.Auto.BF9646FEDB30AE62">账号仅向受邀用户开放，无需登录即可本地阅读。</x:String>
+    <x:String x:Key="Ui.Account.AppleInvitationHint">使用 Apple 隐藏邮箱注册时，转发地址须与受邀邮箱一致。建议先用受邀邮箱注册，再绑定 Apple ID。</x:String>
+    <x:String x:Key="Ui.Account.ContinueLocalReading">继续本地阅读</x:String>
+    <x:String x:Key="Ui.Auto.053C959EFF7B290E">本轮测试名额已满，仍可使用本地阅读功能。</x:String>
+    <x:String x:Key="Ui.Auto.B3FDB415E8DBEE3D">测试资格已到期，仍可使用本地阅读功能。</x:String>
+    <x:String x:Key="Ui.Auto.910CA033D1087F7C">当前仅开放受邀邮箱注册，请联系管理员。</x:String>
+    <x:String x:Key="Ui.Auto.7A6C2CFC7DC20C94">iCloud 和官方云同步需要有效的内测或公测资格。</x:String>
     <x:String x:Key="Ui.Account.AppleSignInHint">使用 Apple ID 登录或自动创建当前区域账号，也可在登录后与已有账号绑定。</x:String>
     <x:String x:Key="Ui.Account.BindApple">绑定 Apple ID</x:String>
     <x:String x:Key="Ui.Account.UnbindApple">解绑 Apple ID</x:String>

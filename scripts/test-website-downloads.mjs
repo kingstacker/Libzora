@@ -10,12 +10,19 @@ const html = readFileSync(new URL('../website/index.html', import.meta.url), 'ut
 const snapshotPath = fileURLToPath(new URL('../website/_release.json', import.meta.url));
 const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8'));
 const releasePage = 'https://github.com/kingstacker/Libzora/releases/latest';
+const betaHtml = html.match(/<section class="public-beta"[\s\S]*?<\/section>/)?.[0];
+
+function attributesOf(tag) {
+  return Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]));
+}
 
 function element(attributes = {}) {
   const attrs = new Map(Object.entries(attributes));
   const classes = new Set();
   return {
-    dataset: { downloadKey: attrs.get('data-download-key'), backupKey: attrs.get('data-backup-key') },
+    dataset: Object.fromEntries([...attrs].filter(([key]) => key.startsWith('data-')).map(([key, value]) =>
+      [key.slice(5).replace(/-([a-z])/g, (_, char) => char.toUpperCase()), value])),
+    hidden: attrs.has('hidden'),
     textContent: '',
     get href() { return attrs.get('href'); },
     set href(value) { attrs.set('href', value); },
@@ -29,7 +36,7 @@ function element(attributes = {}) {
 function harness() {
   const backups = [];
   const links = [...html.matchAll(/<a\b([^>]*)>/g)].map(([, tag]) => {
-    const attributes = Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]));
+    const attributes = attributesOf(tag);
     if (attributes['data-backup-key']) backups.push(element(attributes));
     return attributes['data-download-key'] ? element(attributes) : null;
   }).filter(Boolean);
@@ -37,14 +44,25 @@ function harness() {
   for (const key of new Set(links.map(link => link.dataset.downloadKey))) {
     nodes.set(`[data-file-meta="${key}"]`, element());
   }
+  for (const [tag, id] of betaHtml.matchAll(/<[^>]+\bid="([^"]+)"[^>]*>/g)) {
+    const node = element(attributesOf(tag));
+    node.hidden = /\shidden\b/.test(tag);
+    nodes.set(`#${id}`, node);
+  }
+  const betaLinks = [...betaHtml.matchAll(/<a data-beta-key="([^"]+)">.*?<\/a><a hidden>/g)].map(([, key]) => {
+    const link = element({ 'data-beta-key': key });
+    link.nextElementSibling = element({ hidden: '' });
+    return link;
+  });
+  const groups = { '[data-download-key]': links, '[data-backup-key]': backups, '[data-beta-key]': betaLinks };
   const document = {
     addEventListener() {},
     querySelector: selector => nodes.get(selector) ?? null,
-    querySelectorAll: selector => selector === '[data-download-key]' ? links : selector === '[data-backup-key]' ? backups : [],
+    querySelectorAll: selector => groups[selector] ?? [],
   };
   const context = vm.createContext({ document, navigator: {}, window: { location: { hash: '' } }, snapshot });
   vm.runInContext(source, context);
-  return { context, links, backups, nodes, run: code => vm.runInContext(code, context) };
+  return { context, links, backups, nodes, betaLinks, run: code => vm.runInContext(code, context) };
 }
 
 function nextRelease() {
@@ -225,6 +243,110 @@ test('source archives require a valid immutable release tag', () => {
   }
 });
 
+// Synthetic fixtures only. No release or Apple endpoint is contacted.
+const betaTag = 'v9.0.0-dev.12';
+const testFlight = 'https://testflight.apple.com/join/' + 'TestOnly';
+function betaManifest(mirrored = false, tag = betaTag) {
+  const release = mirrored ? mirroredSnapshot() : structuredClone(snapshot);
+  return JSON.parse(JSON.stringify({ ...release, draft: false, prerelease: true })
+    .replaceAll(snapshot.tag_name.slice(1), tag.slice(1)));
+}
+
+async function simulateBeta(config, release = betaManifest()) {
+  const h = harness();
+  Object.assign(h.nodes.get('#beta').dataset, { desktopTag: '', testflightUrl: '' }, config);
+  h.calls = [];
+  h.context.fetch = async (url, options) => {
+    h.calls.push({ url, ...options });
+    if (release instanceof Error) throw release;
+    return { ok: release !== null, json: async () => release };
+  };
+  await h.run('loadPublicBeta()');
+  return h;
+}
+
+function assertDesktopPending(h) {
+  assert(h.nodes.get('#beta-files').hidden);
+  assert.equal(h.nodes.get('#beta-version').getAttribute('data-i18n'), 'editionBetaPending');
+  for (const link of h.betaLinks) assert(!link.href && !link.nextElementSibling.href);
+}
+
+test('the beta has no static links and requires an explicit dev tag and public TestFlight invitation', async () => {
+  assert.match(html, /href="#beta"/);
+  assert.doesNotMatch(betaHtml, /\bhref=|data-(?:download|backup)-key|data-version|data-release-link/);
+  const config = harness().nodes.get('#beta').dataset;
+  assert.equal(typeof config.desktopTag, 'string');
+  assert.equal(typeof config.testflightUrl, 'string');
+  const configured = await simulateBeta(config, betaManifest(false, config.desktopTag || betaTag));
+  assert.equal(configured.nodes.get('#beta-files').hidden, !config.desktopTag);
+  assert.equal(configured.nodes.get('#beta-ios').hidden, !config.testflightUrl);
+  for (const desktopTag of ['', snapshot.tag_name, 'v1.2.3-beta.1', 'v1.2.3-dev.0', 'v01.2.3-dev.1', `${betaTag}?x`]) {
+    const h = await simulateBeta({ desktopTag });
+    assert.deepEqual(h.calls, []);
+    assertDesktopPending(h);
+    assert(h.nodes.get('#beta-ios').hidden && !h.nodes.get('#beta-ios').href);
+    assert(!h.nodes.get('#beta-ios-pending').hidden);
+  }
+});
+
+test('only the approved complete dev inventory renders, independently of stable downloads and language keys', async () => {
+  for (const mirrored of [true, false]) {
+    const release = betaManifest(mirrored);
+    const h = await simulateBeta({ desktopTag: betaTag }, release);
+    assert.deepEqual(h.calls, [{ url: '/update-manifest-dev.json', cache: 'no-store', mode: 'same-origin', redirect: 'error' }]);
+    assert.equal(h.nodes.get('#latest-version').textContent, '');
+    assert(!h.nodes.get('#beta-files').hidden);
+    assert.equal(h.nodes.get('#beta-version').getAttribute('data-i18n'), null);
+    assert.equal(h.nodes.get('#beta-version').textContent, betaTag);
+    assert.equal(h.betaLinks.length, 7);
+    assert.equal(new Set(h.betaLinks.map(link => link.href)).size, 7);
+    await assert.rejects(h.run('fetchRelease("_release.json")'), /Invalid release payload/);
+    h.run('setFallbackLinks(); renderRelease(snapshot)');
+    assert.equal(h.nodes.get('#latest-version').textContent, snapshot.tag_name);
+    for (const link of h.betaLinks) {
+      const file = release.assets.find(asset => asset.browser_download_url === link.href);
+      assert(file && /\.(exe|zip|dmg|deb|txt)$/.test(file.name));
+      assert.equal(link.nextElementSibling.hidden, !mirrored);
+      assert.equal(link.nextElementSibling.href, file.mirror_urls?.[0]);
+    }
+  }
+});
+
+test('missing, stale, cross-channel, malformed and untrusted beta manifests never fall back to other downloads', async () => {
+  const valid = betaManifest(true);
+  const [file, ...rest] = valid.assets;
+  const change = patch => ({ ...valid, assets: [{ ...file, ...patch }, ...rest] });
+  const wrongName = file.name.replace('9.0.0-dev.12', '9.0.0');
+  for (const release of [null, new Error('offline'), snapshot, betaManifest(false, 'v9.0.0-dev.13'),
+    { ...valid, prerelease: false }, { ...valid, draft: true }, { ...valid, published_at: '' },
+    { ...valid, html_url: snapshot.html_url }, { ...valid, assets: rest }, { ...valid, assets: [...rest, file, file] },
+    change({ size: 0 }), change({ name: wrongName, browser_download_url: file.browser_download_url.replace(file.name, wrongName),
+      mirror_urls: [file.mirror_urls[0].replace(file.name, wrongName)] }),
+    change({ browser_download_url: file.browser_download_url.replace('libzora.org', 'libzora.org.invalid') }),
+    change({ browser_download_url: file.mirror_urls[0].replace(betaTag, snapshot.tag_name), mirror_urls: undefined }),
+    change({ mirror_urls: [] }), change({ mirror_urls: [file.mirror_urls[0], 'https://example.invalid'] }),
+    change({ mirror_urls: [file.mirror_urls[0].replace('kingstacker', 'someone-else')] })]) {
+    const h = await simulateBeta({ desktopTag: betaTag, testflightUrl: testFlight }, release);
+    assert.equal(h.calls.length, 1);
+    assertDesktopPending(h);
+    assert.equal(h.nodes.get('#beta-ios').href, testFlight);
+    assert(!h.nodes.get('#beta-ios').hidden && h.nodes.get('#beta-ios-pending').hidden);
+  }
+});
+
+test('TestFlight accepts only an exact Apple HTTPS public join URL, independent of desktop approval', async () => {
+  for (const testflightUrl of [testFlight.replace('https:', 'http:'), testFlight.replace('apple.com', 'apple.com.invalid'),
+    testFlight.replace('apple.com', 'apple.com@invalid.test'), testFlight.replace('/join/', '/apps/'),
+    testFlight.slice(0, -1), testFlight + '?next=other', testFlight + '#details', testFlight + '/more']) {
+    const h = await simulateBeta({ desktopTag: betaTag, testflightUrl });
+    assert(h.nodes.get('#beta-ios').hidden && !h.nodes.get('#beta-ios').href);
+    assert(!h.nodes.get('#beta-files').hidden);
+  }
+  const iosOnly = await simulateBeta({ testflightUrl: testFlight });
+  assert.equal(iosOnly.nodes.get('#beta-ios').href, testFlight);
+  assert.deepEqual(iosOnly.calls, []);
+});
+
 test('the hero keeps four actual macOS captures distinct from the illustrated guide', () => {
   const pictures = [...html.matchAll(/<picture>([\s\S]*?)<\/picture>/g)].map(match => match[1]);
   assert.equal(pictures.length, 4);
@@ -403,6 +525,38 @@ test('Telegram and support email have exact direct destinations and three locali
     assert(link.includes(title));
     for (const lang of ['zh-CN', 'zh-Hant', 'en']) assert(link.includes('lang="' + lang + '"'));
     if (ref.startsWith('https:')) assert(link.includes('rel="noopener noreferrer"'));
+  }
+});
+
+test('beta admission and website privacy are localized independently of stable plan offers', async () => {
+  const privacy = readFileSync(new URL('../website/privacy.html', import.meta.url), 'utf8');
+  const h = harness();
+  h.context.fetch = async url => ({
+    ok: true,
+    json: async () => JSON.parse(readFileSync(new URL(`../website/${url}`, import.meta.url), 'utf8')),
+  });
+  const english = await h.run('loadTranslations("en-US")');
+  const deferred = await h.run('loadTranslations("ja-JP")');
+  for (const [lang, guest, admission, theme, plans] of [
+    ['zh-CN', /游客/, /受邀.*注册和登录.*累计.*50/, /语言和明暗主题/, /正式版.*公测/],
+    ['zh-Hant', /訪客/, /受邀.*註冊和登入.*累計.*50/, /語言和明暗主題/, /正式版.*公測/],
+    ['en-US', /guest/, /invited.*register or sign in.*cumulative.*50/, /language and light or dark theme/, /stable release.*public beta/],
+  ]) {
+    const copy = await h.run(`loadTranslations("${lang}")`);
+    for (const [, key] of betaHtml.matchAll(/data-i18n="(editionBeta\w+)"/g)) {
+      assert(copy[key]?.trim(), `${lang} ${key}`);
+      assert.equal(deferred[key], english[key]);
+      if (lang !== 'en-US') assert.notEqual(copy[key], english[key]);
+    }
+    assert.match(copy.editionBetaAccess, guest);
+    assert.match(copy.editionBetaAccess, /TestFlight/);
+    assert.match(copy.editionBetaInvite, admission);
+    assert.match(copy.editionBetaInvite, /Apple/);
+    assert.match(copy.membershipPreviewLead, plans);
+    const article = privacy.split(`<article data-legal="${lang}"`)[1].split('</article>')[0];
+    const site = article.split('<p>').find(row => row.includes('dl.libzora.org'))?.split('</p>')[0];
+    assert.match(site, theme);
+    assert.match(site, /GitHub.*TestFlight.*IP/);
   }
 });
 

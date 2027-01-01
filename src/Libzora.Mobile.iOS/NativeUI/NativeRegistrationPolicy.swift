@@ -50,6 +50,14 @@ struct NativeRegistrationPolicy {
     mutating func applyRetry(after seconds: Int, now: Date) {
         resendAt = max(resendAt, now.addingTimeInterval(TimeInterval(min(86400, max(1, seconds)))))
     }
+    // Keep the verification form in sync with AccountApiException.EndsRegistration.
+    static func endsRegistration(_ code: String) -> Bool {
+        switch code {
+        case "registration_expired", "OTP_EXPIRED", "registration_already_completed",
+             "registration_not_allowed", "beta_invitation_required", "beta_capacity_reached": return true
+        default: return false
+        }
+    }
     mutating func clear() { invalidatePending(); resendAt = .distantPast }
     /// Editing credentials invalidates the code, not the server's resend limit.
     mutating func invalidatePending() { pending = nil; isResumed = false }

@@ -11,6 +11,74 @@ namespace Libzora.Ui.Tests;
 
 public sealed partial class SettingsTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FullBetaInvitationPrecedesBothFormsAndReturnsToLibrary(bool appleSupported) => Run(async () =>
+    {
+        var apple = new CancelingAppleProvider(appleSupported);
+        await using var scope = await TestWindow.Create(appleSignInProvider: apple, initialAccountRegion: AccountRegion.International);
+        scope.Get<Button>("AccountNavigationButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var host = scope.Get<ContentControl>("AccountCenterHost");
+        await Until(() => host.Content is AccountCenterView && host.IsVisible);
+        var page = Assert.IsType<AccountCenterView>(host.Content);
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        page.ForceBetaUiForTest = true;
+        await page.RefreshAsync();
+        var local = Get<Button>("ContinueLocalReadingButton");
+        foreach (var mode in new[] { 0, 1 })
+        {
+            Get<ComboBox>("ModeBox").SelectedIndex = mode;
+            await Render();
+            var notice = Get<Border>("RegistrationNoticeBorder");
+            Assert.True(notice.IsVisible);
+            Assert.Same(notice, Get<StackPanel>("SignInPanel").Children[0]);
+            Assert.Equal(UiText.Get("账号仅向受邀用户开放，无需登录即可本地阅读。"), Get<TextBlock>("RegistrationNoticeText").Text);
+            Assert.True(local.IsVisible && local.IsEnabled);
+            Assert.Equal(local.Content, AutomationProperties.GetName(local));
+            Assert.Equal(appleSupported, Get<TextBlock>("AppleInvitationHint").IsVisible);
+            Assert.False(Get<TextBlock>("AppleSignInHint").IsVisible);
+            Assert.True(Get<Button>("SubmitButton").IsEnabled);
+        }
+        Get<TextBox>("PasswordBox").Text = MembershipHttpHandler.Password;
+        local.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(host.IsVisible);
+        Assert.True(scope.Get<Grid>("LibraryWorkspace").IsVisible);
+        Assert.Equal("", Get<TextBox>("PasswordBox").Text);
+        Assert.Equal(0, apple.Calls);
+    });
+
+    [Fact]
+    public Task FullBetaInvitationIsHiddenWhileResettingPasswordAndAfterSigningIn() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        using var handler = new MembershipHttpHandler();
+        using var http = new HttpClient(handler);
+        using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
+        await service.SelectRegionAsync(AccountRegion.International);
+        var page = new AccountCenterView(service) { ForceBetaUiForTest = true };
+        T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
+        void Click(string name) => Get<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            MountAccountCenter(scope, page);
+            await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Get<TextBox>("UsernameBox").Text = handler.User.Username;
+            Click("ForgotPasswordButton");
+            await Until(() => Get<StackPanel>("ResetPanel").IsVisible && Get<StackPanel>("SignInPanel").IsEnabled);
+            Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+            Assert.False(Get<Button>("ContinueLocalReadingButton").IsVisible);
+            Click("ResetCancelButton");
+            Assert.True(Get<Border>("RegistrationNoticeBorder").IsVisible);
+            Get<TextBox>("PasswordBox").Text = MembershipHttpHandler.Password;
+            Click("SubmitButton");
+            await Until(() => Get<StackPanel>("AccountPanel").IsVisible);
+            Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+            Assert.False(Get<Button>("ContinueLocalReadingButton").IsVisible);
+        }
+        finally { UnmountAccountCenter(scope, page); }
+    });
+
     [Fact]
     public Task OpeningAccountCenterWithSavedChinaRegionShowsUnavailableDialog() => Run(async () =>
     {
@@ -33,7 +101,7 @@ public sealed partial class SettingsTests
         using var http = new HttpClient(handler);
         using var service = new AccountService(scope.Paths, new AccountTestProtector(), http);
         await service.SelectRegionAsync(AccountRegion.International);
-        var page = new AccountCenterView(service, showNoticeDialog: (_, _) => Task.CompletedTask);
+        var page = new AccountCenterView(service, showNoticeDialog: (_, _) => Task.CompletedTask) { ForceBetaUiForTest = true };
         T Get<T>(string name) where T : Control => page.FindControl<T>(name)!;
         void Click(string name) => Get<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var progress = (AccountRegistrationProgress)typeof(AccountCenterView).GetField("_registration", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
@@ -65,6 +133,8 @@ public sealed partial class SettingsTests
 
             Get<ComboBox>("RegionBox").SelectedIndex = (int)AccountRegion.China;
             await Until(() => Get<Button>("SubmitButton").IsEnabled);
+            Assert.False(Get<Border>("RegistrationNoticeBorder").IsVisible);
+            Assert.False(Get<Button>("ContinueLocalReadingButton").IsVisible);
             Assert.Null(progress.Pending);
             Assert.Equal(default, progress.ResendAt);
             Assert.Equal("", Get<TextBox>("PasswordBox").Text);

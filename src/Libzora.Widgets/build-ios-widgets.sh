@@ -1,9 +1,8 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Build a self-contained WidgetKit app extension. The .NET iOS app embeds and
-# signs it through AdditionalAppExtensions; this script produces the bundle
-# and, for provisioned devices, the complete signing entitlements.
+# The .NET iOS app embeds and signs this WidgetKit extension through
+# AdditionalAppExtensions. The enclosing app owns the shared font and portraits.
 native_rid="$1"
 native_output="$2"
 native_configuration="$3"
@@ -18,7 +17,6 @@ case "$policy" in
   *) print -u2 "Unknown widget distribution policy."; exit 2 ;;
 esac
 source_dir="${0:A:h}/Shared"
-font_dir="${0:A:h}/../Libzora.App/Assets/Fonts"
 appex="$native_output/LibzoraWidgets.appex"
 # Simulator builds read entitlements from the Mach-O __TEXT,__entitlements
 # section, not from the ad-hoc signature. Embed the same App Group file that
@@ -35,8 +33,9 @@ esac
 native_flags=(-O)
 if [[ "$native_configuration" == Debug ]]; then
   native_flags=(-Onone -g)
-elif [[ "$native_rid" == ios-arm64 ]]; then
-  native_flags+=(-g)
+elif [[ "$native_configuration" == Release ]]; then
+  native_flags=(-Osize)
+  if [[ "$native_rid" == ios-arm64 ]]; then native_flags+=(-g); fi
 fi
 # Simulator code signing is ad-hoc and the entitlement lookup reads the
 # Mach-O section; device signatures carry the entitlements instead.
@@ -45,6 +44,8 @@ if [[ "$native_rid" != ios-arm64 ]]; then
   entitlement_flags=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements_path")
 fi
 
+# Recreate just the generated extension, dropping old Fonts/ and
+# ReadingCompanions/ copies even when reusing a pre-migration build directory.
 rm -rf "$appex"
 mkdir -p "$appex"
 if [[ "$native_rid" == ios-arm64 && -n "$provisioning_profile" ]]; then
@@ -88,7 +89,7 @@ native_sdk_build="$(xcrun --sdk "$native_sdk" --show-sdk-build-version)"
 # receives descriptors (it reports "connection to service ... invalidated").
 xcrun --sdk "$native_sdk" swiftc \
   -sdk "$native_sdk_path" -target "$native_target" -swift-version 5 \
-  -parse-as-library -emit-executable -module-name LibzoraWidgets \
+  -application-extension -parse-as-library -emit-executable -module-name LibzoraWidgets \
   -module-cache-path "$native_output/module-cache" \
   "${native_flags[@]}" \
   -framework WidgetKit -framework SwiftUI -framework UIKit -framework Foundation \
@@ -104,10 +105,6 @@ if [[ "$native_rid" == ios-arm64 && "$native_configuration" == Release ]]; then
 else
   rm -rf "$appex/LibzoraWidgets.dSYM"
 fi
-mkdir -p "$appex/Fonts"
-cp "$font_dir/KingHwaOldSong-v3.0.ttf" "$font_dir/KingHwaOldSong-LICENSE.txt" "$appex/Fonts/"
-mkdir -p "$appex/ReadingCompanions"
-cp "${0:A:h}/CompanionAssets/"*.png "$appex/ReadingCompanions/"
 cp "${0:A:h}/PrivacyInfo.xcprivacy" "$appex/PrivacyInfo.xcprivacy"
 cat > "$appex/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -131,7 +128,6 @@ cat > "$appex/Info.plist" <<EOF
   <key>DTSDKName</key><string>$native_sdk$native_sdk_version</string>
   <key>MinimumOSVersion</key><string>17.0</string>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
-  <key>UIAppFonts</key><array><string>Fonts/KingHwaOldSong-v3.0.ttf</string></array>
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>

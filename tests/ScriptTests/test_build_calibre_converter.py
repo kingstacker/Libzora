@@ -147,26 +147,35 @@ class BuildCalibreConverterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 merge.merge(source, root / "invalid")
 
-    def test_installers_prepare_compressed_payload_before_launch(self):
+    def test_installers_do_not_prepare_converter_or_remove_existing_installs(self):
         root = SCRIPT_PATH.parent.parent
-        windows = (root / "installer/Libzora.iss").read_text()
-        macos = (root / "scripts/macos/LibzoraInstaller.swift").read_text()
+        windows = (root / "installer/Libzora.iss").read_text(encoding="utf-8-sig")
+        macos = (root / "scripts/macos/LibzoraInstaller.swift").read_text(encoding="utf-8")
         linux = (root / "scripts/build-linux-release.sh").read_text()
-        self.assertIn('Parameters: "--install-bundled-converter"', windows)
-        self.assertLess(windows.index('Parameters: "--install-bundled-converter"'), windows.index('Description: "{cm:LaunchProgram'))
-        self.assertEqual(macos.count("try prepareBundledConverter(targetBundleURL)"), 2)
-        self.assertIn('process.arguments = ["--install-bundled-converter"]', macos)
-        self.assertIn('"$package_root/DEBIAN/postinst"', linux)
-        self.assertIn("sha256sum -c SHA256SUMS.txt", linux)
-        self.assertIn('/usr/bin/tar -xJf "$archive"', linux)
+        self.assertNotIn("--install-bundled-converter", windows + macos + linux)
+        self.assertNotIn("Calibre", windows.split("[InstallDelete]")[1].split("[Files]")[0])
+        self.assertIn('Description: "{cm:LaunchProgram', windows)
+        self.assertIn("Check: WizardSilent", windows)
+        self.assertNotIn("prepareBundledConverter", macos)
+        self.assertNotIn("DEBIAN/postinst", linux)
+        # Only the read-only package inspection may reference this installed path.
+        references = [line.strip() for line in linux.splitlines() if "/opt/libzora/Calibre" in line]
+        self.assertEqual(references, ['tar -xOf - ./opt/libzora/CalibreConverter/manifest.json > "$work_root/deb.json"'])
+        self.assertNotIn("Suggests: calibre", linux)
 
-    def test_build_entrypoints_include_compressed_converter(self):
-        root = SCRIPT_PATH.parent
-        for file in ["Build-Release.ps1", "build-macos-release.sh", "build-linux-release.sh"]:
-            content = (root / file).read_text()
-            self.assertIn("bundle-calibre-converter.py", content)
-            self.assertIn("CalibreConverter", content)
-        self.assertNotIn("Suggests: calibre", (root / "build-linux-release.sh").read_text())
+    def test_build_entrypoints_split_after_merge_before_packaging_or_signing(self):
+        for file, last_merge, package in [
+            ("Build-Release.ps1", "Merge-McpPayload -AppPayloadDirectory", "Compress-Archive"),
+            ("build-macos-release.sh", "merge-calibre-bundles.py", 'sign_macos_app "$app_root"'),
+            ("build-linux-release.sh", "merge-mcp-payload.py", 'tar -C "$publish_root"'),
+        ]:
+            with self.subTest(file=file):
+                content = (SCRIPT_PATH.parent / file).read_text()
+                split = content.index("split-calibre-components.py")
+                self.assertLess(content.index("bundle-calibre-converter.py"), split)
+                self.assertLess(content.index(last_merge), split)
+                self.assertLess(split, content.index(package))
+                self.assertIn("--output-root", content[split:content.index(package)])
 
 
 if __name__ == "__main__":

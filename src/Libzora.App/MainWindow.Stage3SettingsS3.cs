@@ -29,7 +29,6 @@ public partial class MainWindow
             SelectLanguageItem(UiLanguageBox, _appSettings.UiLanguage);
             CalibrePathBox.Text = _appSettings.CalibrePath;
             NetworkProxyBox.Text = _appSettings.Translation.GoogleProxyAddress;
-            UpdateCalibreDetectionStatus();
             AiEnabledCheck.IsChecked = _appSettings.AiEnabled;
             DeleteBookAnnotationsCheck.IsChecked = _appSettings.DeleteAnnotationsWhenDeletingBook;
             AutoBackupCheck.IsChecked = _appSettings.AutoBackupEnabled;
@@ -38,6 +37,7 @@ public partial class MainWindow
             AutoGenerateReaderFormatsCheck.IsChecked = _appSettings.AutoGenerateEpubAndAzw3OnImport;
             CollectionsMutuallyExclusiveCheck.IsChecked = _appSettings.CollectionsMutuallyExclusive;
             NetworkEnabledCheck.IsChecked = _appSettings.NetworkEnabled;
+            UpdateCalibreDetectionStatus();
             PluginDeveloperModeCheck.IsChecked = _appSettings.PluginDeveloperMode;
             PluginBackgroundTasksCheck.IsChecked = _appSettings.PluginBackgroundTasksEnabled;
             InstallPluginFromFolderButton.IsVisible = _appSettings.PluginDeveloperMode;

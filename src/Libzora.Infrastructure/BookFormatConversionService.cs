@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Libzora.Core;
@@ -147,14 +148,14 @@ public sealed class BookFormatConversionService : IBookFormatConverter
         FormatConversionMetadata? metadata)
     {
         var executable = LocateExecutable();
-        if (executable is null && CalibreSetupService.FindBundledConverterDirectory(AppContext.BaseDirectory) is not null)
+        if (executable is null)
         {
+            if (!CalibreSetupService.HasBundledConverterArchive(AppContext.BaseDirectory,
+                    CalibreExecutableLocator.CurrentOperatingSystem(), RuntimeInformation.ProcessArchitecture))
+                throw new InvalidOperationException(CalibreSetupService.MissingConverterMessage);
             using var setup = new CalibreSetupService();
             executable = (await setup.InstallCalibreAsync(cancellationToken: cancellationToken)).ExecutablePath;
         }
-        if (executable is null)
-            throw new InvalidOperationException(
-                "未找到 Calibre 转换器。请安装 Calibre，或在设置中指定 ebook-convert 路径后重试。 ");
 
         var isKfx = sourceFormat == "kfx";
         if (isKfx)

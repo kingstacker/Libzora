@@ -316,6 +316,47 @@ class DispatchChecks(unittest.TestCase):
                 ios['main']()
             run.assert_not_called()
 
+    def test_converter_assets_require_exact_pairs_and_corresponding_source(self):
+        check = PREFLIGHT['component_checksums']
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            folder = root / 'components'
+            folder.mkdir()
+            content = b'fixture source'
+            pin = {'size': len(content), 'sha256': hashlib.sha256(content).hexdigest()}
+            lock = {'version': '9.21.0', 'files': {'calibre-9.21.0.tar.xz': pin, 'kfx-input-bundled.zip': pin}}
+            (root / 'calibre-bundles.lock.json').write_text(json.dumps(lock))
+            for rid in ('linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64', 'win-x64'):
+                ext = 'zip' if rid == 'win-x64' else 'tar.xz'
+                tool = folder / f'calibre-converter-9.21.0-{rid}.{ext}'
+                tool.write_bytes(b'fixture')
+                meta = {'name': tool.name, 'size': 7, 'sha256': hashlib.sha256(b'fixture').hexdigest()}
+                source = folder / f'calibre-source-9.21.0-{rid}.zip'
+                with zipfile.ZipFile(source, 'w') as z:
+                    z.writestr('manifest.json', json.dumps({'version': '9.21.0', 'releaseTag': 'v1.1.10', 'files': [meta]}))
+                    for f in ('README.txt', 'calibre-bundles.lock.json', 'build-calibre-converter.py', 'bundle-calibre-converter.py'):
+                        z.writestr('CorrespondingSource/' + f, b'fixture')
+                    z.writestr('CorrespondingSource/calibre-9.21.0.tar.xz', content)
+                    for f in ('SHA256SUMS.txt', 'LICENSE', 'kfx-input-bundled.zip'):
+                        z.writestr(f, content)
+                    if rid.startswith('osx-'):
+                        z.writestr('CorrespondingSource/macos/CalibreConverter.entitlements', content)
+            with patch.dict(check.__globals__, HERE=root):
+                self.assertEqual(10, len(check('1.1.10', folder).splitlines()))
+                with self.assertRaises(ValueError):
+                    check('1.1.10-dev.1', folder)
+                tool.write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    check('1.1.10', folder)
+                tool.write_bytes(b'fixture')
+                pin['sha256'] = '0' * 64
+                (root / 'calibre-bundles.lock.json').write_text(json.dumps(lock))
+                with self.assertRaises(ValueError):
+                    check('1.1.10', folder)
+                source.unlink()
+                with self.assertRaises(ValueError):
+                    check('1.1.10', folder)
+
     def test_release_sections_and_exact_inventory(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)

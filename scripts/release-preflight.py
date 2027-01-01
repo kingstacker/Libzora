@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
 import runpy
 import subprocess
 import sys
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -53,8 +55,12 @@ def checksums(version, folder):
         'win-x64-setup.exe', 'win-x64-portable.zip', 'osx-arm64.dmg', 'osx-x64.dmg',
         'linux-arm64.tar.gz', 'linux-x64.tar.gz')}
     names.update(f'libzora_{version}_{arch}.deb' for arch in ('arm64', 'amd64'))
-    if {p.name for p in folder.iterdir()} != names:
-        raise ValueError('Unexpected or missing desktop packages.')
+    return inventory_checksums(folder, names)
+
+
+def inventory_checksums(folder, names):
+    if folder.is_symlink() or {p.name for p in folder.iterdir()} != names:
+        raise ValueError('Unexpected or missing release files.')
     lines = []
     for name in sorted(names):
         path = folder / name
@@ -65,14 +71,60 @@ def checksums(version, folder):
     return ''.join(lines)
 
 
+def component_checksums(version, folder):
+    # The five converters are release attachments, never desktop updater assets.
+    # Read only bounded metadata and stream the source digest; do not extract or run them.
+    lock = json.loads((HERE / 'calibre-bundles.lock.json').read_text(encoding='utf-8'))
+    tool = lock['version']
+    if not re.fullmatch(BASE, tool):
+        raise ValueError('Invalid converter version.')
+    pairs = {}
+    for rid in ('win-x64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64'):
+        extension = 'zip' if rid == 'win-x64' else 'tar.xz'
+        pairs[f'calibre-converter-{tool}-{rid}.{extension}'] = f'calibre-source-{tool}-{rid}.zip'
+    result = inventory_checksums(folder, set(pairs) | set(pairs.values()))
+    digests = {name: digest for digest, name in (line.split('  ', 1) for line in result.splitlines())}
+    source = f'calibre-{tool}.tar.xz'
+    pin = lock['files'][source]
+    plugin = 'kfx-input-bundled.zip'
+    plugin_pin = lock['files'][plugin]
+    for name, bundle in pairs.items():
+        with zipfile.ZipFile(folder / bundle) as archive:
+            files = archive.namelist()
+            required = {'manifest.json', 'LICENSE', 'SHA256SUMS.txt', plugin, 'CorrespondingSource/' + source,
+                        'CorrespondingSource/README.txt', 'CorrespondingSource/calibre-bundles.lock.json',
+                        'CorrespondingSource/build-calibre-converter.py', 'CorrespondingSource/bundle-calibre-converter.py'}
+            if '-osx-' in name:
+                required.add('CorrespondingSource/macos/CalibreConverter.entitlements')
+            if len(files) != len(set(files)) or required != set(files):
+                raise ValueError('Missing or duplicate converter source material.')
+            for entry in required:
+                limit = lock['files'].get(entry.removeprefix('CorrespondingSource/'), {}).get('size', 1024 * 1024)
+                if not 0 < archive.getinfo(entry).file_size <= limit:
+                    raise ValueError('Unexpected converter source material size.')
+            for entry, expected in [('CorrespondingSource/' + source, pin), (plugin, plugin_pin)]:
+                with archive.open(entry) as stream:
+                    if POLICY['package_sha'](stream) != expected['sha256']:
+                        raise ValueError('Incorrect corresponding Calibre source or plugin.')
+            manifest = json.loads(archive.read('manifest.json'))
+            matches = [f for f in manifest['files'] if f['name'] == name]
+            if (manifest.get('releaseTag') != 'v' + version or manifest.get('version') != tool
+                    or len(matches) != 1 or matches[0].get('sha256') != digests[name]
+                    or matches[0].get('size') != (folder / name).stat().st_size):
+                raise ValueError('Converter does not match its release and source manifest.')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--deployment', choices=BRANCH, required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--ref', help='Simulate a target branch locally. Actions always uses its actual ref.')
     parser.add_argument('--actions', action='store_true', help='Require an immutable workflow dispatch checkout')
-    parser.add_argument('--packages', type=Path, help='Check exact desktop package inventory and print SHA256SUMS')
-    parser.add_argument('--notes', choices=('zh-CN', 'en-US'))
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument('--components', type=Path, help='Verify the optional converter and source pairs')
+    output.add_argument('--packages', type=Path, help='Check exact desktop package inventory and print SHA256SUMS')
+    output.add_argument('--notes', choices=('zh-CN', 'en-US'))
     args = parser.parse_args()
     mode, confirmation = 'dry-run', ''
     if args.actions:
@@ -85,6 +137,9 @@ def main():
     else:
         ref = args.ref or subprocess.check_output(['git', '-C', str(ROOT), 'symbolic-ref', 'HEAD'], text=True).strip()
     validate(args.deployment, args.version, ref, mode, confirmation)
+    if args.components:
+        print(component_checksums(args.version, args.components), end='')
+        return
     if args.packages:
         print(checksums(args.version, args.packages), end='')
         return

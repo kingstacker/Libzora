@@ -57,20 +57,22 @@ def read_json(url):
         return json.loads(response.read(16 * 1024 * 1024))
 
 
-def inventory(release, tag):
+def inventory(release, tag, names=None):
+    if names is None:
+        names = packages(tag) | {SUMS, MANIFEST}
     if (release['tag_name'] != tag or release['draft'] or not release['published_at']
             or release['prerelease'] is not bool(version(tag)[3])):
         raise ValueError('Not a published release in the requested channel')
     assets = {}
     for asset in release['assets']:
         name = asset['name']
-        if name not in packages(tag) | {SUMS, MANIFEST}:
+        if name not in names:
             continue
         if (name in assets or asset['state'] != 'uploaded' or asset['size'] <= 0
                 or not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest') or '')):
             raise ValueError('Missing or invalid GitHub asset digest or size')
         assets[name] = asset
-    if set(assets) != packages(tag) | {SUMS, MANIFEST}:
+    if set(assets) != names:
         raise ValueError('Incomplete GitHub desktop inventory')
     return assets
 
@@ -245,21 +247,48 @@ def prune(store, tag):
     raise ValueError('Website has not switched to the verified release; previous mirrors retained')
 
 
-def publish(store, folder, tag):
-    version(tag)
-    release = read_json(f'{API}/tags/{tag}')
-    assets = inventory(release, tag)
-    names = [*sorted(packages(tag)), SUMS]
-    # Only allow the eight reviewed binaries and checksum, including on a manual retry.
-    for name in names:
+def verify_local_files(folder, assets, sums):
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError('Invalid release directory')
+    for name, asset in assets.items():
         path = folder / name
         if path.is_symlink() or not path.is_file():
             raise ValueError('Missing or non-regular release file')
         with path.open('rb') as stream:
-            verify_bytes(stream, assets[name])
-    expected = sorted(f"{assets[name]['digest'][7:]}  {name}" for name in names if name != SUMS)
-    if sorted((folder / SUMS).read_text(encoding='ascii').splitlines()) != expected:
-        raise ValueError('SHA256SUMS does not match published packages')
+            verify_bytes(stream, asset)
+    expected = sorted(f"{asset['digest'][7:]}  {name}" for name, asset in assets.items() if name != sums)
+    if sorted((folder / sums).read_text(encoding='ascii').splitlines()) != expected:
+        raise ValueError('Checksum file does not match published assets')
+
+
+def publish_converters(store, folder, release, tag):
+    # Never mirror a macOS pretrimmed input. Only allow final files from this published release.
+    tool = json.loads(Path(__file__).with_name('calibre-bundles.lock.json').read_bytes())['version']
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', tool):
+        raise ValueError('Invalid converter version')
+    rids = ('win-x64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64')
+    converters = {f'calibre-converter-{tool}-{rid}.' + ('zip' if rid == 'win-x64' else 'tar.xz') for rid in rids}
+    sources = {f'calibre-source-{tool}-{rid}.zip' for rid in rids}
+    sums = 'CALIBRE-SHA256SUMS.txt'
+    assets = inventory(release, tag, converters | sources | {sums})
+    verify_local_files(folder, assets, sums)
+    for name in sorted(converters):
+        asset = assets[name]
+        key = f"calibre/{tool}/{asset['digest'][7:]}/{name}"
+        existing = store.call('list-objects-v2', '--prefix', key).get('Contents', [])
+        if not any(item['Key'] == key for item in existing):
+            store.put(key, folder / name)
+        with public(f'{DIRECT}/{key}') as response:
+            verify_bytes(response, asset)
+        print(f'Verified {key}')
+
+
+def publish(store, folder, tag, components=None):
+    version(tag)
+    release = read_json(f'{API}/tags/{tag}')
+    assets = inventory(release, tag)
+    names = [*sorted(packages(tag)), SUMS]
+    verify_local_files(folder, {name: assets[name] for name in names}, SUMS)
     keys = store.keys()
     for name in names:
         key = f'{tag}/{name}'
@@ -271,6 +300,8 @@ def publish(store, folder, tag):
         if name != SUMS:
             verify_range(url, assets[name]['size'])
         print(f'Verified {key}')
+    if components is not None:
+        publish_converters(store, components, release, tag)
 
 
 def main():
@@ -279,6 +310,7 @@ def main():
     upload = modes.add_parser('publish')
     upload.add_argument('--tag', required=True)
     upload.add_argument('--packages', type=Path, required=True)
+    upload.add_argument('--components', type=Path, help='Mirror verified final converter assets by content hash')
     upload.add_argument('--prune', action='store_true', help='After public cutover, keep three stable or one dev release')
     update = modes.add_parser('refresh')
     update.add_argument('--directory', type=Path, required=True)
@@ -289,7 +321,7 @@ def main():
         refresh(args.directory, args.channel, args.github_only)
     else:
         store = R2()
-        publish(store, args.packages, args.tag)
+        publish(store, args.packages, args.tag, args.components)
         if args.prune:
             prune(store, args.tag)
 

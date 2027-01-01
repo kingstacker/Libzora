@@ -137,14 +137,47 @@ enum KkTheme {
     }
 }
 
-/// Fonts belong to each extension process. iOS can load UIAppFonts at launch;
-/// explicit registration also handles macOS and snapshots rendered before that.
+/// Only an embedded iOS widget looks outside its own bundle, and only in the
+/// enclosing signed .app. No App Group setup or first launch is required.
+enum KkWidgetResources {
+    private static let containingApp: Bundle? = {
+        #if os(iOS)
+        let widget = Bundle.main.bundleURL
+        let plugins = widget.deletingLastPathComponent()
+        let app = plugins.deletingLastPathComponent()
+        guard widget.pathExtension == "appex", plugins.lastPathComponent == "PlugIns",
+              app.pathExtension == "app" else { return nil }
+        return Bundle(url: app)
+        #else
+        return nil
+        #endif
+    }()
+
+    static func companionURL(_ name: String) -> URL? {
+        containingApp?.url(forResource: name, withExtension: "png", subdirectory: "ReadingCompanions")
+            ?? Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "ReadingCompanions")
+    }
+
+    static var fontURL: URL? {
+        let name = "KingHwaOldSong-v3.0"
+        #if os(iOS)
+        let app = containingApp ?? Bundle.main
+        if let url = app.url(forResource: name, withExtension: "ttf", subdirectory: "Assets/Fonts") {
+            return url
+        }
+        #endif
+        // macOS and standalone widgets keep their own copy.
+        return Bundle.main.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts")
+    }
+}
+
+/// The app's UIAppFonts registration does not carry over to the widget process.
+/// Register synchronously once, before SwiftUI resolves the first custom font.
 private enum KkWidgetFonts {
     static let bookFace = "KingHwaOldSong"
     static let available: Bool = {
         if isRegistered { return true }
-        guard let url = Bundle.main.url(forResource: "KingHwaOldSong-v3.0",
-                                        withExtension: "ttf", subdirectory: "Fonts") else { return false }
+        guard let url = KkWidgetResources.fontURL else { return false }
         CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         return isRegistered
     }()

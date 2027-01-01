@@ -25,6 +25,8 @@ native_sdk_path="$(xcrun --sdk "$native_sdk" --show-sdk-path)"
 native_flags=(-O)
 if [[ "$native_configuration" == Debug ]]; then
   native_flags=(-Onone -g -D DEBUG)
+elif [[ "$native_configuration" == Release ]]; then
+  native_flags=(-Osize)
 fi
 if [[ "$enable_account_ui" != "false" ]]; then
   native_flags+=(-D LIBZORA_ENABLE_ACCOUNT_UI)

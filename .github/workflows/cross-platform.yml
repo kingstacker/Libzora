@@ -33,7 +33,10 @@ jobs:
           python3 -I scripts/test-download-mirror.py
           python3 -I tests/ScriptTests/test_build_calibre_converter.py
           python3 -I tests/ScriptTests/test_calibre_bundles.py
+          python3 -I tests/ScriptTests/test_split_calibre_components.py
           python3 -I tests/ScriptTests/test_beta_config.py
+          python3 -I tests/ScriptTests/test_ios_bundle_size.py
+          python3 -I tests/ScriptTests/test_ios_native_ui_build.py
           python3 -I tests/ScriptTests/test_ios_testflight_packaging.py
           python3 -I tests/ScriptTests/test_macos_icloud_signing.py
           python3 -I scripts/test-third-party-notices.py

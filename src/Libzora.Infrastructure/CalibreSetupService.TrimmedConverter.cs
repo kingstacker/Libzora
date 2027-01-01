@@ -1,15 +1,8 @@
 using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Libzora.Infrastructure;
 
-/// <summary>
-/// Downloads, verifies and installs the trimmed headless Calibre converter
-/// archive into Libzora's managed per-user directory. Unavailable or invalid
-/// packages never trigger a full Calibre download.
-/// </summary>
 public sealed partial class CalibreSetupService
 {
     private const long MaximumTrimmedConverterDownloadBytes = 256L * 1024 * 1024;
@@ -27,109 +20,6 @@ public sealed partial class CalibreSetupService
         (DesktopOperatingSystem.Linux, Architecture.Arm64) => CalibreMirrorTarget.LinuxArm64Converter,
         _ => null
     };
-
-    internal async Task<CalibreSetupResult?> TryInstallTrimmedConverterAsync(
-        CalibreMirrorTarget target,
-        DesktopOperatingSystem operatingSystem,
-        string workDirectory,
-        string managedInstallRoot,
-        bool verifyMacOsCodeSignature,
-        IProgress<CalibreSetupProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        using var mirrorTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        mirrorTimeout.CancelAfter(TimeSpan.FromMinutes(10));
-        var mirrorToken = mirrorTimeout.Token;
-        CalibreMirrorFile? file;
-        Uri uri;
-        try
-        {
-            progress?.Report(new CalibreSetupProgress("正在检查精简版 Calibre 转换器…"));
-            using var response = await _httpClient.GetAsync(MirrorManifestUri, mirrorToken);
-            response.EnsureSuccessStatusCode();
-            EnsureTrustedDownloadUri(response.RequestMessage?.RequestUri ?? MirrorManifestUri);
-            await using var manifestStream = await response.Content.ReadAsStreamAsync(mirrorToken);
-            var manifest = await JsonSerializer.DeserializeAsync<CalibreMirrorManifest>(manifestStream, cancellationToken: mirrorToken);
-            file = manifest?.SelectFile(target);
-            if (file is null || file.Size > MaximumTrimmedConverterDownloadBytes)
-                return null;
-            uri = file.GetDownloadUri();
-            EnsureTrustedDownloadUri(uri);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException
-            or JsonException or InvalidDataException or IOException)
-        {
-            if (cancellationToken.IsCancellationRequested) throw;
-            return null;
-        }
-
-        var archiveName = Path.GetFileName(file.Name ?? "calibre-converter.tar.xz");
-        var archivePath = Path.Combine(workDirectory, archiveName);
-        var extractDirectory = Path.Combine(workDirectory, "extracted");
-        Directory.CreateDirectory(extractDirectory);
-
-        try
-        {
-            progress?.Report(new CalibreSetupProgress("正在下载精简版 Calibre 转换器…"));
-            await DownloadAsync(uri, archivePath, MaximumTrimmedConverterDownloadBytes, progress, mirrorToken);
-            await using (var stream = File.OpenRead(archivePath))
-            {
-                if (stream.Length != file.Size)
-                    throw new InvalidDataException("精简版转换器文件大小校验失败。");
-                var hash = await SHA256.HashDataAsync(stream, mirrorToken);
-                if (!Convert.ToHexString(hash).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("精简版转换器 SHA256 校验失败。");
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-
-            progress?.Report(new CalibreSetupProgress("正在解压并验证转换器…"));
-            await ExtractTrimmedArchiveSafelyAsync(archivePath, extractDirectory, cancellationToken);
-
-            var stagedExecutable = LocateExtractedConverterExecutable(extractDirectory, operatingSystem)
-                ?? throw new InvalidDataException("精简版转换器包中未找到 ebook-convert。");
-
-            if (operatingSystem == DesktopOperatingSystem.MacOS)
-            {
-                var stagedApp = FindEnclosingMacAppBundle(stagedExecutable)
-                    ?? throw new InvalidDataException("macOS 精简版转换器缺少 .app 包结构。");
-                if (verifyMacOsCodeSignature)
-                {
-                    var signature = await RunCommandAsync(
-                        "/usr/bin/codesign",
-                        ["--verify", "--deep", "--strict", stagedApp],
-                        cancellationToken);
-                    if (signature.ExitCode != 0)
-                        throw new InvalidOperationException($"精简版转换器签名校验失败：{signature.Detail}");
-                }
-
-                Directory.CreateDirectory(managedInstallRoot);
-                var destinationApp = Path.Combine(managedInstallRoot, "calibre-converter.app");
-                await ReplaceMacApplicationAsync(stagedApp, destinationApp, cancellationToken);
-                var installedExecutable = Path.Combine(destinationApp, "Contents", "MacOS", "ebook-convert");
-                if (!File.Exists(installedExecutable))
-                    throw new InvalidOperationException("安装后的精简版转换器缺少 ebook-convert。");
-                return new CalibreSetupResult(installedExecutable, "已安装精简版 Calibre 转换器。");
-            }
-
-            var stagedRoot = Path.GetDirectoryName(stagedExecutable)
-                ?? throw new InvalidDataException("精简版转换器目录结构无效。");
-            ReplaceManagedDirectory(stagedRoot, managedInstallRoot);
-            var finalExecutable = Path.Combine(
-                managedInstallRoot,
-                CalibreExecutableLocator.ToolName("ebook-convert", operatingSystem));
-            if (!File.Exists(finalExecutable))
-                throw new InvalidOperationException("安装后的精简版转换器缺少 ebook-convert。");
-            return new CalibreSetupResult(finalExecutable, "已安装精简版 Calibre 转换器。");
-        }
-        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException
-            or InvalidDataException or IOException)
-        {
-            if (cancellationToken.IsCancellationRequested) throw;
-            // Report an unavailable trimmed package to the caller; do not
-            // silently substitute a much larger full installer.
-            return null;
-        }
-    }
 
     internal static async Task ExtractTrimmedArchiveSafelyAsync(
         string archivePath,
@@ -162,7 +52,7 @@ public sealed partial class CalibreSetupService
             if (extract.ExitCode != 0)
                 throw new InvalidDataException($"无法解压转换器归档：{extract.Detail}");
 
-            ValidateExtractedDirectoryContainment(destinationDirectory);
+            ValidateExtractedDirectoryContainment(destinationDirectory, cancellationToken);
             return;
         }
 
@@ -209,6 +99,7 @@ public sealed partial class CalibreSetupService
             var buffer = new byte[81920];
             while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var read = source.Read(buffer, 0, buffer.Length);
                 if (read == 0) break;
                 totalExpanded += read;
@@ -246,7 +137,8 @@ public sealed partial class CalibreSetupService
         }
     }
 
-    internal static void ValidateExtractedDirectoryContainment(string rootDirectory)
+    internal static void ValidateExtractedDirectoryContainment(
+        string rootDirectory, CancellationToken cancellationToken = default)
     {
         var fullRoot = Path.GetFullPath(rootDirectory)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -266,6 +158,7 @@ public sealed partial class CalibreSetupService
             var currentDirectory = pendingDirectories.Pop();
             foreach (var entryPath in Directory.EnumerateFileSystemEntries(currentDirectory))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var attributes = File.GetAttributes(entryPath);
                 var isDirectory = (attributes & FileAttributes.Directory) != 0;
                 FileSystemInfo info = isDirectory ? new DirectoryInfo(entryPath) : new FileInfo(entryPath);
@@ -340,46 +233,13 @@ public sealed partial class CalibreSetupService
         return null;
     }
 
-    private static void ReplaceManagedDirectory(string stagedDirectory, string destinationDirectory)
-    {
-        if (Directory.Exists(destinationDirectory) && new DirectoryInfo(destinationDirectory).LinkTarget is not null)
-            throw new InvalidOperationException("目标转换器目录是符号链接，已拒绝自动覆盖。");
-
-        var parent = Path.GetDirectoryName(destinationDirectory);
-        if (!string.IsNullOrWhiteSpace(parent))
-            Directory.CreateDirectory(parent);
-
-        var backupDirectory = destinationDirectory + ".libzora-backup-" + Guid.NewGuid().ToString("N");
-        var hasBackup = false;
-        try
-        {
-            if (Directory.Exists(destinationDirectory))
-            {
-                Directory.Move(destinationDirectory, backupDirectory);
-                hasBackup = true;
-            }
-
-            CopyDirectoryPreservingLinks(stagedDirectory, destinationDirectory);
-            if (hasBackup)
-            {
-                TryDeleteDirectory(backupDirectory);
-                hasBackup = false;
-            }
-        }
-        catch
-        {
-            TryDeleteDirectory(destinationDirectory);
-            if (hasBackup && Directory.Exists(backupDirectory))
-                Directory.Move(backupDirectory, destinationDirectory);
-            throw;
-        }
-    }
-
-    private static void CopyDirectoryPreservingLinks(string sourceDirectory, string destinationDirectory)
+    private static void CopyDirectoryPreservingLinks(
+        string sourceDirectory, string destinationDirectory, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(destinationDirectory);
         foreach (var entry in Directory.EnumerateFileSystemEntries(sourceDirectory))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var name = Path.GetFileName(entry);
             var target = Path.Combine(destinationDirectory, name);
             var info = Directory.Exists(entry) ? (FileSystemInfo)new DirectoryInfo(entry) : new FileInfo(entry);
@@ -394,7 +254,7 @@ public sealed partial class CalibreSetupService
 
             if (Directory.Exists(entry))
             {
-                CopyDirectoryPreservingLinks(entry, target);
+                CopyDirectoryPreservingLinks(entry, target, cancellationToken);
             }
             else
             {

@@ -218,6 +218,7 @@ if [[ "$enable_apple_signin" == "true" ]]; then
   verify_args+=(--expect-apple-signin)
 fi
 python3 -I "$repo_root/scripts/verify-ios-ipa.py" "${verify_args[@]}"
+python3 -I "$repo_root/scripts/check-ios-bundle-size.py" --ipa "$staging_ipa"
 python3 -I "$repo_root/scripts/client-release.py" scan-production "$staging_ipa" \
   --platform ios --version "$version" --build "$build_number"
 

@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Automation;
+using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Libzora.Core;
@@ -30,6 +32,52 @@ public sealed partial class SettingsTests
         Assert.Equal("刷新", AutomationProperties.GetName(refresh));
         refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(1, refreshes);
+    });
+
+    [Fact]
+    public Task CloudHistoryPreviewShowsAggregateChangesAndFailsClosed() => Run(async () =>
+    {
+        await using var scope = await TestWindow.Create();
+        int restores = 0, retries = 0, cancellations = 0;
+        StackPanel Preview(CloudHistorySummary? summary) => MainWindow.CreateHistoryPreview(
+            "2027/1/1 19:29", "自动快照", summary, () => cancellations++,
+            () => { retries++; return Task.CompletedTask; }, () => { restores++; return Task.CompletedTask; });
+        var content = Preview(new(new(128, 125, 2, 5, 0), new(346, 334, 3, 15, 4),
+            new(42, 42, 1, 1, 0), new(12, 12, 0, 0, 0)));
+        var window = new Window
+        {
+            Width = 520, SizeToContent = SizeToContent.Height,
+            Background = AppAppearanceResources.GetBrush("PaperBrush"),
+            Foreground = AppAppearanceResources.GetBrush("InkBrush"),
+            Content = new Border { Padding = new Thickness(24), Child = content }
+        };
+        Button ButtonNamed(string name) => window.GetVisualDescendants().OfType<Button>()
+            .Single(b => AutomationProperties.GetName(b) == name);
+        void Click(string name) => ButtonNamed(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.Show();
+        try
+        {
+            await Render();
+            var cells = content.GetVisualDescendants().OfType<TextBlock>().ToList();
+            Assert.Contains(cells, c => c.Text == "恢复 3 · 移出 15 · 覆盖 4");
+            Assert.Contains(cells, c => c.Text == "恢复 1 · 移出 1");
+            Assert.Contains(cells, c => c.Text == "页边贴");
+            Assert.Equal(2, content.GetVisualDescendants().OfType<Button>().Count());
+            Capture(window, "history-preview");
+            Click("取消");
+            Assert.Equal(1, cancellations);
+            Assert.Equal(0, restores);
+            Click("确认回退");
+            Assert.Equal(1, restores);
+
+            window.Content = Preview(null);
+            await Render();
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Classes.Contains("destructive"));
+            Click("重试");
+            Assert.Equal(1, retries);
+            Assert.Equal(1, restores);
+        }
+        finally { window.Close(); }
     });
 
     [Fact]

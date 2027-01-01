@@ -79,6 +79,12 @@ internal sealed partial class IOSNativeFrontend
                     await Task.Delay(2000, _requestToken.Value);
                     return Data();
                 }
+                if (command == "settings.sync.history.preview")
+                {
+                    await Task.Delay(350, _requestToken.Value);
+                    return new CloudHistorySummary(new(128, 125, 2, 5, 0), new(346, 334, 3, 15, 4),
+                        new(42, 42, 1, 1, 0), new(12, 12, 0, 0, 0));
+                }
                 if (command == "settings.sync.history.restore" && Text(args, "mode") == "Replace"
                     && !await ConfirmCloudRestoreAsync(args, CloudRestoreMode.Replace, _requestToken.Value))
                     return Data(("restored", false));

@@ -63,11 +63,23 @@ final class NativeSyncAccountProfileTests: XCTestCase {
         let row = restore.firstMatch
         let target = row.label
         row.tap()
+        let confirm = app.buttons["sync.history.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["当前 → 回退后"].exists)
+        let changes = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '恢复 3 · 移出 15 · 覆盖 4'"))
+        XCTAssertTrue(changes.firstMatch.exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["更多变化"].exists)
+        if !confirm.isHittable { app.swipeUp() }
+        confirm.tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         XCTAssertTrue(alert.staticTexts[target + "？"].exists)
         XCTAssertTrue(alert.buttons["回退"].exists)
         alert.buttons["取消"].tap()
+        let cancel = app.buttons["sync.history.cancel"]
+        if !cancel.isHittable { app.swipeUp() }
+        cancel.tap()
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertEqual(restore.count, 3)
         for action in ["合并缺失内容", "合并所选书籍", "删除快照", "完整恢复"] {

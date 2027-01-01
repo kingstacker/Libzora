@@ -30,6 +30,26 @@ public sealed class NativeOfficialCloudStorageBridgeTests
     }
 
     [Fact]
+    public void RestorePreviewBridgeExposesOnlyAggregateNumbers()
+    {
+        var row = new Infrastructure.CloudHistoryCounts(6, 5, 1, 2, 3);
+        var summary = new Infrastructure.CloudHistorySummary(row, row, row, row);
+        using var doc = JsonDocument.Parse(Serialize(summary));
+        var result = doc.RootElement;
+        Assert.Equal(4, result.EnumerateObject().Count());
+        foreach (var name in new[] { "books", "annotations", "bookmarks", "pageTabs" })
+        {
+            var counts = result.GetProperty(name);
+            Assert.Equal(5, counts.EnumerateObject().Count());
+            Assert.Equal(6, counts.GetProperty("current").GetInt32());
+            Assert.Equal(5, counts.GetProperty("after").GetInt32());
+            Assert.Equal(1, counts.GetProperty("restored").GetInt32());
+            Assert.Equal(2, counts.GetProperty("removed").GetInt32());
+            Assert.Equal(3, counts.GetProperty("changed").GetInt32());
+        }
+    }
+
+    [Fact]
     public void UnavailableEvidenceDoesNotInventQuotas()
     {
         using var doc = JsonDocument.Parse(Serialize(Data(("state", "unavailable"), ("paidPlanQuotas", null),

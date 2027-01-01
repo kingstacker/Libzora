@@ -46,6 +46,59 @@ public sealed partial class OfficialCloudPresenceOptimizationTests
     }
 
     [Fact]
+    public void HistorySummaryCountsReplacementsAndEditsWithoutReturningLibraryContent()
+    {
+        var book = Guid.NewGuid();
+        var note = Guid.NewGuid();
+        var first = Guid.NewGuid();
+        var current = new S3SyncSnapshot
+        {
+            Books = [new() { Id = book, Title = "Private title" }, new() { Id = Guid.NewGuid() }],
+            Annotations = [new() { Id = note, Note = "Private note" }, new() { Id = Guid.NewGuid() }],
+            Bookmarks = [new() { Id = first, Quote = "Private quote" }],
+            PageTabs = [new() { Id = note, Note = "Private tab" }]
+        };
+        var historical = new S3SyncSnapshot
+        {
+            Books = [new() { Id = book, Title = "Private title", UpdatedAt = DateTimeOffset.UtcNow }, new() { Id = Guid.NewGuid() }],
+            Annotations = [new() { Id = note, Note = "Old note" }, new() { Id = Guid.NewGuid() }],
+            Bookmarks = [new() { Id = first, Quote = "Old quote" }]
+        };
+        var summary = S3SyncService.SummarizeHistory(current, historical);
+        Assert.Equal(new CloudHistorySummary(new(2, 2, 1, 1, 0), new(2, 2, 1, 1, 1), new(1, 1, 0, 0, 1),
+            new(1, 0, 0, 1, 0)), summary);
+
+        historical.Bookmarks[0].Quote = current.Bookmarks[0].Quote;
+        historical.Bookmarks[0].CreatedAt = DateTimeOffset.UtcNow;
+        Assert.Equal(0, S3SyncService.SummarizeHistory(current, historical).Bookmarks.Changed);
+        historical.Bookmarks[0].ScrollPosition = 10;
+        Assert.Equal(1, S3SyncService.SummarizeHistory(current, historical).Bookmarks.Changed);
+    }
+
+    [Fact]
+    public async Task HistorySummaryIsReadOnlyAndRejectsAStaleListOrUnsyncedChanges()
+    {
+        var cloud = await NewCloud();
+        cloud.Store.TrackHistory = true;
+        var book = Assert.Single(await cloud.Library.SearchAsync());
+        await cloud.Library.RenameBookAsync(book.Id, "New title");
+        await cloud.Sync();
+        var target = new S3SyncStoredSettings(cloud.Device, cloud.Settings);
+        var page = await cloud.Engine.CloudVersionsAsync(target);
+        var source = Assert.Single(page.Items);
+        var puts = cloud.Store.Puts;
+        Task<CloudHistorySummary> Preview(long cursor, long epoch) =>
+            cloud.Engine.PreviewCloudRestoreAsync(target, source.Id, cursor, epoch);
+        Assert.Equal(new CloudHistoryCounts(1, 1, 0, 0, 1), (await Preview(page.Cursor, page.Epoch)).Books);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Preview(page.Cursor - 1, page.Epoch));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Preview(page.Cursor, page.Epoch + 1));
+        await cloud.Library.RenameBookAsync(book.Id, "Unsynced edit");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Preview(page.Cursor, page.Epoch));
+        Assert.Equal(puts, cloud.Store.Puts);
+        Assert.Equal(page.Epoch, cloud.Store.RestoreEpoch);
+    }
+
+    [Fact]
     public async Task CursorResetStillProtectsTheRemoteHeadBeforeBulkImport()
     {
         var a = await NewCloud();

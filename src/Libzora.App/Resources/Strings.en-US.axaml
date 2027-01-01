@@ -4463,4 +4463,18 @@ This run stopped early because online requested access verification; the remaini
     <x:String x:Key="Ui.Auto.CB08701430DB7F8C">Brief</x:String>
     <x:String x:Key="Ui.Auto.C468DC04539C2C54">Peak reading {0} – {1}</x:String>
     <x:String x:Key="Ui.Auto.8D5273FC3F1D8CF9">Private Edition</x:String>
+    <x:String x:Key="Ui.Auto.1DC56CB617C0F1FF">Restore {0}</x:String>
+    <x:String x:Key="Ui.Auto.25CA011048FE6C5B">Remove {0}</x:String>
+    <x:String x:Key="Ui.Auto.175E93D9D550F8C5">Overwrite {0}</x:String>
+    <x:String x:Key="Ui.Auto.31DC5048EE2C334C">No changes</x:String>
+    <x:String x:Key="Ui.Auto.16D22607E6BC4B2F">Decrypted and compared on this device. Counts are not uploaded.</x:String>
+    <x:String x:Key="Ui.Auto.2DEA91F9E9B0C3C2">Restore preview</x:String>
+    <x:String x:Key="Ui.Auto.C501482D136C28DB">This restores both the local and cloud libraries, including reading progress and synced preferences. A snapshot will be saved first.</x:String>
+    <x:String x:Key="Ui.Auto.81F3C66984E96871">Comparing snapshot…</x:String>
+    <x:String x:Key="Ui.Auto.EE3B524923C08571">Unable to preview this snapshot. Try again, or sync your library and refresh version history.</x:String>
+    <x:String x:Key="Ui.Auto.79F326BE4409D51F">Item</x:String>
+    <x:String x:Key="Ui.Auto.CB62EBD689EE8F20">Current</x:String>
+    <x:String x:Key="Ui.Auto.776AFE8EF6F73A83">After restore</x:String>
+    <x:String x:Key="Ui.Auto.AC1037670B24B795">Changes</x:String>
+    <x:String x:Key="Ui.Auto.A0B322CA0AC15FF1">Restart the app when done. On the next sync, other devices will prompt you to apply the cloud version in Version history.</x:String>
 </ResourceDictionary>

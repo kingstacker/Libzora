@@ -76,7 +76,6 @@ internal sealed class ReadingReportWindow : Window
         MinWidth = 760;
         MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = AppAppearanceResources.GetBrush("PageBackgroundBrush");
 
         if (MacTrafficLights.IsSupported)
         {
@@ -93,7 +92,12 @@ internal sealed class ReadingReportWindow : Window
                 Close();
             }
         };
-        Closed += (_, _) => DisposeCurrentBitmap();
+        Closed += (_, _) =>
+        {
+            ++_renderGeneration;
+            _currentPng = null;
+            DisposeCurrentBitmap();
+        };
 
         // Preview surface (left)
         _previewImage = new Image
@@ -106,10 +110,9 @@ internal sealed class ReadingReportWindow : Window
         var previewBorder = new Border
         {
             Padding = new Thickness(24),
-            Background = AppAppearanceResources.GetBrush("PanelBackgroundBrush"),
-            BorderBrush = AppAppearanceResources.GetBrush("BorderSubtleBrush"),
+            Background = AppAppearanceResources.GetBrush("SoftHoverBrush"),
+            BorderBrush = AppAppearanceResources.GetBrush("HairlineBrush"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
             Child = _previewImage
         };
 
@@ -141,7 +144,7 @@ internal sealed class ReadingReportWindow : Window
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Padding = new Thickness(14, 9)
         };
-        _saveButton.Classes.Add("primary");
+        _saveButton.Classes.Add("settingsActionSave");
         _saveButton.Click += OnSaveImageClick;
 
         _copyButton = new Button
@@ -202,7 +205,7 @@ internal sealed class ReadingReportWindow : Window
                         {
                             Height = 1,
                             Margin = new Thickness(0, 4),
-                            Background = AppAppearanceResources.GetBrush("BorderSubtleBrush")
+                            Background = AppAppearanceResources.GetBrush("HairlineBrush")
                         },
                         _csvButton,
                         _statusText
@@ -226,7 +229,7 @@ internal sealed class ReadingReportWindow : Window
         var subBlock = new TextBlock
         {
             Text = UiText.Get("1440 × 1920 高清海报"),
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = AppAppearanceResources.GetBrush("MutedInkBrush"),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -236,7 +239,7 @@ internal sealed class ReadingReportWindow : Window
 
         var body = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,264"),
+            ColumnDefinitions = new ColumnDefinitions("*,288"),
             ColumnSpacing = 22
         };
         body.Children.Add(previewBorder);
@@ -253,6 +256,7 @@ internal sealed class ReadingReportWindow : Window
             RowDefinitions = new RowDefinitions("Auto,*"),
             Margin = new Thickness(24, 18, 24, 22)
         };
+        root.Classes.Add("libraryShell");
         root.Children.Add(header);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
@@ -263,19 +267,8 @@ internal sealed class ReadingReportWindow : Window
         ScheduleRender();
     }
 
-    private Button CreateSegmentButton(string label, ReadingReportTemplate template)
-    {
-        var button = new Button
-        {
-            Content = label,
-            Tag = template,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            Padding = new Thickness(8, 7),
-            FontSize = 12
-        };
-        button.Classes.Add("quiet");
-        button.Click += (_, _) =>
+    private Button CreateSegmentButton(string label, ReadingReportTemplate template) =>
+        CreateChoice(label, template, () =>
         {
             if (_template == template) return;
             _template = template;
@@ -283,29 +276,29 @@ internal sealed class ReadingReportWindow : Window
                 _period = ReadingReportPeriod.Year;
             UpdateSelectionVisuals();
             ScheduleRender();
-        };
-        return button;
-    }
+        });
 
-    private Button CreatePeriodButton(string label, ReadingReportPeriod period)
-    {
-        var button = new Button
-        {
-            Content = label,
-            Tag = period,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            Padding = new Thickness(6, 7),
-            FontSize = 12
-        };
-        button.Classes.Add("quiet");
-        button.Click += (_, _) =>
+    private Button CreatePeriodButton(string label, ReadingReportPeriod period) =>
+        CreateChoice(label, period, () =>
         {
             if (_period == period) return;
             _period = period;
             UpdateSelectionVisuals();
             ScheduleRender();
+        });
+
+    private static Button CreateChoice(string label, object tag, Action select)
+    {
+        var button = new Button
+        {
+            Content = label,
+            Tag = tag,
+            MinWidth = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(3, 7),
+            FontSize = 13
         };
+        button.Click += (_, _) => select();
         return button;
     }
 
@@ -315,7 +308,8 @@ internal sealed class ReadingReportWindow : Window
         {
             Content = label,
             IsChecked = initial,
-            FontSize = 12.5
+            FontSize = 14,
+            MinHeight = 30
         };
         box.IsCheckedChanged += (_, _) =>
         {
@@ -333,8 +327,9 @@ internal sealed class ReadingReportWindow : Window
             new TextBlock
             {
                 Text = title,
-                FontSize = 12,
-                Foreground = AppAppearanceResources.GetBrush("MutedInkBrush")
+                FontSize = 13,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = AppAppearanceResources.GetBrush("InkBrush")
             },
             content
         }
@@ -357,13 +352,13 @@ internal sealed class ReadingReportWindow : Window
         foreach (var btn in _templateButtons)
         {
             var selected = btn.Tag is ReadingReportTemplate t && t == _template;
-            btn.Classes.Set("primary", selected);
+            btn.Classes.Set("settingsActionSave", selected);
             btn.Classes.Set("quiet", !selected);
         }
         foreach (var btn in _periodButtons)
         {
             var selected = btn.Tag is ReadingReportPeriod p && p == _period;
-            btn.Classes.Set("primary", selected);
+            btn.Classes.Set("settingsActionSave", selected);
             btn.Classes.Set("quiet", !selected);
         }
     }
@@ -371,6 +366,11 @@ internal sealed class ReadingReportWindow : Window
     private void ScheduleRender()
     {
         var generation = ++_renderGeneration;
+        // A previous image may still contain covers or statistics the user just hid.
+        _currentPng = null;
+        DisposeCurrentBitmap();
+        _statusText.IsVisible = false;
+        UpdateActionAvailability();
         var options = new ReadingReportOptions(
             _template,
             _period,
@@ -394,11 +394,11 @@ internal sealed class ReadingReportWindow : Window
                     }
 
                     var png = task.Result;
-                    _currentPng = png;
-                    DisposeCurrentBitmap();
                     using var stream = new MemoryStream(png, writable: false);
                     _currentBitmap = new Bitmap(stream);
                     _previewImage.Source = _currentBitmap;
+                    _currentPng = png;
+                    UpdateActionAvailability();
                 });
             }, TaskScheduler.Default);
     }
@@ -497,8 +497,7 @@ internal sealed class ReadingReportWindow : Window
 
     private void UpdateActionAvailability()
     {
-        _saveButton.IsEnabled = !_busy;
-        _copyButton.IsEnabled = !_busy;
+        _saveButton.IsEnabled = _copyButton.IsEnabled = !_busy && _currentPng is { Length: > 0 };
         _csvButton.IsEnabled = !_busy;
     }
 

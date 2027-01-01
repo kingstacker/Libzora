@@ -105,6 +105,7 @@ internal sealed record NativeStorageBreakdown(
 [JsonSerializable(typeof(Guid))]
 [JsonSerializable(typeof(Guid[]))]
 [JsonSerializable(typeof(DateTimeOffset))]
+[JsonSerializable(typeof(CloudHistorySummary))]
 [JsonSerializable(typeof(MobilePreferences))]
 [JsonSerializable(typeof(LegalDocumentContent))]
 [JsonSerializable(typeof(ReaderFontList))]

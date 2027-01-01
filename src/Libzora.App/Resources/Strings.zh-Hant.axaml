@@ -4458,4 +4458,18 @@
     <x:String x:Key="Ui.Auto.CB08701430DB7F8C">閱讀簡報</x:String>
     <x:String x:Key="Ui.Auto.C468DC04539C2C54">閱讀高峰 {0} – {1}</x:String>
     <x:String x:Key="Ui.Auto.8D5273FC3F1D8CF9">隱匿書目版</x:String>
+    <x:String x:Key="Ui.Auto.1DC56CB617C0F1FF">還原 {0}</x:String>
+    <x:String x:Key="Ui.Auto.25CA011048FE6C5B">移除 {0}</x:String>
+    <x:String x:Key="Ui.Auto.175E93D9D550F8C5">覆寫 {0}</x:String>
+    <x:String x:Key="Ui.Auto.31DC5048EE2C334C">無變化</x:String>
+    <x:String x:Key="Ui.Auto.16D22607E6BC4B2F">僅在本機解密和分析，統計結果不會上傳。</x:String>
+    <x:String x:Key="Ui.Auto.2DEA91F9E9B0C3C2">還原預覽</x:String>
+    <x:String x:Key="Ui.Auto.C501482D136C28DB">本機與雲端書庫將一併還原，包括閱讀進度和已同步的偏好設定。還原前會自動儲存一份快照。</x:String>
+    <x:String x:Key="Ui.Auto.81F3C66984E96871">正在分析快照…</x:String>
+    <x:String x:Key="Ui.Auto.EE3B524923C08571">無法預覽此快照。請重試，或同步書庫後重新整理歷史快照。</x:String>
+    <x:String x:Key="Ui.Auto.79F326BE4409D51F">項目</x:String>
+    <x:String x:Key="Ui.Auto.CB62EBD689EE8F20">目前</x:String>
+    <x:String x:Key="Ui.Auto.776AFE8EF6F73A83">還原後</x:String>
+    <x:String x:Key="Ui.Auto.AC1037670B24B795">變動明細</x:String>
+    <x:String x:Key="Ui.Auto.A0B322CA0AC15FF1">完成後請重新啟動應用程式。其他裝置下次同步時會提示你在歷史快照中套用雲端版本。</x:String>
 </ResourceDictionary>

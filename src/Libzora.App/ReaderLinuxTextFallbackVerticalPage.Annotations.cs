@@ -15,11 +15,14 @@ public sealed partial class ReaderLinuxTextFallbackVerticalPage : Control
         var sourceLength = (Text ?? string.Empty).Length;
         foreach (var annotation in AnnotationRanges)
         {
-            if (annotation.Style == "marker") continue;
+            if (annotation.Style == "marker" && !annotation.EndsWithNote) continue;
+            Rect tail = default;
             var color = ParseAnnotationColor(annotation.Color);
             var brush = new SolidColorBrush(color);
             foreach (var rect in EnumerateAnnotationRects(annotation, cells, sourceLength))
             {
+                tail = rect;
+                if (annotation.Style == "marker") continue;
                 // The vertical counterpart of the baseline underline runs along
                 // the right edge of the column band, where Chinese emphasis
                 // lines traditionally sit.
@@ -44,6 +47,8 @@ public sealed partial class ReaderLinuxTextFallbackVerticalPage : Control
                         break;
                 }
             }
+            if (annotation.EndsWithNote && tail.Height > 0)
+                ReaderLinuxTextFallbackTextBlock.DrawNoteBadge(context, tail, Bounds.Size, Foreground);
         }
     }
 

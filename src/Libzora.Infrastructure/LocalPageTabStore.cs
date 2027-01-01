@@ -15,9 +15,14 @@ public sealed record LocalPageTab(Guid Id, string Title, string Color, string Ch
         SelectedText = Quote, Prefix = Prefix, Suffix = Suffix
     };
 
+    public const int MaxTitleElements = 16;
+
     public static bool IsValidLabel(string title, string color) =>
+        HasValidLabelContent(title, color)
+        && new System.Globalization.StringInfo(title).LengthInTextElements <= MaxTitleElements;
+
+    internal static bool HasValidLabelContent(string title, string color) =>
         !string.IsNullOrWhiteSpace(title) && !title.Any(char.IsControl)
-        && new System.Globalization.StringInfo(title).LengthInTextElements <= 16
         && color.Length == 7 && color[0] == '#' && color.Skip(1).All(char.IsAsciiHexDigit);
 }
 

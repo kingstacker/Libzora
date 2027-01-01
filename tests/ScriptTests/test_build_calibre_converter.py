@@ -163,19 +163,20 @@ class BuildCalibreConverterTests(unittest.TestCase):
         self.assertEqual(references, ['tar -xOf - ./opt/libzora/CalibreConverter/manifest.json > "$work_root/deb.json"'])
         self.assertNotIn("Suggests: calibre", linux)
 
-    def test_build_entrypoints_split_after_merge_before_packaging_or_signing(self):
+    def test_build_entrypoints_only_stage_pins_after_merge_before_packaging_or_signing(self):
         for file, last_merge, package in [
             ("Build-Release.ps1", "Merge-McpPayload -AppPayloadDirectory", "Compress-Archive"),
-            ("build-macos-release.sh", "merge-calibre-bundles.py", 'sign_macos_app "$app_root"'),
+            ("build-macos-release.sh", "merge-mcp-payload.py", 'sign_macos_app "$app_root"'),
             ("build-linux-release.sh", "merge-mcp-payload.py", 'tar -C "$publish_root"'),
         ]:
             with self.subTest(file=file):
                 content = (SCRIPT_PATH.parent / file).read_text()
-                split = content.index("split-calibre-components.py")
-                self.assertLess(content.index("bundle-calibre-converter.py"), split)
+                split = content.index("calibre-components.py")
+                self.assertNotIn("bundle-calibre-converter.py", content)
+                self.assertNotIn("split-calibre-components.py", content)
                 self.assertLess(content.index(last_merge), split)
                 self.assertLess(split, content.index(package))
-                self.assertIn("--output-root", content[split:content.index(package)])
+                self.assertIn("--payload", content[split:content.index(package)])
 
 
 if __name__ == "__main__":

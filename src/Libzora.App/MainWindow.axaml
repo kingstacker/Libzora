@@ -431,7 +431,7 @@
                         Background="Transparent"
                         PointerPressed="TitleBarDragRegion_PointerPressed" />
                 <TextBlock x:Name="WindowBrandText"
-                           Text="Kreader"
+                           Text="Zora Reader"
                            Margin="16,0,0,0"
                            VerticalAlignment="Center"
                            FontSize="18"
@@ -3017,6 +3017,10 @@
                                                     <Button x:Name="InstallCalibreButton" Content="{DynamicResource Ui.Auto.53E06E722B8528B0}" Classes="quiet" Click="InstallCalibreButton_Click" />
                                                     <Button x:Name="InstallKfxInputButton" Content="{DynamicResource Ui.Auto.E1D76CA786897DA7}" Classes="quiet" Click="InstallKfxInputButton_Click" />
                                                 </StackPanel>
+                                                <WrapPanel Orientation="Horizontal">
+                                                    <Button x:Name="CheckCalibreUpdateButton" IsVisible="False" Content="{DynamicResource Ui.Calibre.CheckUpdate}" Classes="quiet" Click="CheckCalibreUpdateButton_Click" />
+                                                    <Button x:Name="RestoreCalibreButton" IsVisible="False" Content="{DynamicResource Ui.Calibre.Restore}" Classes="quiet" Click="RestoreCalibreButton_Click" />
+                                                </WrapPanel>
                                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" IsVisible="{Binding IsVisible, ElementName=CalibreSetupProgressBar}">
                                                     <ProgressBar x:Name="CalibreSetupProgressBar" Height="3" Minimum="0" Maximum="100" IsVisible="False" VerticalAlignment="Center" />
                                                     <TextBlock x:Name="CalibreSetupPercentageText" Grid.Column="1" MinWidth="42" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource MutedInkBrush}" />
@@ -5732,7 +5736,7 @@
                             IsHitTestVisible="False"
                             ZIndex="30" />
                     <ScrollViewer x:Name="ReaderPageTabRail" IsVisible="False" ZIndex="35"
-                                  Width="48" Margin="0,44,0,48" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                  MinWidth="48" Margin="0,44,0,48" HorizontalAlignment="Right" VerticalAlignment="Top"
                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden"
                                   PointerEntered="ReaderPageTabRail_Interaction" PointerExited="ReaderPageTabRail_Interaction"
                                   GotFocus="ReaderPageTabRail_Interaction" LostFocus="ReaderPageTabRail_Interaction">
@@ -8255,23 +8259,31 @@
                            RenderTransformOrigin="50%,50%" />
                 </Grid>
 
-                <Button x:Name="ReaderImageZoomCloseButton"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Top"
-                        Margin="0,16,18,0"
-                        Width="34"
-                        Height="34"
-                        Padding="0"
-                        Background="{DynamicResource ReaderPageBrush}"
-                        Foreground="{DynamicResource ReaderInkBrush}"
-                        BorderBrush="{DynamicResource ReaderBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="0"
-                        Content="×"
-                        FontSize="16"
-                        AutomationProperties.Name="{DynamicResource Ui.Reader.ImageZoomClose}"
-                        ToolTip.Tip="{DynamicResource Ui.Reader.ImageZoomClose}"
-                        Click="ReaderImageZoomCloseButton_Click" />
+                <!-- The title bar sits above the reader's entire visual subtree. -->
+                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top">
+                    <Border Height="{Binding #ReaderWindowTitleBar.Bounds.Height}"
+                            IsVisible="{Binding #ReaderWindowTitleBar.IsVisible}" IsHitTestVisible="False" />
+                    <Button x:Name="ReaderImageZoomCloseButton"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,16,18,0"
+                            Width="34"
+                            Height="34"
+                            Padding="0"
+                            Background="{DynamicResource ReaderPageBrush}"
+                            Foreground="{DynamicResource ReaderInkBrush}"
+                            BorderBrush="{DynamicResource ReaderBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="0"
+                            AutomationProperties.Name="{DynamicResource Ui.Reader.ImageZoomClose}"
+                            ToolTip.Tip="{DynamicResource Ui.Reader.ImageZoomClose}"
+                            Click="ReaderImageZoomCloseButton_Click">
+                        <Path Width="14" Height="14" Stretch="Uniform"
+                              Data="M1,1 L13,13 M13,1 L1,13"
+                              Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" IsHitTestVisible="False" />
+                    </Button>
+                </StackPanel>
 
                 <Border HorizontalAlignment="Center"
                         VerticalAlignment="Bottom"

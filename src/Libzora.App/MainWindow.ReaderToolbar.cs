@@ -345,7 +345,7 @@ public partial class MainWindow
         // WebView edge cover would expose bands or clip Webtoon artwork.
         ReaderWebViewHost.Margin = (_readerIsPdf || IsReaderMangaMode)
             ? new Thickness(0)
-            : new Thickness(0, 0, 2, 0);
+            : new Thickness(0, 0, 2 + _pageTabExtraInset, 0);
         ReaderWebViewBottomCover.IsVisible = !_readerIsPdf && !IsReaderMangaMode;
     }
 

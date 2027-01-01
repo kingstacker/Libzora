@@ -19,6 +19,16 @@ namespace Libzora.Ui.Tests;
 public sealed class ReaderAiAnswerTests(SettingsUiSession session)
 {
     [Fact]
+    public Task ReaderAndAssistantUseDistinctDisplayNames() => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        using var assistant = new ReaderAiMessageViewModel("assistant");
+        Assert.Equal("Zora Reader", scope.Get<TextBlock>("WindowBrandText").Text);
+        Assert.Equal("Zora AI", assistant.RoleLabel);
+        Assert.Contains(assistant.RoleLabel, scope.Call<string>("BuildReaderAiInstructions", RequestKind("BookSummary")));
+    });
+
+    [Fact]
     public Task ClipboardImageCanBePreviewedRemovedSentAloneAndRetried() => Run(async () =>
     {
         await using var scope = await ReaderTestWindow.Create();

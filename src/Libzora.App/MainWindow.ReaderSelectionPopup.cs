@@ -52,7 +52,8 @@ public partial class MainWindow
         // open at the same spot after the bar hands off to it.
         _readerLastSelectionPopupAnchor = placementPoint;
         _readerLastSelectionPopupBottom = selectionBottom;
-        ReaderSelectionPageTabButton.IsVisible = SupportsReaderPageTabs;
+        ReaderSelectionPageTabButton.IsVisible = SupportsReaderPageTabs
+            && CurrentReaderHost is NativeReaderHost { HasExpandedFootnote: false };
         RefreshReaderSelectionHighlightButton();
         ShowReaderPopupNearSelection(
             ReaderSelectionHostPopup,

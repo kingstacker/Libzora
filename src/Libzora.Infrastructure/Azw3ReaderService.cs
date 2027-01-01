@@ -63,7 +63,7 @@ public static partial class Azw3ReaderService
             if (start < 0) { PrepareLegacyMobi(firstHeader, Record, recordCount, fallbackTitle, destination, token); return; }
             header = Record(start);
         }
-        if (U16(header, 12) != 0) throw new NotSupportedException("此 AZW3 受 DRM 保护，无法在 Kreader 中打开。");
+        if (U16(header, 12) != 0) throw new NotSupportedException("此 AZW3 受 DRM 保护，无法打开。");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var encoding = U32(header, 28) == 65001 ? Encoding.UTF8 : Encoding.GetEncoding(1252);
         var title = encoding.GetString(Slice(header, Int(header, 84), Int(header, 88))).Trim('\0');

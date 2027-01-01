@@ -254,30 +254,17 @@ if (-not (Test-Path -LiteralPath $mcpApplicationPath -PathType Leaf)) {
     throw "Published output does not contain Libzora.McpServer.exe: $mcpApplicationPath"
 }
 
-$converterStage = Join-Path $OutputRoot ('.calibre-publish-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $converterStage -ErrorAction Stop | Out-Null
-try {
-    & python -I (Join-Path $PSScriptRoot 'bundle-calibre-converter.py') `
-        --rid win-x64 --output $converterStage
-    if ($LASTEXITCODE -ne 0) { throw 'Calibre converter packaging failed.' }
-    & python -I (Join-Path $PSScriptRoot 'split-calibre-components.py') `
-        --rid win-x64 --version $Version --bundle $converterStage `
-        --payload $publishDirectory --output-root $OutputRoot
-    if ($LASTEXITCODE -ne 0) { throw 'Calibre component separation failed.' }
-}
-finally {
-    if (Test-Path -LiteralPath $converterStage) {
-        Remove-Item -LiteralPath $converterStage -Recurse -Force
-    }
-}
+& python -I (Join-Path $PSScriptRoot 'calibre-components.py') `
+    --rid win-x64 --build $Version --payload $publishDirectory
+if ($LASTEXITCODE -ne 0) { throw 'Calibre manifest packaging failed.' }
 
 $portableArchive = Join-Path $OutputRoot "Libzora-$Version-win-x64-portable.zip"
 Compress-Archive -Path (Join-Path $publishDirectory '*') -DestinationPath $portableArchive -CompressionLevel Optimal
 
 # Check both the finished portable ZIP and the exact source tree passed to Inno Setup.
 foreach ($manifestSource in @($portableArchive, (Join-Path $publishDirectory 'CalibreConverter\manifest.json'))) {
-    & python -I (Join-Path $PSScriptRoot 'split-calibre-components.py') `
-        --rid win-x64 --version $Version --output-root $OutputRoot --verify-manifest $manifestSource
+    & python -I (Join-Path $PSScriptRoot 'calibre-components.py') `
+        --rid win-x64 --verify-manifest $manifestSource
     if ($LASTEXITCODE -ne 0) { throw 'Packaged Calibre component verification failed.' }
 }
 

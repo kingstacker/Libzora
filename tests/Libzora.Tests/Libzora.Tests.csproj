@@ -13,6 +13,7 @@
     <Compile Include="../Fixtures/ActivatedDeviceFeatures.cs" Link="Fixtures/ActivatedDeviceFeatures.cs" />
     <Compile Include="../Fixtures/MembershipHttpHandler.cs" Link="Fixtures/MembershipHttpHandler.cs" />
     <Compile Include="../Fixtures/FakePdfDocument.cs" Link="Fixtures/FakePdfDocument.cs" />
+    <None Include="../Fixtures/Calibre-9.21.0-r1.signed.json" Link="Fixtures/Calibre-9.21.0-r1.signed.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Fixtures/Azw3/*" Link="Fixtures/Azw3/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\src\Libzora.Core\Libzora.Core.csproj" />
     <ProjectReference Include="..\..\src\Libzora.Application\Libzora.Application.csproj" />

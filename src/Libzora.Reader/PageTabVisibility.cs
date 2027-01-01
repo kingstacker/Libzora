@@ -15,7 +15,7 @@ public sealed class PageTabVisibility
 
     public Guid[] Current(NativeReaderHost host, string chapter, IReadOnlyList<LocalPageTab> tabs)
     {
-        if (host.HasLoadedFootnoteFragment || host.BodyText is not { } body || tabs.Count == 0) return [];
+        if (host.HasExpandedFootnote || host.BodyText is not { } body || tabs.Count == 0) return [];
         if (!ReferenceEquals(_body, body) || _chapter != chapter || !ReferenceEquals(_tabs, tabs))
         {
             _body = body;

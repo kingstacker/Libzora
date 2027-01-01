@@ -17,8 +17,8 @@ REQUIRED_SECRETS = (
     "APPLE_NOTARY_KEY_BASE64",
     "APPLE_NOTARY_KEY_ID",
     "APPLE_NOTARY_ISSUER",
-    "APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64",
 )
+PROFILE_SECRET = "APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64"
 
 
 def run_security(*arguments):
@@ -48,13 +48,16 @@ def cleanup(directory):
         raise ValueError("Credential cleanup failed: " + ", ".join(errors))
 
 
-def configure(directory):
+def configure(directory, *, components=False):
     if os.environ.get("GITHUB_EVENT_NAME") not in ("push", "workflow_dispatch"):
         raise ValueError("Apple signing is restricted to maintainer release events.")
     ref = os.environ.get("GITHUB_REF", "")
     if ref not in ("refs/heads/dev", "refs/heads/master") and not re.fullmatch(r"refs/tags/v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", ref):
         raise ValueError("Run signed releases from dev, master, or a version tag.")
-    missing = [name for name in REQUIRED_SECRETS if not os.environ.get(name)]
+    if components and (ref != 'refs/heads/dev' or os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'):
+        raise ValueError('Component signing requires an explicit dev dispatch.')
+    required = REQUIRED_SECRETS if components else (*REQUIRED_SECRETS, PROFILE_SECRET)
+    missing = [name for name in required if not os.environ.get(name)]
     if missing:
         raise ValueError("Missing Apple Actions Secrets: " + ", ".join(missing))
     key_id = os.environ["APPLE_NOTARY_KEY_ID"]
@@ -71,8 +74,10 @@ def configure(directory):
     for name, path in (
         ("APPLE_CERTIFICATE_P12_BASE64", certificate),
         ("APPLE_NOTARY_KEY_BASE64", notary_key),
-        ("APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64", profile),
+        (PROFILE_SECRET, profile),
     ):
+        if components and name == PROFILE_SECRET:
+            continue
         try:
             payload = base64.b64decode("".join(os.environ[name].split()), validate=True)
         except ValueError:
@@ -121,10 +126,10 @@ def configure(directory):
         "APPLE_NOTARY_KEY_ID": key_id,
         "APPLE_NOTARY_ISSUER": issuer,
         "APPLE_REQUIRE_NOTARIZATION": "1",
-        "APPLE_ICLOUD_PROVISIONING_PROFILE": str(profile),
-        "APPLE_REQUIRE_ICLOUD": "1",
         "APPLE_NOTARY_RESULTS_DIR": str(Path(os.environ["RUNNER_TEMP"]) / "libzora-notary-results"),
     }
+    if not components:
+        environment.update(APPLE_ICLOUD_PROVISIONING_PROFILE=str(profile), APPLE_REQUIRE_ICLOUD="1")
     with Path(os.environ["GITHUB_ENV"]).open("a") as stream:
         for name, value in environment.items():
             if "\n" in value or "\r" in value:
@@ -140,11 +145,11 @@ def main():
     if sys.argv[1:] == ["cleanup"]:
         cleanup(directory)
         return
-    if sys.argv[1:]:
-        raise ValueError("Usage: ci-signing.py [cleanup]")
+    if sys.argv[1:] not in ([], ["components"]):
+        raise ValueError("Usage: ci-signing.py [components|cleanup]")
     os.umask(0o077)
     try:
-        configure(directory)
+        configure(directory, components=sys.argv[1:] == ["components"])
     except Exception:
         cleanup(directory)
         raise

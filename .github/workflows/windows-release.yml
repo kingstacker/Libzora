@@ -45,11 +45,11 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Cache pinned Calibre assets
+      - name: Cache verified KFX input
         uses: actions/cache@v6
         with:
           path: ~/.cache/libzora-calibre
-          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+          key: calibre-kfx-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
       - name: Restore pinned workload manifests
         run: dotnet workload restore Libzora.sln
 
@@ -76,14 +76,6 @@ jobs:
           path: |
             ${{ env.RELEASE_DIR }}/*.exe
             ${{ env.RELEASE_DIR }}/*.zip
-          if-no-files-found: error
-          retention-days: ${{ inputs.retention }}
-          compression-level: 0
-      - name: Keep optional converters separate from desktop downloads
-        uses: actions/upload-artifact@v7
-        with:
-          name: Calibre-${{ inputs.version }}-win-x64
-          path: ${{ env.RELEASE_DIR }}/components/*
           if-no-files-found: error
           retention-days: ${{ inputs.retention }}
           compression-level: 0

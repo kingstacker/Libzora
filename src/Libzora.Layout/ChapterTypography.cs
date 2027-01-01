@@ -23,6 +23,7 @@ internal static class ChapterTypography
         return new ChapterContent
         {
             ChapterPath = source.ChapterPath, Language = source.Language, BodyText = source.BodyText,
+            HasExpandedFootnote = source.HasExpandedFootnote,
             RubyAnnotationRanges = source.RubyAnnotationRanges, FragmentIds = source.FragmentIds,
             FragmentTextOffsets = source.FragmentTextOffsets, Blocks = blocks,
         };

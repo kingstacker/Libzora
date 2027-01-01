@@ -186,7 +186,8 @@ public partial class MainWindow
                     start - textOffset,
                     Math.Max(0, end - start),
                     NormalizeReaderAnnotationStyle(item.UnderlineStyle),
-                    NormalizeReaderAnnotationColor(item.Color));
+                    NormalizeReaderAnnotationColor(item.Color),
+                    item.EndOffset == end && !string.IsNullOrWhiteSpace(item.Note));
             })
             .Where(item => item.Length > 0)
             .ToArray();

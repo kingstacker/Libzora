@@ -16,6 +16,172 @@ namespace Libzora.Ui.Tests;
 [Collection("Settings UI")]
 public sealed class ReaderDoubleClickSelectionTests(SettingsUiSession session)
 {
+    [Theory]
+    [InlineData(1, null)]
+    [InlineData(0, null)]
+    [InlineData(1, "chapter-11")]
+    [InlineData(0, "chapter-11")]
+    public Task CanAddSeveralPageTabsThroughSelectionMenu(int flow, string? fragment) => WithReader(
+        new ReaderLayoutSettings(FlowMode: flow, BodyPadding: 52), async (scope, host, _) =>
+        {
+            var file = new BookFile { Id = Guid.NewGuid(), BookId = Guid.NewGuid(), Format = "epub" };
+            scope.Set("_readerBookFile", file);
+            var rows = scope.Get<StackPanel>("ReaderPageTabRows");
+            var words = new[] { "English", "readers", "well-known" };
+            for (var i = 0; i < words.Length; i++)
+            {
+                var word = words[i];
+                var point = WordPoint(scope, host, host.BodyText!.IndexOf(word, StringComparison.Ordinal), word.Length);
+                Click(scope.Window, point);
+                Click(scope.Window, point);
+                await ReaderTests.Render();
+                Assert.Equal(word, scope.Field<string?>("_readerPendingSelection"));
+                var add = scope.Get<Button>("ReaderSelectionPageTabButton");
+                Assert.True(add.IsEffectivelyVisible);
+                var root = TopLevel.GetTopLevel(add)!;
+                var action = add.TranslatePoint(new Point(add.Bounds.Width / 2, add.Bounds.Height / 2), root)!.Value;
+                root.MouseDown(action, MouseButton.Left);
+                root.MouseUp(action, MouseButton.Left);
+                await ReaderTests.Render();
+                var editor = Assert.Single(scope.Window.OwnedWindows.OfType<Window>());
+                var title = Assert.Single(editor.GetVisualDescendants().OfType<TextBox>());
+                Assert.Equal(word, title.Text);
+                title.Text = $"标签{i + 1}";
+                await ReaderTests.Render();
+                var save = editor.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+                Click(editor, save.TranslatePoint(new Point(save.Bounds.Width / 2, save.Bounds.Height / 2), editor)!.Value);
+                for (var j = 0; j < 70 && rows.Children.Count <= i; j++) await Task.Delay(20);
+                await ReaderTests.Render();
+                Assert.Equal(i + 1, rows.Children.Count);
+            }
+            Assert.Equal(words, (await LocalPageTabStore.UpdateAsync(scope.Paths.Root, file.Id)).Select(t => t.Quote));
+            Assert.Null(scope.Field<string?>("_readerPendingSelection"));
+        }, fragment: fragment);
+
+    [Theory]
+    [InlineData(24)]
+    [InlineData(52)]
+    public Task PageTabRailShowsEnglishAndFullChineseTitles(int padding) => WithReader(
+        new ReaderLayoutSettings(FlowMode: 1, BodyPadding: padding), async (scope, host, _) =>
+        {
+            var file = new BookFile { Id = Guid.NewGuid(), BookId = Guid.NewGuid(), Format = "epub" };
+            scope.Set("_readerBookFile", file);
+            var titles = new[] { "各类武器", "English", "章末重要线索", "Zora Reader", "括多种火炮，张士诚和他的两个弟弟", "第11章笔记",
+                "internationalization", "阅读English笔记", "one two three four five", "café résumé" };
+            var start = host.BodyText!.IndexOf("English", StringComparison.Ordinal);
+            var viewport = host.Bounds;
+            Action<List<LocalPageTab>> add = tabs =>
+            {
+                foreach (var title in titles)
+                    tabs.Add(new LocalPageTab(Guid.NewGuid(), title, "#FBE6A8", "double-click.xhtml",
+                        start, start + 7, "English", "", ""));
+            };
+            await scope.Call<Task>("UpdateReaderPageTabsAsync", file.Id, CancellationToken.None, add);
+            await ReaderTests.Render();
+            var rows = scope.Get<StackPanel>("ReaderPageTabRows").Children.OfType<Button>().ToArray();
+            Assert.Equal(titles.Length, rows.Length);
+            Assert.Equal(viewport.Height, host.Bounds.Height);
+            Assert.True(viewport.Width >= host.Bounds.Width);
+            for (var i = 0; i < rows.Length; i++)
+            {
+                Assert.InRange(rows[i].Bounds.Height, 76, 110);
+                var columns = Columns(i);
+                Assert.InRange(columns.Length, 1, 3);
+                Assert.Equal(titles[i].Replace(" ", ""), string.Concat(columns).Replace(" ", ""));
+                var panel = (StackPanel)((Grid)rows[i].Content!).Children[1];
+                foreach (var column in panel.Children.Cast<StackPanel>())
+                {
+                    Assert.True(column.IsEffectivelyVisible && column.Bounds.Width > 0 && column.Bounds.Height > 0);
+                    var origin = column.TranslatePoint(default, rows[i])!.Value;
+                    Assert.InRange(origin.Y, 3, 5);
+                    Assert.InRange(origin.X, 0, rows[i].Bounds.Width - column.Bounds.Width + 1);
+                    Assert.True(origin.Y + column.Bounds.Height <= rows[i].Bounds.Height - 3);
+                }
+            }
+            string[] Columns(int index) => ((StackPanel)((Grid)rows[index].Content!).Children[1]).Children
+                .Cast<StackPanel>().Reverse().Select(column => string.Concat(
+                    column.GetVisualDescendants().OfType<TextBlock>().Select(l => l.Text))).ToArray();
+            Assert.Equal(new[] { "English" }, Columns(1));
+            Assert.Equal(new[] { "Zora Reader" }, Columns(3));
+            Assert.Equal(new[] { 6, 6, 4 }, Columns(4).Select(c => c.Length));
+            Assert.Equal(new[] { "internationalization" }, Columns(6));
+            Assert.Contains(Columns(7), c => c.Contains("English"));
+            Assert.True(Columns(8).Length > 1);
+            Assert.Equal(titles[8], string.Join(" ", Columns(8)));
+            Assert.Equal(new[] { "café résumé" }, Columns(9));
+            Assert.True(rows[1].Bounds.Height < 110);
+            var shortPaper = rows[0].GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+            var widePaper = rows[4].GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+            var hostMargin = scope.Get<Grid>("ReaderWebViewHost").Margin.Right;
+            Assert.True(widePaper.Data!.Bounds.Width <= host.HorizontalPageInset + hostMargin);
+            Assert.True(widePaper.Data.Bounds.Width > shortPaper.Data!.Bounds.Width);
+            Assert.Equal(110, rows[4].Bounds.Height);
+            Assert.Equal(110, rows[2].Bounds.Height);
+            var output = Environment.GetEnvironmentVariable("LIBZORA_SELECTION_ARTIFACTS");
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                Directory.CreateDirectory(output);
+                using var frame = scope.Window.CaptureRenderedFrame();
+                frame!.Save(Path.Combine(output, $"tab-titles-{padding}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+        }, fragment: "chapter-11");
+
+    [Fact]
+    public Task PageTabActionStaysHiddenForRevealedFootnote() => WithReader(
+        new ReaderLayoutSettings(), async (scope, host, _) =>
+        {
+            scope.Set("_readerBookFile", new BookFile { Id = Guid.NewGuid(), BookId = Guid.NewGuid(), Format = "epub" });
+            Assert.True(host.HasExpandedFootnote);
+            var point = WordPoint(scope, host, host.BodyText!.IndexOf("English", StringComparison.Ordinal), 7);
+            Click(scope.Window, point);
+            Click(scope.Window, point);
+            await ReaderTests.Render();
+            Assert.True(scope.Get<Popup>("ReaderSelectionHostPopup").IsOpen);
+            Assert.False(scope.Get<Button>("ReaderSelectionPageTabButton").IsVisible);
+        }, "<p>正文</p><aside id='footnote-1'><p>English note</p></aside>", "footnote-1");
+
+    [Theory]
+    [InlineData(false, "solid")]
+    [InlineData(false, "marker")]
+    [InlineData(true, "wavy")]
+    public Task OnlyNotesHaveASingleClickableIconOnTheirLastPage(bool vertical, string style) => WithReader(
+        new ReaderLayoutSettings(FlowMode: 1, VerticalWriting: vertical), async (scope, host, messages) =>
+        {
+            var layout = Layout(host);
+            var pages = layout.Pages;
+            var start = pages[0].TextStartOffset + 5;
+            var end = pages[1].TextStartOffset + 14;
+            var annotation = new ReaderAnnotation { StartOffset = start, EndOffset = end,
+                SelectedText = host.BodyText![start..end], UnderlineStyle = style };
+            var method = typeof(NativeReaderHost).GetMethod("AnnotationOverlaysFor", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            TypesetAnnotationOverlay Read(int index) => Assert.Single(
+                (IReadOnlyList<TypesetAnnotationOverlay>)method.Invoke(host, [pages[index]])!);
+            host.SetAnnotations([annotation]);
+            Assert.Null(Read(0).NoteIcon);
+            Assert.Null(Read(1).NoteIcon);
+            annotation.Note = "正文批注";
+            host.SetAnnotations([annotation]);
+            Assert.Null(Read(0).NoteIcon);
+            var last = Read(1);
+            var icon = Assert.IsType<SkiaSharp.SKRect>(last.NoteIcon);
+            Assert.InRange(icon.Left, last.Bands[^1].Right - 2, last.Bands[^1].Right + 2);
+            Assert.InRange(icon.Top, last.Bands[^1].Bottom - 2, last.Bands[^1].Bottom + 2);
+            Assert.True(host.TurnPage(1));
+            await ReaderTests.Render();
+            var origin = (Point)typeof(NativeReaderHost).GetMethod("PageOrigin", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(host, [1])!;
+            var center = origin + new Vector(icon.MidX, icon.MidY);
+            scope.Window.MouseMove(host.TranslatePoint(center, scope.Window)!.Value);
+            await ReaderTests.Render();
+            Assert.Contains(messages, item => MessageType(item) == "annotationHover");
+            var marked = await host.CaptureVisiblePageAsync(CancellationToken.None);
+            annotation.Note = "  ";
+            host.SetAnnotations([annotation]);
+            Assert.Null(Read(1).NoteIcon);
+            var unmarked = await host.CaptureVisiblePageAsync(CancellationToken.None);
+            Assert.False(marked!.SequenceEqual(unmarked!));
+        });
+
     [Fact]
     public Task PageTabFromSelectionPersistsAndPointsOnlyToItsPage() => WithReader(
         new ReaderLayoutSettings(FlowMode: 1, BodyPadding: 52), async (scope, host, _) =>
@@ -338,7 +504,7 @@ public sealed class ReaderDoubleClickSelectionTests(SettingsUiSession session)
         });
 
     private Task WithReader(ReaderLayoutSettings settings,
-        Func<ReaderTestWindow, NativeReaderHost, List<JsonElement>, Task> action, string? body = null) =>
+        Func<ReaderTestWindow, NativeReaderHost, List<JsonElement>, Task> action, string? body = null, string? fragment = null) =>
         session.Session.Dispatch(async () =>
         {
             await using var scope = await ReaderTestWindow.Create();
@@ -347,6 +513,7 @@ public sealed class ReaderDoubleClickSelectionTests(SettingsUiSession session)
             var paragraph = "English, readers don't skip well-known! "
                 + string.Join(" ", Enumerable.Repeat("English", 30));
             await File.WriteAllTextAsync(path, "<html><body>"
+                + (fragment == "chapter-11" ? "<h1 id='chapter-11'>第十一章</h1>" : "")
                 + (body ?? string.Concat(Enumerable.Repeat("<p>" + paragraph + "</p>", 30)))
                 + "</body></html>");
             scope.Set("_readerLayout", settings);
@@ -371,7 +538,7 @@ public sealed class ReaderDoubleClickSelectionTests(SettingsUiSession session)
             {
                 var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 host.NavigationCompleted += (_, args) => { if (args.IsSuccess) ready.TrySetResult(); };
-                host.Navigate(new Uri(path), settings, false);
+                host.Navigate(new UriBuilder(new Uri(path)) { Fragment = fragment ?? "" }.Uri, settings, false);
                 await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
                 await ReaderTests.Render();
                 messages.Clear();

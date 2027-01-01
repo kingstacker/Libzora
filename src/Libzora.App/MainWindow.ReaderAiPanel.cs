@@ -259,7 +259,7 @@ public partial class MainWindow
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = T("保存 AI 回答"), SuggestedFileName = "Kreader-AI.md",
+                Title = T("保存 AI 回答"), SuggestedFileName = "Zora AI.md",
                 FileTypeChoices = [new FilePickerFileType("Markdown") { Patterns = ["*.md"] }]
             });
             if (file is null) return;

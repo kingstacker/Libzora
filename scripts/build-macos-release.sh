@@ -141,14 +141,6 @@ for payload_rid in "${payload_rids[@]}"; do
   cp -a "$publish_root/." "$payload_dir/"
   cp "$widget_build/libLibzoraWidgetBridge.dylib" "$payload_dir/"
 
-  # Sign and verify each converter first. Merge both architectures for the
-  # universal manifest before separating the archives from the app.
-  converter_stage="$work_root/converter/$payload_rid"
-  python3 -I "$repo_root/scripts/bundle-calibre-converter.py" \
-    --rid "$payload_rid" --output "$converter_stage"
-  python3 -I "$repo_root/scripts/merge-calibre-bundles.py" \
-    "$converter_stage" "$work_root/converter/merged"
-
   # The MCP server is a separate executable. Merge its unique ASP.NET Core / MCP
   # assemblies into the desktop payload directory to avoid duplicating the .NET
   # runtime, native libraries, and fonts, while keeping mcp/Libzora.McpServer
@@ -392,9 +384,7 @@ cat > "$app_root/Contents/Info.plist" <<EOF
 EOF
 
 # Seal only the converter manifest, KFX plugin and license in Resources.
-python3 -I "$repo_root/scripts/split-calibre-components.py" \
-  --rid "$rid" --version "$version" --bundle "$work_root/converter/merged" \
-  --payload "$app_root" --output-root "$output_root"
+python3 -I "$repo_root/scripts/calibre-components.py" --rid "$rid" --build "$version" --payload "$app_root"
 
 # Ad-hoc signing keeps locally built bundles internally consistent. Set
 # APPLE_SIGNING_IDENTITY to a Developer ID Application identity for a

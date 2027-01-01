@@ -725,7 +725,7 @@ public partial class MainWindow
             var extension = markdown ? "md" : "txt";
             var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = markdown ? T("导出 Kreader 批注 Markdown") : T("导出 Kreader 批注文本"),
+                Title = markdown ? T("导出 Zora Reader 批注 Markdown") : T("导出 Zora Reader 批注文本"),
                 SuggestedFileName = T("{0}-批注.{1}", _readerBookCard.Title, extension),
                 FileTypeChoices = [new FilePickerFileType(markdown ? "Markdown" : T("文本")) { Patterns = [$"*.{extension}"] }]
             });

@@ -256,6 +256,8 @@ public sealed class ContentTableCell
 public sealed class ChapterContent
 {
     public required string ChapterPath { get; init; }
+    /// <summary>True only when parsing exposed an otherwise hidden footnote definition.</summary>
+    public bool HasExpandedFootnote { get; init; }
     public required string BodyText { get; init; }
     public required IReadOnlyList<ContentBlock> Blocks { get; init; }
     /// <summary>BCP-47 language declared on the chapter HTML/body element, if any.</summary>
@@ -369,6 +371,7 @@ public sealed class PlacedRect
 public sealed class TypesetAnnotationOverlay
 {
     public required IReadOnlyList<SKRect> Bands { get; init; }
+    public SKRect? NoteIcon { get; init; }
     public required string Style { get; init; }
     public required SKColor Color { get; init; }
 }

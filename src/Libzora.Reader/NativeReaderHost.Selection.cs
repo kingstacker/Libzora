@@ -118,7 +118,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
                     end - start);
                 if (rects.Count > 0)
                 {
-                    bands.Add((candidate, rects));
+                    if (NoteIconBounds(page, rects, candidate, end, _content!.BodyText) is { } icon)
+                        bands.Add((candidate, [.. rects, icon]));
+                    else
+                        bands.Add((candidate, rects));
                 }
             }
         }

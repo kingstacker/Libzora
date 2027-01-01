@@ -227,7 +227,14 @@ release jobs are never automatically cancelled by a newer release.
 
 The desktop app includes a local converter manifest and the original KFX Input
 ZIP. The optional headless converter ships separately (Windows ZIP, macOS and
-Linux `.tar.xz`). `scripts/bundle-calibre-converter.py` prepares pinned inputs,
+Linux `.tar.xz`). Desktop packaging uses `scripts/calibre-components.py` and
+`calibre-components.lock.json` to reuse the reviewed final release. A desktop
+version change never rebuilds or signs the converter. `LIBZORA_KFX_INPUT` can
+supply the pinned plugin offline. The original 9.21.0-r1 assets retain their
+existing `v1.1.11-dev.1` component tag, even in a stable desktop build.
+
+For a [new independent revision](client-release.md#仅在更换组件时) only,
+`scripts/bundle-calibre-converter.py` prepares pinned inputs,
 including matching source. `scripts/split-calibre-components.py` puts the
 converter and its corresponding source ZIP under `components/`, outside the
 app and installer. The main package keeps the release tag, target filename,
@@ -238,7 +245,7 @@ Use the original installer or archive for the target, the exact plugin ZIP and
 matching source tarball. Local file overrides must match the lock; unpacked
 application directories are trusted maintainer inputs, not CI inputs.
 
-The consumer uses `scripts/calibre-bundles.lock.json`, not a website manifest.
+The component builder uses `scripts/calibre-bundles.lock.json`, not a website manifest.
 Every external asset is checked for size and SHA-256 before use, even after a
 cache hit. The cache (`~/.cache/libzora-calibre`, or `--cache DIR`) and public
 R2 path `https://dl.libzora.org/calibre/<version>/<sha256>/<filename>` contain
@@ -249,7 +256,7 @@ never accept a new pin automatically. A locally rebuilt converter is cached only
 if its bytes match the checked-in digest. Linux tests the resulting converter
 on the matching host architecture. macOS caches a **pre-signing** intermediate,
 never a release signature; normal signing, notarization, stapling and final
-archive verification still run on release builds.
+archive verification run when producing a new component revision.
 
 **Refreshing the assets** (only for version, upstream input or recipe changes):
 
@@ -285,16 +292,19 @@ archive verification still run on release builds.
 Installation, startup, book import and MCP requests do not fetch Calibre.
 Only an explicit setup action with network permission may download a converter.
 Try `https://dl.libzora.org/calibre/<converter-version>/<final-sha256>/<filename>`
-first, then the same desktop tag in [Libzora-components](https://github.com/kingstacker/Libzora-components/releases) if the mirror fails verification or
+first, then the pinned component tag in [Libzora-components](https://github.com/kingstacker/Libzora-components/releases) if the mirror fails verification or
 is unavailable. Both attempts require the same size and SHA-256. Cancellation
 and post-verification installation failures do not trigger another download.
-The optional post-release mirror step reuses matching Windows/Linux objects and
+The independent component mirror step reuses matching Windows/Linux objects and
 uploads final signed macOS archives, not the pre-signing build inputs.
-Unpublished builds cannot assume either source is available. For offline use, select an existing `ebook-convert` path.
+For offline use, select an existing `ebook-convert` path.
 Installed converters use per-user, hash-specific paths with a cross-process
-lease, without modifying the signed macOS application. macOS distribution
-builds still sign, notarize and staple the converter before compression.
-Existing system and custom Calibre installations remain supported.
+lease, without modifying the signed macOS application. The separate macOS component job
+signs, notarizes and staples each new revision before compression.
+Existing system and custom Calibre installations remain supported. Managed
+installations can check for updates explicitly in Settings. The separate
+signed component feed can advance without a Libzora release; the desktop lock
+remains the offline trust baseline for initial installation and rollback.
 
 PDF output (`EPUB`/`AZW3`/`MOBI` → `PDF`, and `KFX` → `EPUB` → `PDF`) is
 rendered natively via `Libzora.Layout` and SkiaSharp (`EpubToPdfService`), without

@@ -102,11 +102,11 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Cache pinned Calibre assets
+      - name: Cache verified KFX input
         uses: actions/cache@v6
         with:
           path: ~/.cache/libzora-calibre
-          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+          key: calibre-kfx-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
       - name: Restore pinned workload manifests
         run: dotnet workload restore Libzora.sln
       - name: Build amd64 packages
@@ -135,14 +135,6 @@ jobs:
           path: |
             artifacts/development-linux/*.deb
             artifacts/development-linux/*.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-      - name: Keep optional converters separate from desktop downloads
-        uses: actions/upload-artifact@v7
-        with:
-          name: Calibre-${{ needs.prepare.outputs.version }}-linux
-          path: artifacts/development-linux/components/*
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -183,11 +175,11 @@ jobs:
           key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json') }}
           restore-keys: |
             nuget-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Cache pinned Calibre assets
+      - name: Cache verified KFX input
         uses: actions/cache@v6
         with:
           path: ~/.cache/libzora-calibre
-          key: calibre-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
+          key: calibre-kfx-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/calibre-bundles.lock.json', 'scripts/build-calibre-converter.py') }}
       - name: Restore pinned workload manifests
         run: dotnet workload restore Libzora.sln
       - name: Check macOS toolchain
@@ -260,8 +252,7 @@ jobs:
             --install-to "$work/Libzora.app" --no-launch --no-eject
           hdiutil detach "$mountpoint" >/dev/null
           trap - EXIT
-          python3 -I scripts/split-calibre-components.py --rid '${{ matrix.rid }}' \
-            --version "$DEV_VERSION" --output-root artifacts/development-macos \
+          python3 -I scripts/calibre-components.py --rid '${{ matrix.rid }}' \
             --verify-manifest "$work/Libzora.app/Contents/Resources/CalibreConverter/manifest.json"
           plutil -lint "$work/Libzora.app/Contents/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$work/Libzora.app/Contents/Info.plist")" = Libzora
@@ -295,14 +286,6 @@ jobs:
         with:
           name: Libzora-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}
           path: artifacts/development-macos/*.dmg
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-      - name: Keep optional converters separate from desktop downloads
-        uses: actions/upload-artifact@v7
-        with:
-          name: Calibre-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}
-          path: artifacts/development-macos/components/*
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

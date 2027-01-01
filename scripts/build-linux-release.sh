@@ -54,11 +54,7 @@ if [[ ! -f "$publish_root/Libzora.McpServer" || ! -L "$publish_root/mcp/Libzora.
 fi
 chmod 0755 "$publish_root/Libzora.McpServer"
 
-python3 -I "$repo_root/scripts/bundle-calibre-converter.py" \
-  --rid "$rid" --output "$work_root/converter"
-python3 -I "$repo_root/scripts/split-calibre-components.py" \
-  --rid "$rid" --version "$version" --bundle "$work_root/converter" \
-  --payload "$publish_root" --output-root "$output_root"
+python3 -I "$repo_root/scripts/calibre-components.py" --rid "$rid" --build "$version" --payload "$publish_root"
 
 cp "$repo_root/LICENSE" "$publish_root/LICENSE"
 cp "$repo_root/docs/cross-platform.md" "$publish_root/LINUX-README.md"
@@ -114,5 +110,4 @@ tar -xOzf "$output_root/Libzora-$version-$rid.tar.gz" ./CalibreConverter/manifes
 dpkg-deb --fsys-tarfile "$output_root/libzora_${version}_${deb_arch}.deb" | \
   tar -xOf - ./opt/libzora/CalibreConverter/manifest.json > "$work_root/deb.json"
 cmp "$work_root/tar.json" "$work_root/deb.json"
-python3 -I "$repo_root/scripts/split-calibre-components.py" --rid "$rid" --version "$version" \
-  --output-root "$output_root" --verify-manifest "$work_root/tar.json"
+python3 -I "$repo_root/scripts/calibre-components.py" --rid "$rid" --verify-manifest "$work_root/tar.json"

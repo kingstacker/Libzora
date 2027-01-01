@@ -99,6 +99,8 @@ public sealed partial class SettingsTests
         await File.WriteAllTextAsync(local, string.Empty);
         scope.Get<TextBox>("CalibrePathBox").Text = local;
         Assert.False(install.IsEnabled);
+        Assert.False(scope.Get<Button>("CheckCalibreUpdateButton").IsVisible);
+        Assert.False(scope.Get<Button>("RestoreCalibreButton").IsVisible);
         network.IsChecked = false;
         Assert.True(scope.Get<Button>("InstallKfxInputButton").IsEnabled);
         Assert.False(install.IsEnabled);

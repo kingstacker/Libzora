@@ -60,11 +60,13 @@ def read_json(url):
         return json.loads(response.read(16 * 1024 * 1024))
 
 
-def inventory(release, tag, names=None):
+def inventory(release, tag, names=None, *, component=False):
     if names is None:
         names = packages(tag) | {SUMS, MANIFEST}
+    revision = component and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]{0,5}', tag)
+    prerelease = False if revision else bool(version(tag)[3])
     if (release['tag_name'] != tag or release['draft'] or not release['published_at']
-            or release['prerelease'] is not bool(version(tag)[3])):
+            or release['prerelease'] is not prerelease):
         raise ValueError('Not a published release in the requested channel')
     assets = {}
     for asset in release['assets']:
@@ -277,7 +279,7 @@ def component_names():
 
 def verify_components(folder, release, tag):
     _, _, names = component_names()
-    assets = inventory(release, tag, names)
+    assets = inventory(release, tag, names, component=True)
     if tag != 'v1.1.10' and len(release['assets']) != len(names):
         raise ValueError('Unexpected component release assets')
     verify_local_files(folder, assets, COMPONENT_SUMS)
@@ -296,6 +298,14 @@ def publish_converters(store, folder, release, tag):
         with public(f'{DIRECT}/{key}') as response:
             verify_bytes(response, asset)
         print(f'Verified {key}')
+
+
+def mirror_components(store, folder, tag):
+    tool, _, _ = component_names()
+    if tag != 'v1.1.11-dev.1' and not re.fullmatch('v' + re.escape(tool) + r'-r[1-9][0-9]{0,5}', tag):
+        raise ValueError('Expected an explicit component revision, not a desktop tag.')
+    release = read_json(f'{COMPONENT_API}/tags/{tag}')
+    publish_converters(store, folder, release, tag)
 
 
 def publish(store, folder, tag, components=None):
@@ -327,7 +337,10 @@ def main():
     upload = modes.add_parser('publish')
     upload.add_argument('--tag', required=True)
     upload.add_argument('--packages', type=Path, required=True)
-    upload.add_argument('--components', type=Path, help='Mirror verified final converter assets by content hash')
+    upload.add_argument('--components', type=Path, help='Historical combined/same-tag releases only')
+    components = modes.add_parser('mirror-components', help='Repair a component revision without desktop uploads')
+    components.add_argument('--tag', required=True)
+    components.add_argument('--directory', type=Path, required=True)
     upload.add_argument('--prune', action='store_true', help='After public cutover, keep three stable or one dev release')
     update = modes.add_parser('refresh')
     update.add_argument('--directory', type=Path, required=True)
@@ -336,6 +349,8 @@ def main():
     args = parser.parse_args()
     if args.mode == 'refresh':
         refresh(args.directory, args.channel, args.github_only)
+    elif args.mode == 'mirror-components':
+        mirror_components(R2(), args.directory, args.tag)
     else:
         store = R2()
         publish(store, args.packages, args.tag, args.components)

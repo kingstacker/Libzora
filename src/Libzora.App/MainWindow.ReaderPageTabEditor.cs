@@ -1,4 +1,3 @@
-using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -15,21 +14,35 @@ public partial class MainWindow
     private async void ReaderSelectionPageTabButton_Click(object? sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (!SupportsReaderPageTabs || CurrentReaderHost is not NativeReaderHost host
-            || host.HasLoadedFootnoteFragment || GetReaderChapterPath(host) is not { } chapter
-            || string.IsNullOrWhiteSpace(_readerPendingSelection)) return;
+        if (string.IsNullOrWhiteSpace(_readerPendingSelection))
+        {
+            ShowReaderTransientStatus(T("请先在正文中选择一段文字。"));
+            return;
+        }
+        if (!SupportsReaderPageTabs || CurrentReaderHost is not NativeReaderHost { HasExpandedFootnote: false } host
+            || GetReaderChapterPath(host) is not { } chapter)
+        {
+            ShowReaderTransientStatus(T("无法定位"));
+            return;
+        }
         var quote = _readerPendingSelection.Trim();
         var firstLine = quote.Split(['\r', '\n'], 2)[0].Trim();
-        var label = new StringInfo(firstLine.Replace('\t', ' '));
-        var tab = new LocalPageTab(Guid.NewGuid(), label.SubstringByTextElements(0, Math.Min(4, label.LengthInTextElements)),
+        var label = PageTabPaper.LayoutTitle(firstLine.Replace('\t', ' ')).Title;
+        var tab = new LocalPageTab(Guid.NewGuid(), label,
             "#FBE6A8", chapter, _readerPendingSelectionStartOffset, _readerPendingSelectionEndOffset,
             quote, _readerPendingSelectionPrefix, _readerPendingSelectionSuffix);
         if (PageTabVisibility.Resolve(host, tab) is null)
         {
-            ReaderStatusText.Text = T("操作失败");
+            ShowReaderTransientStatus(T("无法定位"));
             return;
         }
+        // Consume this selection before opening the modal. Native ClearSelection does not
+        // send a bridge event, and a delayed save must never clear the next selection.
         HideReaderSelectionPopup();
+        _readerPendingSelection = null;
+        _readerPendingSelectionStartOffset = _readerPendingSelectionEndOffset = 0;
+        _readerPendingSelectionPrefix = _readerPendingSelectionSuffix = string.Empty;
+        await ClearCurrentReaderSelectionAsync(host);
         await EditReaderPageTabAsync(tab, adding: true);
     }
 
@@ -45,7 +58,7 @@ public partial class MainWindow
         var remove = new Button { Content = T("删除"), IsVisible = !adding, Foreground = Brushes.IndianRed };
         var cancel = new Button { Content = T("取消"), IsCancel = true };
         var save = new Button { Content = T("保存"), IsDefault = true };
-        var hint = new TextBlock { Text = T("标题最多 {0} 个字符", 16), FontSize = 12, Foreground = AppAppearanceResources.GetBrush("MutedInkBrush") };
+        var hint = new TextBlock { Text = T("中文每列最多 6 字，英文按单词换列，最多 3 列。"), FontSize = 12, Foreground = AppAppearanceResources.GetBrush("MutedInkBrush") };
         actions.Children.Add(remove);
         actions.Children.Add(cancel);
         actions.Children.Add(save);
@@ -70,7 +83,8 @@ public partial class MainWindow
         void Refresh()
         {
             var label = title.Text?.Trim() ?? "";
-            save.IsEnabled = LocalPageTab.IsValidLabel(label, color);
+            save.IsEnabled = LocalPageTab.HasValidLabelContent(label, color)
+                && PageTabPaper.LayoutTitle(label).Title == label;
             hint.Opacity = save.IsEnabled ? 0.75 : 1;
             foreach (var swatch in palette.Children.OfType<Button>())
                 swatch.Content = string.Equals(swatch.Tag as string, color, StringComparison.OrdinalIgnoreCase) ? "✓" : "";
@@ -113,7 +127,5 @@ public partial class MainWindow
             if (result.Value) tabs[index] = updated;
             else tabs.RemoveAt(index);
         }, adding ? tab.Id : null);
-        if (adding && !token.IsCancellationRequested && CurrentReaderHost is { } host && _readerPageTabs.Contains(updated))
-            await ClearCurrentReaderSelectionAsync(host);
     }
 }

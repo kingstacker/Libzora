@@ -215,6 +215,12 @@ public partial class MainWindow
     private async void InstallCalibreButton_Click(object? sender, RoutedEventArgs e) =>
         await RunCalibreSetupAsync(downloadRequested: true);
 
+    private async void CheckCalibreUpdateButton_Click(object? sender, RoutedEventArgs e) =>
+        await RunCalibreSetupAsync(downloadRequested: true, checkUpdate: true);
+
+    private async void RestoreCalibreButton_Click(object? sender, RoutedEventArgs e) =>
+        await RunCalibreSetupAsync(downloadRequested: false, restoreBundled: true);
+
     private async void InstallKfxInputButton_Click(object? sender, RoutedEventArgs e) =>
         await RunCalibreSetupAsync(downloadRequested: false);
 
@@ -259,7 +265,8 @@ public partial class MainWindow
 
     private async Task<bool> RunCalibreSetupAsync(
         bool downloadRequested,
-        Action<CalibreSetupProgress>? progressSink = null)
+        Action<CalibreSetupProgress>? progressSink = null,
+        bool checkUpdate = false, bool restoreBundled = false)
     {
         if (CalibreSetupBusy) return false;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
@@ -287,6 +294,8 @@ public partial class MainWindow
         try
         {
             using var setup = new CalibreSetupService();
+            if (checkUpdate || restoreBundled)
+                return await ChangeCalibreVersionAsync(restoreBundled, progress, token);
             var executable = await ResolveCalibreForSetupAsync(setup, downloadRequested, progress, token);
             token.ThrowIfCancellationRequested();
             CalibrePathBox.Text = executable;
@@ -326,6 +335,62 @@ public partial class MainWindow
             UpdateCalibreDetectionStatus(updateKfxStatusText: false);
         }
         return false;
+    }
+
+    private async Task<bool> ChangeCalibreVersionAsync(bool restore, IProgress<CalibreSetupProgress> progress,
+        CancellationToken token)
+    {
+        var original = CalibrePathBox.Text ?? "";
+        if (!CalibreSetupService.IsManagedConverter(original)) return false;
+        string target;
+        string message;
+        if (restore)
+        {
+            if (CalibreSetupService.BundledFallback() is not { } previous || previous == original) return false;
+            target = previous;
+            message = T("已恢复本机原有的转换器。");
+        }
+        else
+        {
+            if (NetworkEnabledCheck.IsChecked != true) return false;
+            var appVersion = ApplicationVersion.GetDisplayVersion(typeof(MainWindow).Assembly);
+            using var setup = new CalibreSetupService(proxyAddress: NetworkProxyBox.Text);
+            _calibreDownloading = true;
+            try
+            {
+                CalibreSetupStatusText.Text = T("正在检查 Calibre 转换器更新…");
+                var update = await setup.FetchUpdateAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (!CalibreSetupService.NeedsUpdate(update, original, appVersion))
+                {
+                    CalibreSetupStatusText.Text = T("当前转换器已是最新可用版本。");
+                    return true;
+                }
+                if (!await ConfirmAsync(T("更新 Calibre 转换器"),
+                        T("下载并安装 {0}（{1} MiB）？当前版本会保留在本机。", update.Label,
+                            Math.Ceiling(update.File.Size / 1048576d)), T("下载并安装"), token,
+                        allowDiagnosticAutoConfirm: false))
+                {
+                    CalibreSetupStatusText.Text = T("安装已取消，可随时重试。");
+                    return false;
+                }
+                token.ThrowIfCancellationRequested();
+                target = await setup.InstallUpdateAsync(update, original, appVersion, progress, token);
+                message = T("已更新至 Calibre {0}。", update.Label);
+            }
+            finally { _calibreDownloading = false; }
+        }
+        token.ThrowIfCancellationRequested();
+        if (CalibrePathBox.Text != original || !File.Exists(target)) return false;
+        CalibrePathBox.Text = target;
+        if (!await SaveAppSettingsCoreAsync())
+        {
+            CalibrePathBox.Text = original;
+            await SaveAppSettingsCoreAsync();
+            throw new InvalidOperationException(T("无法保存转换器设置，已保留原版本。"));
+        }
+        CalibreSetupStatusText.Text = message;
+        return true;
     }
 
     private void OpenDataDirectoryButton_Click(object? sender, RoutedEventArgs e)

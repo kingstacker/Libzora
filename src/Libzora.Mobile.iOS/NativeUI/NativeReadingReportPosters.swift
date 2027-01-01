@@ -5,7 +5,6 @@ import UIKit
 enum ReportPalette {
     static let paperOuter = Color(red: 0.953, green: 0.953, blue: 0.945) // #F3F3F1
     static let paperSheet = Color(red: 0.961, green: 0.961, blue: 0.953) // #F5F5F3
-    static let shelfBg = Color(red: 0.937, green: 0.937, blue: 0.929)    // #EFEFED
     static let inkDeep = Color(red: 0.067, green: 0.067, blue: 0.067)    // #111111
     static let inkPrimary = Color(red: 0.078, green: 0.078, blue: 0.078) // #141414
     static let inkBar = Color(red: 0.094, green: 0.094, blue: 0.094)     // #181818
@@ -73,7 +72,6 @@ private struct BriefReportPoster: View {
 
     var body: some View {
         ZStack {
-            ReportPalette.paperOuter
             ReportFramedSheet {
                 VStack(spacing: 0) {
                     // Band 1: Masthead
@@ -165,7 +163,7 @@ private struct BriefReportPoster: View {
                     .overlay(alignment: .bottom) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
 
                     // Band 4: Featured Books (zero gray background box)
-                    let featured = Array(snapshot.books.prefix(3))
+                    let featured = snapshot.displayedBooks
                     if snapshot.options.showBooks && !featured.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(alignment: .firstTextBaseline) {
@@ -259,9 +257,6 @@ private struct BriefReportPoster: View {
                         .overlay(alignment: .top) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
                 }
             }
-            .padding(.top, 34)
-            .padding(.bottom, 32)
-            .padding(.horizontal, 36)
         }
     }
 }
@@ -273,17 +268,10 @@ private struct ShelfReportPoster: View {
     let coverLookup: [String: UIImage]
 
     var body: some View {
-        let books = Array(snapshot.books.prefix(9))
+        let books = snapshot.displayedBooks
         let rows = stride(from: 0, to: books.count, by: 3).map { Array(books[$0..<min($0 + 3, books.count)]) }
 
-        ZStack {
-            ReportPalette.shelfBg
-            RadialGradient(
-                colors: [Color.white.opacity(0.45), Color.black.opacity(0.03)],
-                center: .center,
-                startRadius: 20,
-                endRadius: 520
-            )
+        ReportFramedSheet {
             VStack(spacing: 0) {
                 // Top micro bar
                 HStack {
@@ -299,7 +287,8 @@ private struct ShelfReportPoster: View {
                         .font(ReportPalette.font(11))
                         .foregroundStyle(ReportPalette.inkMuted)
                 }
-                .padding(.bottom, 10)
+                .frame(height: 44)
+                .padding(.horizontal, 24)
                 .overlay(alignment: .bottom) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
 
                 // Editorial Title Band
@@ -335,7 +324,8 @@ private struct ShelfReportPoster: View {
                     }
                     .padding(.bottom, 2)
                 }
-                .padding(.vertical, 18)
+                .frame(height: 106)
+                .padding(.horizontal, 24)
                 .overlay(alignment: .bottom) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
 
                 // Book Wall
@@ -394,6 +384,7 @@ private struct ShelfReportPoster: View {
                         Spacer(minLength: 14)
                     }
                     .frame(maxHeight: .infinity)
+                    .padding(.horizontal, 24)
                 } else {
                     ReportPrivacySummaryBand(snapshot: snapshot)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -430,12 +421,10 @@ private struct ShelfReportPoster: View {
                         .font(ReportPalette.font(10.5))
                         .foregroundStyle(ReportPalette.inkMuted)
                 }
-                .padding(.top, 14)
+                .padding(.horizontal, 24)
+                .frame(height: 50)
                 .overlay(alignment: .top) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
             }
-            .padding(.top, 34)
-            .padding(.bottom, 30)
-            .padding(.horizontal, 42)
         }
     }
 }
@@ -479,7 +468,6 @@ private struct AnnualReportPoster: View {
     var body: some View {
         let year = NativeReadingReportCalculator.utcCalendar.component(.year, from: snapshot.periodStart)
         ZStack {
-            ReportPalette.paperOuter
             ReportFramedSheet {
                 VStack(spacing: 0) {
                     // Masthead
@@ -655,9 +643,6 @@ private struct AnnualReportPoster: View {
                         .overlay(alignment: .top) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
                 }
             }
-            .padding(.top, 34)
-            .padding(.bottom, 32)
-            .padding(.horizontal, 36)
         }
     }
 }

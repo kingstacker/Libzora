@@ -7,7 +7,7 @@ final class NativePageTabStream: ObservableObject {
     @Published var currentIDs: Set<String> = []
     @Published var scrollTarget: String?
     // A timer cancellation (toolbar, drag, layout change) must never open the rail.
-    @Published var smartCollapsed = false
+    @Published var smartCollapsed = true
     @Published private(set) var activityRevision = 0
 
     func recordActivity() { activityRevision &+= 1 }
@@ -23,7 +23,7 @@ final class NativePageTabStream: ObservableObject {
         tabs = []
         currentIDs = []
         scrollTarget = nil
-        smartCollapsed = false
+        smartCollapsed = true
     }
 }
 
@@ -60,13 +60,7 @@ struct NativeReaderPageTabs: View {
                         touching = active
                         // A fast tap can begin and end within a single render pass.
                         if !active { stream.recordActivity() }
-                    }, onJump: { tab in
-                        if layout.tapExpands {
-                            stream.smartCollapsed = false
-                        } else {
-                            onJump(tab)
-                        }
-                    }, onEdit: onEdit)
+                    }, onExpand: { stream.smartCollapsed = false }, onJump: onJump, onEdit: onEdit)
                     .modifier(PageTabScrollObserver(scrolling: $scrolling))
                     .position(x: layout.frame.maxX - layout.hitWidth / 2, y: layout.frame.midY)
                     .task(id: countdown) {

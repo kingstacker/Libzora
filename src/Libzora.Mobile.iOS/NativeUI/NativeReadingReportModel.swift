@@ -113,6 +113,17 @@ struct NativeReadingReportSnapshot: Equatable {
     let monthlyPoints: [NativeReadingReportMonthPoint]
     let heatmapDays: [NativeReadingReportDayPoint]
     let books: [NativeReadingReportBook]
+
+    // The dashboard is ordered by recency, while posters rank books by reading time.
+    // Use the same selection for loading artwork and drawing the poster.
+    var displayedBooks: [NativeReadingReportBook] {
+        guard options.showBooks else { return [] }
+        switch options.template {
+        case .brief: return Array(books.prefix(3))
+        case .shelf: return Array(books.prefix(9))
+        case .annual: return []
+        }
+    }
 }
 
 enum NativeReadingReportCalculator {

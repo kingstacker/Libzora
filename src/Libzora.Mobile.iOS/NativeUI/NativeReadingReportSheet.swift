@@ -2,20 +2,35 @@ import SwiftUI
 import UIKit
 
 /// Minimalist iOS preview and share sheet for Libzora reading report posters,
-/// with template/period switchers, privacy toggles, 1440 x 1920 PNG share/copy,
+/// with template/period switchers, 1440 x 1920 PNG share/copy,
 /// and secondary CSV export.
 struct NativeReadingReportSheet: View {
     @ObservedObject var store: NativeStore
     let dashboardSnapshot: DashboardSnapshot
-    let initialPeriod: Int
 
     @Environment(\.dismiss) private var dismiss
-    @State private var options = NativeReadingReportOptions()
+    @State private var options: NativeReadingReportOptions
+    private struct CoverRequest: Equatable {
+        let id: String
+        let paths: [String]
+        let version: String
+    }
+    @State private var loadedCovers: [CoverRequest] = []
     @State private var coverLookup: [String: UIImage] = [:]
     @State private var shareImage: UIImage?
     @State private var showingShareSheet = false
     @State private var exportingCsv = false
-    @State private var initialized = false
+    @State private var copyNotice: UUID?
+
+    init(store: NativeStore, dashboardSnapshot: DashboardSnapshot, initialPeriod: Int) {
+        self.store = store
+        self.dashboardSnapshot = dashboardSnapshot
+        switch initialPeriod {
+        case 1: _options = State(initialValue: .init(template: .shelf, period: .month))
+        case 2: _options = State(initialValue: .init(template: .annual, period: .year))
+        default: _options = State(initialValue: .init())
+        }
+    }
 
     private var reportSnapshot: NativeReadingReportSnapshot {
         let d = dashboardSnapshot.dashboard
@@ -83,6 +98,15 @@ struct NativeReadingReportSheet: View {
     var body: some View {
         let snapshot = reportSnapshot
         let companion = companionDisplay
+        let requests = snapshot.displayedBooks.compactMap { book -> CoverRequest? in
+            let local = store.library.first { $0.id == book.id }
+            var paths = [String]()
+            if let path = local?.coverPath, !path.isEmpty { paths.append(path) }
+            if let path = book.coverPath, !path.isEmpty, path != paths.first { paths.append(path) }
+            guard !paths.isEmpty else { return nil }
+            return CoverRequest(id: book.id, paths: paths, version: local?.updatedAt ?? "")
+        }
+        let ready = loadedCovers == requests
 
         NavigationView {
             ScrollView {
@@ -94,7 +118,7 @@ struct NativeReadingReportSheet: View {
                         NativeReadingReportPosterView(
                             snapshot: snapshot,
                             companion: companion,
-                            coverLookup: coverLookup
+                            coverLookup: ready ? coverLookup : [:]
                         )
                         .scaleEffect(scale, anchor: .topLeading)
                         .frame(width: w, height: w * 4.0 / 3.0, alignment: .topLeading)
@@ -137,25 +161,6 @@ struct NativeReadingReportSheet: View {
                             }
                             .pickerStyle(.segmented)
                         }
-
-                        VStack(spacing: 0) {
-                            Toggle(L("显示书封与书名"), isOn: $options.showBooks)
-                                .padding(.vertical, 8)
-                            Divider()
-                            Toggle(L("显示听书数据"), isOn: $options.showListening)
-                                .padding(.vertical, 8)
-                            Divider()
-                            Toggle(L("显示阅读字数"), isOn: $options.showWords)
-                                .padding(.vertical, 8)
-                            Divider()
-                            Toggle(L("显示批注数量"), isOn: $options.showAnnotations)
-                                .padding(.vertical, 8)
-                        }
-                        .font(NativeTheme.font(14))
-                        .tint(NativeTheme.systemSwitchTint)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 4)
-                        .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 14))
                     }
 
                     // Primary Share + Copy actions
@@ -178,7 +183,7 @@ struct NativeReadingReportSheet: View {
                         Button {
                             if let img = renderHighResPoster(snapshot: snapshot, companion: companion) {
                                 UIPasteboard.general.image = img
-                                store.showToast(L("已复制图片到剪贴板"))
+                                copyNotice = UUID()
                             }
                         } label: {
                             Label(L("复制图片"), systemImage: "doc.on.doc")
@@ -190,10 +195,12 @@ struct NativeReadingReportSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    .disabled(!ready)
+                    .opacity(ready ? 1 : 0.5)
                 }
                 .padding(.horizontal, NativeAdaptiveLayout.pageInset)
                 .padding(.top, 12)
-                .padding(.bottom, 28)
+                .padding(.bottom, 44)
             }
             .background(NativeAmbientBackground())
             .navigationTitle(L("分享阅读报告"))
@@ -218,42 +225,39 @@ struct NativeReadingReportSheet: View {
             }
         }
         .navigationViewStyle(.stack)
-        .onAppear {
-            if !initialized {
-                initialized = true
-                switch initialPeriod {
-                case 1:
-                    options.period = .month
-                    options.template = .shelf
-                case 2:
-                    options.period = .year
-                    options.template = .annual
-                default:
-                    options.period = .week
-                    options.template = .brief
+        // Keep feedback on this sheet rather than also announcing it behind the modal.
+        .overlay(alignment: .bottom) {
+            NativeToast(message: copyNotice.map { _ in NativeToastMessage(text: L("复制成功"), success: true) },
+                        bottomInset: 4)
+        }
+        .task(id: copyNotice) {
+            guard copyNotice != nil else { return }
+            let voiceOver = UIAccessibility.isVoiceOverRunning
+            if voiceOver { UIAccessibility.post(notification: .announcement, argument: L("复制成功")) }
+            do { try await Task.sleep(nanoseconds: voiceOver ? 6_000_000_000 : 3_000_000_000) }
+            catch { return }
+            copyNotice = nil
+        }
+        .task(id: requests) {
+            var images: [String: UIImage] = [:]
+            for request in requests {
+                for path in request.paths {
+                    guard !Task.isCancelled else { return }
+                    if let image = await NativeCoverCache.image(path: path, version: request.version, pixels: 384) {
+                        images[request.id] = image
+                        break
+                    }
                 }
-                loadCoverImages()
             }
+            guard !Task.isCancelled else { return }
+            coverLookup = images
+            loadedCovers = requests
         }
         .sheet(isPresented: $showingShareSheet) {
             if let img = shareImage {
                 NativeReportActivitySheet(items: [img])
             }
         }
-    }
-
-    private func loadCoverImages() {
-        var loaded: [String: UIImage] = [:]
-        let books = dashboardSnapshot.dashboard.books.isEmpty
-            ? dashboardSnapshot.dashboard.recentBooks
-            : dashboardSnapshot.dashboard.books
-        for book in books.prefix(16) {
-            let path = book.coverPath ?? store.library.first(where: { $0.id == book.bookId })?.coverPath
-            if let path, !path.isEmpty, let img = UIImage(contentsOfFile: path) {
-                loaded[book.bookId] = img
-            }
-        }
-        coverLookup = loaded
     }
 
     @MainActor

@@ -21,7 +21,6 @@ internal static partial class ReadingReportPosterRenderer
     // E-Ink daylight monochrome palette + surgical vermilion accent
     private static readonly SKColor PaperOuter = SKColor.Parse("#F3F3F1");
     private static readonly SKColor PaperSheet = SKColor.Parse("#F5F5F3");
-    private static readonly SKColor ShelfBg = SKColor.Parse("#EFEFED");
     private static readonly SKColor InkPrimary = SKColor.Parse("#141414");
     private static readonly SKColor InkDeep = SKColor.Parse("#111111");
     private static readonly SKColor InkBar = SKColor.Parse("#181818");
@@ -62,16 +61,20 @@ internal static partial class ReadingReportPosterRenderer
 
     private static void DrawPoster(SKCanvas canvas, ReadingReportSnapshot snapshot, string? dataRoot)
     {
+        canvas.Clear(PaperOuter);
+        var sheet = new SKRect(36, 34, LogicalWidth - 36, LogicalHeight - 32);
+        DrawFramedSheet(canvas, sheet);
+
         switch (snapshot.Options.Template)
         {
             case ReadingReportTemplate.Shelf:
-                DrawShelfPoster(canvas, snapshot, dataRoot);
+                DrawShelfPoster(canvas, sheet, snapshot, dataRoot);
                 break;
             case ReadingReportTemplate.Annual:
-                DrawAnnualPoster(canvas, snapshot);
+                DrawAnnualPoster(canvas, sheet, snapshot);
                 break;
             default:
-                DrawBriefPoster(canvas, snapshot, dataRoot);
+                DrawBriefPoster(canvas, sheet, snapshot, dataRoot);
                 break;
         }
         DrawEInkGrain(canvas);
@@ -80,12 +83,8 @@ internal static partial class ReadingReportPosterRenderer
     // -------------------------------------------------------------------------
     // 01. Brief Poster (阅读简报)
     // -------------------------------------------------------------------------
-    private static void DrawBriefPoster(SKCanvas canvas, ReadingReportSnapshot snapshot, string? dataRoot)
+    private static void DrawBriefPoster(SKCanvas canvas, SKRect sheet, ReadingReportSnapshot snapshot, string? dataRoot)
     {
-        canvas.Clear(PaperOuter);
-        var sheet = new SKRect(36, 34, LogicalWidth - 36, LogicalHeight - 32);
-        DrawFramedSheet(canvas, sheet);
-
         // Band 1: Masthead
         var mastBottom = sheet.Top + 44;
         DrawRedSquare(canvas, sheet.Left + 26, sheet.Top + 19, 5.5f);
@@ -216,32 +215,20 @@ internal static partial class ReadingReportPosterRenderer
     // -------------------------------------------------------------------------
     // 02. Shelf Poster (月度/周期阅读书墙)
     // -------------------------------------------------------------------------
-    private static void DrawShelfPoster(SKCanvas canvas, ReadingReportSnapshot snapshot, string? dataRoot)
+    private static void DrawShelfPoster(SKCanvas canvas, SKRect sheet, ReadingReportSnapshot snapshot, string? dataRoot)
     {
-        canvas.Clear(ShelfBg);
-        using (var vigPaint = new SKPaint())
-        {
-            vigPaint.Shader = SKShader.CreateRadialGradient(
-                new SKPoint(LogicalWidth * 0.5f, LogicalHeight * 0.48f),
-                LogicalHeight * 0.58f,
-                [new SKColor(255, 255, 255, 118), new SKColor(215, 215, 212, 52)],
-                SKShaderTileMode.Clamp);
-            canvas.DrawRect(0, 0, LogicalWidth, LogicalHeight, vigPaint);
-        }
+        var left = sheet.Left + 24;
+        var right = sheet.Right - 24;
 
-        const float padX = 42f;
-        const float left = padX;
-        const float right = LogicalWidth - padX;
-
-        // Top micro bar
-        const float microY = 48f;
-        DrawRedSquare(canvas, left, microY - 7f, 5f);
-        DrawText(canvas, UiText.Get("阅读书墙"), left + 13, microY, 11f, InkSecondary, letterSpacing: 1.8f);
-        DrawText(canvas, FormatShelfDateBadge(snapshot), right, microY, 11f, InkMuted, SKTextAlign.Right);
-        DrawLine(canvas, left, microY + 12, right, microY + 12, Hairline);
+        // Match the other posters' full-width masthead and footer rules.
+        var mastBottom = sheet.Top + 44;
+        DrawRedSquare(canvas, left, sheet.Top + 19, 5.5f);
+        DrawText(canvas, UiText.Get("阅读书墙"), left + 14, sheet.Top + 26, 11.5f, InkSecondary, letterSpacing: 1.6f);
+        DrawText(canvas, FormatShelfDateBadge(snapshot), right, sheet.Top + 26, 11f, InkMuted, SKTextAlign.Right);
+        DrawLine(canvas, sheet.Left, mastBottom, sheet.Right, mastBottom, Hairline);
 
         // Editorial Title Band
-        const float titleBottom = 172f;
+        var titleBottom = mastBottom + 106f;
         var heroNum = snapshot.Options.Period == ReadingReportPeriod.Month
             ? snapshot.PeriodStart.Month.ToString("00", CultureInfo.InvariantCulture)
             : snapshot.BooksCount.ToString(CultureInfo.InvariantCulture);
@@ -276,10 +263,10 @@ internal static partial class ReadingReportPosterRenderer
             DrawText(canvas, lbl, cellRight, 150, 10.5f, InkMuted, SKTextAlign.Right);
         }
 
-        DrawLine(canvas, left, titleBottom, right, titleBottom, Hairline);
+        DrawLine(canvas, sheet.Left, titleBottom, sheet.Right, titleBottom, Hairline);
 
         // 3x3 Gallery Book Wall
-        const float footerTop = LogicalHeight - 76f;
+        var footerTop = sheet.Bottom - 50;
         var books = snapshot.Books.Take(9).ToArray();
         if (snapshot.Options.ShowBooks && books.Length > 0)
         {
@@ -335,8 +322,8 @@ internal static partial class ReadingReportPosterRenderer
         }
 
         // Footer Colophon + legend
-        DrawLine(canvas, left, footerTop, right, footerTop, Hairline);
-        var footMidY = footerTop + 28f;
+        DrawLine(canvas, sheet.Left, footerTop, sheet.Right, footerTop, Hairline);
+        var footMidY = footerTop + 25f;
         DrawBrandLockup(canvas, left, footMidY);
 
         if (snapshot.Options.ShowBooks && books.Length > 0)
@@ -356,12 +343,8 @@ internal static partial class ReadingReportPosterRenderer
     // -------------------------------------------------------------------------
     // 03. Annual Poster (年度阅读档案 + 随阅读时长成长的阅读伙伴)
     // -------------------------------------------------------------------------
-    private static void DrawAnnualPoster(SKCanvas canvas, ReadingReportSnapshot snapshot)
+    private static void DrawAnnualPoster(SKCanvas canvas, SKRect sheet, ReadingReportSnapshot snapshot)
     {
-        canvas.Clear(PaperOuter);
-        var sheet = new SKRect(36, 34, LogicalWidth - 36, LogicalHeight - 32);
-        DrawFramedSheet(canvas, sheet);
-
         // Masthead
         var mastBottom = sheet.Top + 44;
         DrawRedSquare(canvas, sheet.Left + 24, sheet.Top + 19, 5.5f);

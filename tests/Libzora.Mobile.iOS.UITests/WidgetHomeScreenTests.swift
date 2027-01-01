@@ -142,9 +142,7 @@ final class WidgetHomeScreenTests: XCTestCase {
         let origin = window.coordinate(withNormalizedOffset: .zero)
         let position = app.staticTexts["reader.position"]
         XCTAssertTrue(position.waitForExistence(timeout: 10))
-        // Wait for smart mode to retract. Start on the strip, then in the small
-        // inset just inside the reading margin. Neither drag may go to the book.
-        XCTAssertTrue(waitUntil { start.identifier == "reader.pageTab.expand" })
+        XCTAssertEqual(start.identifier, "reader.pageTab.expand", "Smart mode must open folded")
         let toolbar = app.otherElements["reader.topToolbar"]
         let center = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
@@ -160,10 +158,12 @@ final class WidgetHomeScreenTests: XCTestCase {
             let from = origin.withOffset(CGVector(dx: window.frame.width - inset, dy: targetY))
             from.press(forDuration: 0.04, thenDragTo: from.withOffset(CGVector(dx: -165, dy: 0)),
                        withVelocity: .fast, thenHoldForDuration: 0)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+            // Inspect the transient title before other XCUI queries use up the 1.5s timeout.
+            XCTAssertEqual(start.identifier, "reader.pageTab.jump", "Swiping left reveals the rail without jumping")
             XCTAssertTrue(first.exists && position.exists)
             XCTAssertEqual(position.label, initialPosition, "An edge drag must not turn pages or follow the tab.")
             XCTAssertFalse(app.textFields["reader.pageTab.title"].exists)
+            XCTAssertTrue(waitUntil { start.identifier == "reader.pageTab.expand" })
         }
         for _ in 0..<5 where !end.exists || !end.isHittable {
             origin.withOffset(CGVector(dx: x, dy: window.frame.height * 0.76))

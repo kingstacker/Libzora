@@ -14,6 +14,28 @@ final class NativeReadingStatsTests: XCTestCase {
 
     override func tearDownWithError() throws { app.terminate() }
 
+    func testReportUsesDefaultContentAndShowsCopyConfirmationInsideSheet() {
+        app.tabBars.buttons["统计"].tap()
+        let share = app.buttons["dashboard.shareReport"]
+        XCTAssertTrue(waitUntil { share.exists && share.isEnabled })
+        share.tap()
+        let wall = app.buttons["阅读书墙"]
+        XCTAssertTrue(wall.waitForExistence(timeout: 10))
+        for title in ["显示书封与书名", "显示听书数据", "显示阅读字数", "显示批注数量"] {
+            XCTAssertFalse(app.switches[title].exists)
+        }
+        wall.tap()
+        let copy = app.buttons["复制图片"]
+        if !copy.isHittable { app.swipeUp() }
+        XCTAssertTrue(waitUntil { copy.isHittable && copy.isEnabled })
+        copy.tap()
+        let message = app.staticTexts["feedback.toast.message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertEqual(message.label, "复制成功")
+        XCTAssertTrue(message.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(copy.isHittable)
+    }
+
     func testReadingListeningBreakdownInLightAndDark() {
         selectTheme("浅色")
         openBreakdown()

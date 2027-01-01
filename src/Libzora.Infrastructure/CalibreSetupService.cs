@@ -94,7 +94,7 @@ public sealed partial class CalibreSetupService : IDisposable
         if (releaseTag is not { Length: <= 64 }
             || !Regex.IsMatch(releaseTag, @"\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"))
             throw new InvalidDataException(InvalidManifestMessage);
-        return new Uri($"https://github.com/kingstacker/Libzora/releases/download/{releaseTag}/{file.Name}");
+        return new Uri($"https://github.com/kingstacker/Libzora-components/releases/download/{releaseTag}/{file.Name}");
     }
 
     private async Task DownloadConverterAsync(

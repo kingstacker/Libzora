@@ -191,7 +191,7 @@ test('only the unified release publisher can write, after review and inventory c
   assert.match(publish, /needs: \[prepare, review\]/);
   assert.match(publish, /inputs.mode == 'publish'/);
   assert.match(publish, /inputs.deployment == 'beta' && 'client-beta' \|\| 'client-production'/);
-  const steps = ['Recheck reviewed inventory', 'Create update manifest', 'verify-ci', 'reserve a new tag', 'gh release create'];
+  const steps = ['Recheck reviewed inventory', 'Create update manifest', 'verify-ci', 'Recheck desktop gate', 'scripts/publish-components.py', 'reserve a new tag', 'gh release create'];
   let last = -1;
   for (const step of steps) {assert(publish.indexOf(step) > last, step); last = publish.indexOf(step);}
   assert.doesNotMatch(workflow, /--clobber|gh release (edit|upload)|--generate-notes/);
@@ -302,7 +302,9 @@ for (const { label, source, version, publishStep, stable, changelogState } of pu
     assert.equal(args.includes('--notes-file'), !!stable);
     assert(args.includes('artifacts/update-manifest.json'));
     for (const name of names) assert(args.includes(`artifacts/${name}`));
-    for (const file of extras) assert(args.includes(`obj/release-components/${file}`));
+    assert.deepEqual(args.filter(arg => arg.startsWith('artifacts/')).sort(),
+      [...names, 'update-manifest.json'].map(name => `artifacts/${name}`).sort());
+    assert(!args.some(arg => arg.includes('release-components') || /calibre-/i.test(arg)));
     if (stable) return;
     const description = args[args.indexOf('--notes') + 1];
     assert.match(description, /Development build/);
@@ -338,4 +340,18 @@ test('component archives stay out of the desktop inventory and are bound to both
   assert.equal((workflow.match(/--components obj\/release-components > "\$RUNNER_TEMP\/components\.sha256"/g) || []).length, 2);
   assert.equal((workflow.match(/components\.sha256" \| sha256sum/g) || []).length, 2);
   assert(workflow.includes('components/CALIBRE-SHA256SUMS.txt'));
+});
+
+
+test('only the protected publisher passes a separate token to the component step', () => {
+  const start = workflow.indexOf('- name: Publish and verify optional components');
+  const block = workflow.slice(start, workflow.indexOf('\n      - name:', start));
+  assert(start > workflow.indexOf('environment: ${{ inputs.deployment'));
+  assert.match(block, /GH_TOKEN: \$\{\{ secrets\.COMPONENTS_RELEASE_TOKEN \}\}/);
+  assert.match(block, /REVIEWED_DIGEST: \$\{\{ needs\.review\.outputs\.digest \}\}/);
+  assert.match(block, /run: python3 -I scripts\/publish-components\.py/);
+  assert.doesNotMatch(block, /continue-on-error|github\.token|DOWNLOAD_R2_|APPLE_/);
+  for (const source of [workflow.replace(block, ''), developmentWorkflow, windowsWorkflow]) {
+    assert.doesNotMatch(source, /COMPONENTS_RELEASE_TOKEN|publish-components\.py/);
+  }
 });

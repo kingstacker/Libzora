@@ -285,7 +285,7 @@ archive verification still run on release builds.
 Installation, startup, book import and MCP requests do not fetch Calibre.
 Only an explicit setup action with network permission may download a converter.
 Try `https://dl.libzora.org/calibre/<converter-version>/<final-sha256>/<filename>`
-first, then the pinned GitHub release asset if the mirror fails verification or
+first, then the same desktop tag in [Libzora-components](https://github.com/kingstacker/Libzora-components/releases) if the mirror fails verification or
 is unavailable. Both attempts require the same size and SHA-256. Cancellation
 and post-verification installation failures do not trigger another download.
 The optional post-release mirror step reuses matching Windows/Linux objects and

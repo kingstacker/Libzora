@@ -167,8 +167,9 @@ public sealed class BundledCalibreConverterTests
     }
 
     [Theory]
-    [InlineData("v1.1.10", false)]
-    [InlineData("v1.1.10-dev.1", true)]
+    [InlineData("v1.1.11", false)]
+    [InlineData("v1.1.11", true)]
+    [InlineData("v1.1.11-dev.1", true)]
     public async Task ExplicitInstallFetchesOnlyPinnedAssetAndReusesInstallation(string tag, bool redirect)
     {
         using var bundle = new SlimBundle();
@@ -200,7 +201,7 @@ public sealed class BundledCalibreConverterTests
         Assert.Equal($"https://dl.libzora.org/calibre/9.21.0/{hash}/{ArchiveName}", requests[0].AbsoluteUri);
         if (redirect)
         {
-            Assert.Equal($"https://github.com/kingstacker/Libzora/releases/download/{tag}/{ArchiveName}", requests[1].AbsoluteUri);
+            Assert.Equal($"https://github.com/kingstacker/Libzora-components/releases/download/{tag}/{ArchiveName}", requests[1].AbsoluteUri);
             Assert.Equal(cdn, requests[2].AbsoluteUri);
         }
         Assert.Single(Directory.GetDirectories(bundle.Managed));
@@ -210,6 +211,7 @@ public sealed class BundledCalibreConverterTests
     [InlineData("timeout")]
     [InlineData("offline")]
     [InlineData("http503")]
+    [InlineData("http403")]
     [InlineData("redirect")]
     [InlineData("truncated")]
     [InlineData("hash")]
@@ -229,6 +231,7 @@ public sealed class BundledCalibreConverterTests
                 "timeout" => throw new TaskCanceledException(),
                 "offline" => throw new HttpRequestException(),
                 "http503" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                "http403" => new HttpResponseMessage(HttpStatusCode.Forbidden),
                 "redirect" => Redirect("https://release-assets.githubusercontent.com/not-a-trusted-mirror-redirect"),
                 "truncated" => Bytes(bundle.Payload[..^1]),
                 _ => Bytes(corrupt)
@@ -238,7 +241,7 @@ public sealed class BundledCalibreConverterTests
         Assert.Equal("fake-converter", await File.ReadAllTextAsync(result.ExecutablePath));
         Assert.Equal(2, urls.Count);
         Assert.Equal($"https://dl.libzora.org/calibre/9.21.0/{hash}/{ArchiveName}", urls[0].AbsoluteUri);
-        Assert.Equal($"https://github.com/kingstacker/Libzora/releases/download/v1.1.10/{ArchiveName}", urls[1].AbsoluteUri);
+        Assert.Equal($"https://github.com/kingstacker/Libzora-components/releases/download/v1.1.11/{ArchiveName}", urls[1].AbsoluteUri);
     }
 
     [Theory]
@@ -318,8 +321,8 @@ public sealed class BundledCalibreConverterTests
         {
             case "missingTag": bundle.Manifest.Remove("releaseTag"); break;
             case "invalidTag": bundle.Manifest["releaseTag"] = "latest"; break;
-            case "tagQuery": bundle.Manifest["releaseTag"] = "v1.1.10?other=1"; break;
-            case "tagTraversal": bundle.Manifest["releaseTag"] = "v1.1.10/../v1.1.9"; break;
+            case "tagQuery": bundle.Manifest["releaseTag"] = "v1.1.11?other=1"; break;
+            case "tagTraversal": bundle.Manifest["releaseTag"] = "v1.1.11/../v1.1.9"; break;
             case "wrongVersion": bundle.Manifest["version"] = "9.22.0"; break;
             case "wrongRid": file["name"] = "calibre-converter-9.21.0-linux-arm64.tar.xz"; break;
             case "traversal": file["name"] = "calibre-converter-../data-win-x64.zip"; break;
@@ -344,7 +347,7 @@ public sealed class BundledCalibreConverterTests
     [InlineData("http://release-assets.githubusercontent.com/asset")]
     [InlineData("https://release-assets.githubusercontent.com.evil.test/asset")]
     [InlineData("https://raw.githubusercontent.com/file")]
-    [InlineData("https://github.com/other/repo/releases/download/v1.1.10/file")]
+    [InlineData("https://github.com/other/repo/releases/download/v1.1.11/file")]
     [InlineData("https://user@release-assets.githubusercontent.com/asset")]
     [InlineData("https://release-assets.githubusercontent.com:8443/asset")]
     [InlineData("/other")]
@@ -473,7 +476,7 @@ public sealed class BundledCalibreConverterTests
             Payload = File.ReadAllBytes(archive);
             File.Delete(archive);
             Manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(Directory, "manifest.json")))!.AsObject();
-            Manifest["releaseTag"] = "v1.1.10";
+            Manifest["releaseTag"] = "v1.1.11";
             Manifest["files"]![0]!["url"] = "https://untrusted.test/not-used";
             Save();
         }

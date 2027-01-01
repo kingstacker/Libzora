@@ -6,6 +6,10 @@ on:
       version:
         type: string
         required: true
+      account_channel:
+        type: string
+        required: false
+        default: auto
       retention:
         type: number
         default: 14
@@ -57,9 +61,12 @@ jobs:
 
       - name: Build installer and portable package
         shell: pwsh
+        env:
+          ACCOUNT_CHANNEL: ${{ inputs.account_channel }}
         run: |
           .\scripts\Build-Release.ps1 `
             -Version $env:PACKAGE_VERSION `
+            -AccountChannel $env:ACCOUNT_CHANNEL `
             -OutputRoot $env:RELEASE_DIR
 
       - name: Upload workflow artifacts

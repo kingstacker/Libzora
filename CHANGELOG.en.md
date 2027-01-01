@@ -1,23 +1,33 @@
 # Changelog
 
-All release changes are recorded here. The release workflow uses the matching
-version section as the release notes, and the website uses this file alongside
-the Chinese changelog when the language is English.
+This changelog covers highlights from stable releases and follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). It is also available in [Chinese](CHANGELOG.md).
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-The Unreleased section accumulates user-visible changes since the last stable release
-for development builds; move its entries into the stable version and clear it on release.
+## 1.1.9 (2027-01-01)
 
-## Unreleased
+This is a stable desktop release. You can read local books without signing in. Account services are currently limited to invited Beta testers in the International region.
 
 ### Added
 
-- Development update notices now show changes since the last stable release.
+- Add page tabs with custom titles and colors, then click a tab to return to the marked passage.
+- Switch between Smart and Original layouts for EPUB books. You can also turn on auto-scroll and adjust the speed while reading text.
+- Connect a Kindle over USB to sync reading positions both ways. If positions conflict, choose which one to keep for each book. Reading time transfers only from Kindle to your computer.
+- Choose a Fish Audio model for read-aloud. On macOS, you can also play or pause using the system media controls.
+
+### Improved
+
+- Highlights and notes now stay more precisely aligned across PDF pages. Manga spreads can show landscape pages on their own, and webtoons resume closer to where you left off.
+- EPUB books open faster, and switching chapters takes less time. You can also open local books during cloud sync.
+- When a development build includes notes on changes since the last stable release, the update notice can display them in Chinese or English based on your interface language.
 
 ### Fixed
 
+- Fixed MCP retaining access to the previous library after switching regions.
 - Fixed Kindle connections failing on some Macs because the MTP component could not load.
-- Matched the iOS reader's top search bar Liquid Glass transparency to the bottom contents and read-aloud toolbar.
+- Fixed an issue that could hide an existing library or show the welcome screen again after an upgrade.
+
+### Related iOS reader fix
+
+- The top search bar now matches the Liquid Glass transparency of the bottom toolbar for contents and read-aloud.
 
 ## 1.1.8 (2026-12-06)
 

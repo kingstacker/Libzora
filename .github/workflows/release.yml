@@ -5,13 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       deployment:
-        description: "Beta 选 dev，production 选 master"
+        description: "dev: beta；master: stable-beta（桌面稳定版 + Beta 账号）或 production（正式账号）"
         required: true
         type: choice
-        options: [beta, production]
+        options: [beta, stable-beta, production]
         default: beta
       version:
-        description: "Beta 填 X.Y.Z-dev.N，正式版填 X.Y.Z，不带 v"
+        description: "beta 填 X.Y.Z-dev.N；两种稳定版填 X.Y.Z，不带 v"
         required: true
         type: string
       mode:
@@ -25,7 +25,7 @@ on:
         type: string
         default: ""
       confirmation:
-        description: "正式打包填 PACKAGE X.Y.Z，正式发布填 PUBLISH X.Y.Z，其余留空"
+        description: "稳定版填 PACKAGE 或 PUBLISH 加版本号；stable-beta 在版本号前加 BETA-ACCOUNTS；预检留空"
         type: string
         default: ""
 
@@ -34,7 +34,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: client-release-${{ inputs.mode == 'dry-run' && github.run_id || inputs.deployment }}
+  group: client-release-${{ inputs.mode == 'dry-run' && github.run_id || (inputs.deployment == 'beta' && 'beta' || 'stable') }}
   cancel-in-progress: false
 
 jobs:
@@ -88,6 +88,7 @@ jobs:
     uses: ./.github/workflows/windows-release.yml
     with:
       version: ${{ inputs.version }}
+      account_channel: ${{ needs.prepare.outputs.channel }}
 
   linux:
     needs: prepare
@@ -97,6 +98,7 @@ jobs:
     timeout-minutes: 45
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      EXPECTED_CHANNEL: ${{ needs.prepare.outputs.channel }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -128,9 +130,9 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?)$ ]] || exit 1
           echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
       - name: Build amd64 packages
-        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-x64
+        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-x64 "$EXPECTED_CHANNEL"
       - name: Build arm64 packages
-        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-arm64
+        run: bash scripts/build-linux-release.sh '${{ steps.version.outputs.version }}' artifacts/linux linux-arm64 "$EXPECTED_CHANNEL"
       - name: Smoke-test Linux amd64 package
         shell: bash
         run: |
@@ -251,7 +253,7 @@ jobs:
         run: python3 -I .ci-macos-signing/scripts/macos/ci-signing.py
       - name: Build macOS package
         shell: bash
-        run: bash scripts/build-macos-release.sh '${{ steps.version.outputs.version }}' artifacts/macos '${{ matrix.rid }}'
+        run: bash scripts/build-macos-release.sh '${{ steps.version.outputs.version }}' artifacts/macos '${{ matrix.rid }}' "$EXPECTED_CHANNEL"
       - name: Remove Apple signing credentials
         if: always()
         shell: bash
@@ -361,13 +363,13 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       # The 45-minute review window starts after notarization, not at dispatch.
-      - name: Prepare immutable production plan for owner approval
+      - name: Prepare immutable stable plan for owner approval
         id: plan
-        if: inputs.deployment == 'production' && needs.prepare.outputs.publish == 'true'
+        if: inputs.deployment != 'beta' && needs.prepare.outputs.publish == 'true'
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/desktop-plan.json"
-          python3 -I scripts/client-release.py plan --environment production --version "${RELEASE_TAG#v}" \
+          python3 -I scripts/client-release.py plan --environment "$DEPLOYMENT" --version "${RELEASE_TAG#v}" \
             --build "$GITHUB_RUN_NUMBER" --channel desktop-stable --rollback "$ROLLBACK" --out "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "plan=$(cat "$plan")" >> "$GITHUB_OUTPUT"
           echo "plan_sha256=$(sha256sum < "$plan" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -379,7 +381,7 @@ jobs:
     name: Publish reviewed desktop packages
     needs: [prepare, review]
     if: needs.prepare.outputs.publish == 'true' && inputs.mode == 'publish'
-    environment: ${{ inputs.deployment == 'production' && 'client-production' || 'client-beta' }}
+    environment: ${{ inputs.deployment == 'beta' && 'client-beta' || 'client-production' }}
     runs-on: ubuntu-24.04
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
@@ -406,13 +408,13 @@ jobs:
           test "$(sha256sum < "$RUNNER_TEMP/checksums" | cut -d' ' -f1)" = "$REVIEWED_DIGEST"
           mv "$RUNNER_TEMP/checksums" artifacts/SHA256SUMS.txt
       - name: Generate detailed changelog
-        if: inputs.deployment == 'production'
+        if: inputs.deployment != 'beta'
         shell: bash
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/libzora-release-notes.md"
           english="$RUNNER_TEMP/libzora-release-notes.en.md"
-          args=(--deployment production --ref "$GITHUB_REF" --version "${RELEASE_TAG#v}")
+          args=(--deployment "$DEPLOYMENT" --ref "$GITHUB_REF" --version "${RELEASE_TAG#v}")
           python3 -I scripts/release-preflight.py "${args[@]}" --notes zh-CN > "$notes"
           python3 -I scripts/release-preflight.py "${args[@]}" --notes en-US > "$english"
           {
@@ -473,13 +475,13 @@ jobs:
               assets: $assets
             }' > artifacts/update-manifest.json
       - name: Verify immutable desktop release plan
-        if: inputs.deployment == 'production'
+        if: inputs.deployment != 'beta'
         env:
           RELEASE_PLAN: ${{ needs.review.outputs.plan }}
           RELEASE_PLAN_SHA256: ${{ needs.review.outputs.plan_sha256 }}
         run: |
           set -euo pipefail
-          printf '%s' "$RELEASE_PLAN" | python3 -I scripts/client-release.py verify-ci \
+          printf '%s' "$RELEASE_PLAN" | python3 -I scripts/client-release.py verify-ci --environment "$DEPLOYMENT" \
             --digest "$RELEASE_PLAN_SHA256" --sha "$RELEASE_SOURCE_SHA" --tag "$RELEASE_TAG" --channel desktop-stable
       - name: Recheck protection and reserve a new tag
         uses: actions/github-script@v7

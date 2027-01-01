@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version="${1:?usage: build-linux-release.sh VERSION [OUTPUT_DIR] [RID]}"
+version="${1:?usage: build-linux-release.sh VERSION [OUTPUT_DIR] [RID] [auto|full-beta|production]}"
 output_root="${2:-artifacts/linux}"
 rid="${3:-linux-x64}"
+account_channel="${4-auto}"
 
 case "$rid" in
   linux-x64) deb_arch="amd64" ;;
@@ -11,8 +12,17 @@ case "$rid" in
   *) echo "Unsupported Linux RID: $rid" >&2; exit 2 ;;
 esac
 
+case "$account_channel" in
+  auto|full-beta|production) ;;
+  *) echo 'Account channel must be auto, full-beta or production.' >&2; exit 2 ;;
+esac
 production_accounts=false
-if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then production_accounts=true; fi
+if [[ "$account_channel" != full-beta && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  production_accounts=true
+elif [[ "$account_channel" == production ]]; then
+  echo 'Production accounts require a stable X.Y.Z version.' >&2
+  exit 2
+fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ "$production_accounts" == "false" ]]; then

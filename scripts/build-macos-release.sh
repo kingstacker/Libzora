@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version="${1:?usage: build-macos-release.sh VERSION [OUTPUT_DIR] [RID]}"
+version="${1:?usage: build-macos-release.sh VERSION [OUTPUT_DIR] [RID] [auto|full-beta|production]}"
 output_root="${2:-artifacts/macos}"
 rid="${3:-osx-arm64}"
+account_channel="${4-auto}"
 
 case "$rid" in
   osx-x64|osx-arm64|osx-universal) ;;
@@ -30,13 +31,20 @@ payload_arch() {
 # cross-compile the arm64 libraries (and vice versa), so the package never
 # depends on the build host matching the target.
 
+case "$account_channel" in
+  auto|full-beta|production) ;;
+  *) echo 'Account channel must be auto, full-beta or production.' >&2; exit 2 ;;
+esac
 production_accounts=false
 account_deployment=full-beta
 cloud_container=iCloud.com.kingstacker.libzora.beta
-if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ "$account_channel" != full-beta && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   production_accounts=true
   account_deployment=production
   cloud_container=iCloud.com.kingstacker.libzora
+elif [[ "$account_channel" == production ]]; then
+  echo 'Production accounts require a stable X.Y.Z version.' >&2
+  exit 2
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

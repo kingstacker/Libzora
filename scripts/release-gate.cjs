@@ -2,14 +2,16 @@
 module.exports = async function gate({ github, context, core }, reserve = false) {
   const { deployment, mode, version, ios_build: iosBuild = '' } = context.payload.inputs;
   const production = deployment === 'production';
-  const branch = production ? 'master' : 'dev';
+  const stable = production || deployment === 'stable-beta';
+  const branch = stable ? 'master' : 'dev';
   const tag = `v${version}`;
   if (context.eventName !== 'workflow_dispatch' || context.ref !== `refs/heads/${branch}` ||
-      !['beta', 'production'].includes(deployment) || !['dry-run', 'package', 'publish'].includes(mode) ||
-      !/^\d+\.\d+\.\d+(-dev\.[1-9]\d*)?$/.test(version) || production === version.includes('-') ||
+      !['beta', 'production', 'stable-beta'].includes(deployment) || !['dry-run', 'package', 'publish'].includes(mode) ||
+      !/^\d+\.\d+\.\d+(-dev\.[1-9]\d*)?$/.test(version) || stable === version.includes('-') ||
       !/^[0-9a-f]{40}$/.test(context.sha) || (reserve && mode !== 'publish')) {
     throw new Error('Invalid release request');
   }
+  if (iosBuild && deployment === 'stable-beta') throw new Error('Stable Beta accounts are desktop only.');
   if (iosBuild && !/^[1-9][0-9]{0,8}$/.test(iosBuild)) throw new Error('Invalid iOS build number.');
   const { git, repos } = github.rest;
   const repo = context.repo;
@@ -32,7 +34,7 @@ module.exports = async function gate({ github, context, core }, reserve = false)
       /^v?\d+\.\d+\.\d+$/.test(r.tag_name) && compare(base, r.tag_name.replace(/^v/, '')) <= 0)) {
     throw new Error('Choose a version newer than all stable releases.');
   }
-  if (production) {
+  if (stable) {
     let protectedEnvironment = false;
     try {
       const { data } = await repos.getEnvironment({ ...repo, environment_name: 'client-production' });

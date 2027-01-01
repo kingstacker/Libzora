@@ -75,7 +75,7 @@ function harness({ deployment = 'production', version = '1.1.9', mode = 'publish
   return { outputs, writes, prepare: () => run(gateScript), reserve: () => run(reserveScript) };
 }
 
-for (const [deployment, ref, version] of [['production', 'refs/heads/master', '1.1.9'], ['beta', 'refs/heads/dev', '1.1.9-dev.1']]) {
+for (const [deployment, ref, version] of [['production', 'refs/heads/master', '1.1.9'], ['stable-beta', 'refs/heads/master', '1.1.9'], ['beta', 'refs/heads/dev', '1.1.9-dev.1']]) {
   test(`${deployment} preflight is read-only and publication reserves the built SHA once`, async t => {
     const h = harness({deployment, ref, version});
     await h.prepare();
@@ -91,9 +91,23 @@ for (const [deployment, ref, version] of [['production', 'refs/heads/master', '1
     await assert.rejects(h.reserve(), /exists/);
     assert.deepEqual(h.writes, [{ref: `refs/tags/v${version}`, sha: sourceSha}]);
     await assert.rejects(harness({deployment, ref, version, race: true}).reserve(), /concurrent/);
-    if (deployment === 'production') await assert.rejects(harness({latest:'v1.1.7'}).reserve(), /Rollback/);
+    if (deployment !== 'beta') await assert.rejects(harness({deployment, latest:'v1.1.7'}).reserve(), /Rollback/);
   });
 }
+
+test('stable-beta is owner-approved on master, with an independent Beta account channel', async () => {
+  for (const opts of [{ref: 'refs/heads/dev'}, {rules: []}, {bypass: true}, {iosBuild: '71'}, {version: '1.1.9-dev.2'}]) {
+    const h = harness({deployment: 'stable-beta', ...opts});
+    await assert.rejects(h.prepare());
+    await assert.rejects(h.reserve());
+    assert.deepEqual(h.writes, []);
+  }
+  assert(workflow.includes('account_channel: ${{ needs.prepare.outputs.channel }}'));
+  assert.equal((workflow.match(/artifacts\/(?:macos|linux) [^\n]*"\$EXPECTED_CHANNEL"/g) || []).length, 3);
+  assert(workflow.includes('plan --environment "$DEPLOYMENT"'));
+  assert(workflow.includes('verify-ci --environment "$DEPLOYMENT"'));
+  assert.equal((workflow.match(/inputs.deployment == 'production' && 'APPLE_ICLOUD_PROVISIONING_PROFILE_BASE64' \|\| 'APPLE_BETA_ICLOUD_PROVISIONING_PROFILE_BASE64'/g) || []).length, 2);
+});
 
 test('optional iOS handoff binds the immutable source and stays unsigned by default', async () => {
   const h = harness({mode: 'dry-run', iosBuild: '42'});
@@ -176,7 +190,7 @@ test('only the unified release publisher can write, after review and inventory c
   const publish = workflow.slice(workflow.indexOf('\n  github-release:'));
   assert.match(publish, /needs: \[prepare, review\]/);
   assert.match(publish, /inputs.mode == 'publish'/);
-  assert.match(publish, /inputs.deployment == 'production' && 'client-production' \|\| 'client-beta'/);
+  assert.match(publish, /inputs.deployment == 'beta' && 'client-beta' \|\| 'client-production'/);
   const steps = ['Recheck reviewed inventory', 'Create update manifest', 'verify-ci', 'reserve a new tag', 'gh release create'];
   let last = -1;
   for (const step of steps) {assert(publish.indexOf(step) > last, step); last = publish.indexOf(step);}
@@ -299,7 +313,7 @@ for (const { label, source, version, publishStep, stable, changelogState } of pu
 }
 
 test('only stable releases extract both prepared changelog sections', () => {
-  assert.match(workflow, /Generate detailed changelog\n\s+if: inputs.deployment == 'production'/);
+  assert.match(workflow, /Generate detailed changelog\n\s+if: inputs.deployment != 'beta'/);
   const notes = scriptFor('Generate detailed changelog', workflow, 'run', 10);
   for (const language of ['zh-CN', 'en-US']) {
     assert(notes.includes(`--notes ${language}`));

@@ -33,6 +33,7 @@ PINNED = {
     "beta": ("https://sandbox.libzora.org", "https://uploads-beta.libzora.org", "sha256:" + BETA_R2_BUCKET_SHA256),
     "production": ("https://api.libzora.org", "https://uploads.libzora.org", "sha256:" + PRODUCTION_R2_BUCKET_SHA256),
 }
+RELEASE_MODES = (*PINNED, "stable-beta")
 OVERRIDES = (
     "LibzoraFullBeta", "LIBZORA_FULL_BETA", "LIBZORA_ACCOUNT_SERVER_INTERNATIONAL", "LIBZORA_ACCOUNT_SERVER_CHINA",
     "LIBZORA_ENABLE_OFFICIAL_CLOUD_QA", "LIBZORA_ENABLE_OFFICIAL_CLOUD_PRODUCT_SANDBOX",
@@ -111,25 +112,28 @@ def strict_doc(raw: bytes) -> dict:
 
 
 def release_shape(environment: str, version: str, build: int, sha: str, channels: list[str], rollback: str | None) -> dict:
-    if (environment not in PINNED or not VERSION.fullmatch(version) or not SHA.fullmatch(sha)
+    stable_beta = environment == "stable-beta"
+    if (environment not in RELEASE_MODES or not VERSION.fullmatch(version) or not SHA.fullmatch(sha)
             or type(build) is not int or not 0 < build <= 2_147_483_647
             or not isinstance(channels, list) or channels != sorted(set(channels))):
         raise Refused("Invalid environment, version, build, or source SHA.")
-    account, upload, bucket = PINNED[environment]
+    account, upload, bucket = PINNED["beta" if stable_beta else environment]
     prod = environment == "production"
     if prod and (not channels or set(channels) - PRODUCTION_CHANNELS
                  or {"desktop-stable", "windows-stable"} <= set(channels)):
         raise Refused("Explicit, non-overlapping production channels are required.")
-    if prod and (not isinstance(rollback, str) or not VERSION.fullmatch(rollback) or rollback == version):
+    if stable_beta and channels != ["desktop-stable"]:
+        raise Refused("Stable with Beta accounts is desktop-only.")
+    if (prod or stable_beta) and (not isinstance(rollback, str) or not VERSION.fullmatch(rollback) or rollback == version):
         raise Refused("Name the known previous stable version for rollback.")
-    if not prod and (channels != ["beta"] or rollback is not None):
+    if not prod and not stable_beta and (channels != ["beta"] or rollback is not None):
         raise Refused("Beta can only prepare private Beta; it cannot select release channels.")
     return {
         "schema": 1, "environment": environment, "version": version, "build": build, "source_sha": sha,
-        "channels": channels, "desktop_tag": f"v{version}" if prod else None,
+        "channels": channels, "desktop_tag": f"v{version}" if prod or stable_beta else None,
         "account_vps": account, "worker_upload": upload, "r2_bucket": bucket,
         "region": "international-only", "enable_china": False,
-        "ios": {
+        "ios": None if stable_beta else {
             "bundle_id": "com.kingstacker.libzora",
             "configuration": "Release",
             "signing": "Apple Distribution + matching app and widget profiles",
@@ -141,10 +145,11 @@ def release_shape(environment: str, version: str, build: int, sha: str, channels
             "official_build_recipe": "scripts/build-ios-testflight.sh --app-store (App Store build only)" if prod else "scripts/build-ios-full-beta.py (internal export only)",
         },
         "desktop": {
-            "macos": "Developer ID + notarization" if prod else "Full Beta; requires a Beta-enabled Apple profile for CloudKit",
+            "macos": "Developer ID + notarization + Beta CloudKit" if stable_beta else "Developer ID + notarization" if prod else "Full Beta; requires a Beta-enabled Apple profile for CloudKit",
             "windows": "Windows release packaging; Authenticode not verified here" if prod else "Full Beta; verify on a Windows host before distributing",
-            "build_recipes": ["scripts/build-macos-release.sh", "scripts/Build-Release.ps1"],
-            "github_environment": "client-production" if prod else None,
+            "build_recipes": ["scripts/build-macos-release.sh", "scripts/Build-Release.ps1", "scripts/build-linux-release.sh"],
+            "github_environment": "client-production" if prod or stable_beta else None,
+            **({"account_channel": "full-beta", "cloudkit_container": "iCloud.com.kingstacker.libzora.beta"} if stable_beta else {}),
         },
         "rollback_client_version": rollback,
         "rollback": "Disable official cloud capability separately if needed. Keep previous signed desktop assets; iOS rollback requires a newer reviewed build. Never copy sandbox sessions, keys or libraries.",
@@ -152,7 +157,8 @@ def release_shape(environment: str, version: str, build: int, sha: str, channels
     }
 
 
-def validate(plan: dict, digest: str, *, expected_sha: str, channel: str | None = None, expected_tag: str | None = None) -> None:
+def validate(plan: dict, digest: str, *, expected_sha: str, channel: str | None = None, expected_tag: str | None = None,
+             expected_environment: str = "production") -> None:
     if not DIGEST.fullmatch(digest) or not hmac.compare_digest(encode_hash(plan), digest):
         raise Refused("Release plan digest changed.")
     try:
@@ -169,7 +175,8 @@ def validate(plan: dict, digest: str, *, expected_sha: str, channel: str | None 
         expected.update(created_unix=created, expires_unix=expires, nonce=nonce)
         if canonical(expected) != canonical(plan) or plan["source_sha"] != expected_sha:
             raise Refused("Plan does not match the fixed release policy or current source SHA.")
-        if channel and (plan["environment"] != "production" or channel not in plan["channels"] or plan["desktop_tag"] != expected_tag):
+        if channel and (expected_environment not in ("production", "stable-beta") or plan["environment"] != expected_environment
+                        or channel not in plan["channels"] or plan["desktop_tag"] != expected_tag):
             raise Refused("Plan does not authorize this production channel and tag.")
     except (KeyError, TypeError) as error:
         raise Refused("Invalid release plan fields.") from error
@@ -205,7 +212,10 @@ def summary(plan: dict, digest: str) -> None:
     print(f"{plan['environment'].upper()}: {plan['version']} build {plan['build']} @ {plan['source_sha']}")
     print(f"VPS: {plan['account_vps']} | Worker: {plan['worker_upload']} | R2: {plan['r2_bucket']}")
     print(f"International only; mainland China not enabled. Channels: {', '.join(plan['channels'])}")
-    print(f"iOS: {ios['bundle_id']} | {ios['signing']} | TestFlight: {ios['testflight']} | App Review: {ios['submit_for_app_review']}")
+    if ios is not None:
+        print(f"iOS: {ios['bundle_id']} | {ios['signing']} | TestFlight: {ios['testflight']} | App Review: {ios['submit_for_app_review']}")
+    else:
+        print(f"Desktop only: {desktop['account_channel']} | {desktop['cloudkit_container']} | no iOS release")
     print(f"macOS: {desktop['macos']} | Windows: {desktop['windows']}")
     print(f"Rollback: {plan['rollback_client_version'] or 'keep existing app'} | {plan['rollback']}")
     print(f"Plan SHA-256: {digest}\nNo build, signing, deployment, upload or release performed.")
@@ -328,7 +338,7 @@ def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("plan", help="prepare a dry-run plan; default is isolated Beta")
-    plan.add_argument("--environment", choices=sorted(PINNED), default="beta")
+    plan.add_argument("--environment", choices=sorted(RELEASE_MODES), default="beta")
     plan.add_argument("--version")
     plan.add_argument("--build", type=int)
     plan.add_argument("--channel", choices=sorted(PRODUCTION_CHANNELS | {"beta"}), action="append")
@@ -340,6 +350,7 @@ def main() -> int:
     approve.add_argument("--digest", required=True)
     approve.add_argument("--receipt", required=True, type=Path)
     ci = sub.add_parser("verify-ci", help="verify plan from stdin, not a substitute for protected environment review")
+    ci.add_argument("--environment", choices=("production", "stable-beta"), default="production")
     ci.add_argument("--digest", required=True)
     ci.add_argument("--sha", required=True)
     ci.add_argument("--tag", required=True)
@@ -352,10 +363,10 @@ def main() -> int:
     args = cli.parse_args()
     try:
         if args.command == "plan":
-            if args.environment == "production":
+            if args.environment != "beta":
                 guard_environment()
                 if not args.version or args.build is None or not args.channel:
-                    raise Refused("Production requires explicit --version, --build, --channel and --rollback.")
+                    raise Refused("Stable release requires explicit --version, --build, --channel and --rollback.")
             project = ET.parse(ROOT / "src/Libzora.Mobile.iOS/Libzora.Mobile.iOS.csproj")
             version = args.version or project.findtext(".//ApplicationDisplayVersion", "")
             build = args.build if args.build is not None else int(project.findtext(".//ApplicationVersion", "0"))
@@ -374,7 +385,8 @@ def main() -> int:
             if source_sha() != args.sha:
                 raise Refused("GitHub checkout differs from the approved source.")
             proposal = strict_doc(sys.stdin.buffer.read(MAX_DOCUMENT + 1))
-            validate(proposal, args.digest, expected_sha=args.sha, channel=args.channel, expected_tag=args.tag)
+            validate(proposal, args.digest, expected_sha=args.sha, channel=args.channel, expected_tag=args.tag,
+                     expected_environment=args.environment)
             print(f"Verified release plan {args.digest}; protected environment approval is still required.")
     except (Refused, OSError, ValueError, EOFError, subprocess.SubprocessError, ET.ParseError,
             zipfile.BadZipFile, tarfile.TarError, RuntimeError) as error:

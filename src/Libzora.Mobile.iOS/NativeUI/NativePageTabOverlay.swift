@@ -7,26 +7,31 @@ struct NativePageTabOverlay: View {
     let layout: NativePageTabLayout
     @Binding var scrollTarget: String?
     let onInteraction: (Bool) -> Void
+    let onExpand: () -> Void
     let onJump: (NativePageTab) -> Void
     let onEdit: (NativePageTab) -> Void
+
+    private func activate(_ tab: NativePageTab) {
+        if layout.tapExpands { onExpand() } else { onJump(tab) }
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: NativePageTabLayout.spacing) {
                     ForEach(tabs) { tab in
-                        NativePageTabButton(tab: tab, current: currentIDs.contains(tab.id), layout: layout, onJump: onJump, onEdit: onEdit)
+                        NativePageTabButton(tab: tab, current: currentIDs.contains(tab.id), layout: layout, onJump: activate, onEdit: onEdit)
                     }
                 }
                 .overlay {
                     // Coordinates belong to the scrolling content, not the viewport.
                     // Gaps absorb touches too, but don't activate a neighbouring row.
-                    PageTabTouchSurface(onInteraction: onInteraction) { y, editing in
+                    PageTabTouchSurface(onInteraction: onInteraction, onSwipeLeft: layout.tapExpands ? onExpand : nil) { y, editing in
                         let pitch = layout.rowHeight + NativePageTabLayout.spacing
                         guard y >= 0, y.truncatingRemainder(dividingBy: pitch) < layout.rowHeight else { return }
                         let row = Int(y / pitch)
                         guard tabs.indices.contains(row) else { return }
-                        (editing ? onEdit : onJump)(tabs[row])
+                        (editing ? onEdit : activate)(tabs[row])
                     }
                 }
             }
@@ -52,6 +57,7 @@ struct NativePageTabOverlay: View {
 /// this inside the ScrollView lets its ancestor pan recognizer scroll normally.
 private struct PageTabTouchSurface: UIViewRepresentable {
     let onInteraction: (Bool) -> Void
+    let onSwipeLeft: (() -> Void)?
     let onActivate: (CGFloat, Bool) -> Void
 
     func makeUIView(context: Context) -> UIView {
@@ -83,12 +89,32 @@ private struct PageTabTouchSurface: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var surface: PageTabTouchSurface
         private var pressed = false
+        private var revealOrigin: CGPoint?
 
         init(_ surface: PageTabTouchSurface) { self.surface = surface }
+
+        // Remember the original window coordinate before edge gestures or the scroll view
+        // delay recognition. Content coordinates move while scrolling the rail.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            revealOrigin = surface.onSwipeLeft == nil ? nil : touch.location(in: nil)
+            return true
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             true // Only the passive contact observer has this delegate.
+        }
+
+        private func trackReveal(_ point: CGPoint) {
+            guard let start = revealOrigin else { return }
+            let left = start.x - point.x
+            let vertical = abs(point.y - start.y)
+            if (vertical >= 10 && vertical >= left) || left < -10 {
+                revealOrigin = nil
+            } else if left >= 20 && left > vertical * 1.5 {
+                revealOrigin = nil
+                surface.onSwipeLeft?()
+            }
         }
 
         @objc func contact(_ gesture: UILongPressGestureRecognizer) {
@@ -96,12 +122,18 @@ private struct PageTabTouchSurface: UIViewRepresentable {
             case .began:
                 pressed = true
                 surface.onInteraction(true)
-            case .ended, .cancelled, .failed: releaseContact()
+                trackReveal(gesture.location(in: nil))
+            case .changed: trackReveal(gesture.location(in: nil))
+            case .ended:
+                trackReveal(gesture.location(in: nil))
+                releaseContact()
+            case .cancelled, .failed: releaseContact()
             default: break
             }
         }
 
         func releaseContact() {
+            revealOrigin = nil
             guard pressed else { return }
             pressed = false
             surface.onInteraction(false)
@@ -113,6 +145,7 @@ private struct PageTabTouchSurface: UIViewRepresentable {
 
         @objc func edit(_ gesture: UILongPressGestureRecognizer) {
             guard gesture.state == .began else { return }
+            revealOrigin = nil
             surface.onActivate(gesture.location(in: gesture.view).y, true)
         }
     }

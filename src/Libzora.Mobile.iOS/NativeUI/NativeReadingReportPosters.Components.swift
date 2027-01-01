@@ -8,6 +8,7 @@ struct ReportFramedSheet<Content: View>: View {
 
     var body: some View {
         content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ReportPalette.paperSheet)
             .overlay {
                 Rectangle().stroke(Color.black.opacity(0.22), lineWidth: 1)
@@ -28,6 +29,10 @@ struct ReportFramedSheet<Content: View>: View {
                     .stroke(ReportPalette.inkPrimary, lineWidth: 1)
                 }
             }
+            .padding(.top, 34)
+            .padding(.bottom, 32)
+            .padding(.horizontal, 36)
+            .background(ReportPalette.paperOuter)
     }
 }
 
@@ -432,9 +437,11 @@ struct ReportPrivacySummaryBand: View {
                 .font(ReportPalette.font(15))
                 .tracking(1.2)
                 .foregroundStyle(ReportPalette.inkPrimary)
-            Text(L("已开启隐私模式 · 隐藏书封与书名"))
-                .font(ReportPalette.font(11.5))
-                .foregroundStyle(ReportPalette.inkMuted)
+            if !snapshot.options.showBooks {
+                Text(L("已开启隐私模式 · 隐藏书封与书名"))
+                    .font(ReportPalette.font(11.5))
+                    .foregroundStyle(ReportPalette.inkMuted)
+            }
         }
     }
 }

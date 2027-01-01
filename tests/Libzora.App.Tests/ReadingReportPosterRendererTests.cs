@@ -78,6 +78,10 @@ public sealed class ReadingReportPosterRendererTests
             // Verify the rendered E-Ink surface is neither blank black nor flat single-color
             var corner = decoded.GetPixel(10, 10);
             Assert.True(corner.Red > 220 && corner.Green > 220 && corner.Blue > 220);
+            // All templates share the same paper frame and four registration ticks at 2x.
+            foreach (var x in new[] { 68, decoded.Width - 68 })
+            foreach (var y in new[] { 60, decoded.Height - 56 })
+                Assert.True(decoded.GetPixel(x, y).Red < 140, $"Missing corner tick at {x}, {y}");
         }
         finally
         {

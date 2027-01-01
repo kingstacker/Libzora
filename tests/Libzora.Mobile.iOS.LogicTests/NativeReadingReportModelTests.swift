@@ -56,6 +56,25 @@ struct NativeReadingReportModelTests {
         precondition(week.singleDayMaxSeconds == 6840)
         precondition(week.books.count == 2)
 
+        // The top books by duration need not be among the most recent sixteen.
+        var ranked: [NativeReadingReportInputBook] = []
+        for i in 0..<24 {
+            ranked.append(.init(id: "book-\(i)", title: "Title", author: "Author", coverPath: "cover-\(i).jpg",
+                                progressPercent: 20, cumulativeSeconds: Int64(100 + i), listeningSeconds: 0,
+                                hasFinished: false, updatedAt: i == 23 ? "2026-12-01" : "2026-12-27"))
+        }
+        let many = NativeReadingReportInput(todayKey: input.todayKey, totalSeconds: 4000, listeningSeconds: 0,
+            totalWords: 10, booksStarted: ranked.count, booksFinished: 0, annotationCount: 1, bookmarkCount: 2,
+            streakDays: 1, peakReadingHour: nil, peakListeningHour: nil, dailyReading: days, books: ranked)
+        let defaults = NativeReadingReportOptions()
+        precondition(defaults.showBooks && defaults.showListening && defaults.showWords && defaults.showAnnotations)
+        let brief = NativeReadingReportCalculator.build(input: many, options: defaults)
+        precondition(brief.displayedBooks.map(\.coverPath) == ["cover-22.jpg", "cover-21.jpg", "cover-20.jpg"])
+        let wall = NativeReadingReportCalculator.build(input: many, options: .init(template: .shelf, period: .month))
+        precondition(wall.displayedBooks.count == 9 && wall.displayedBooks.first?.id == "book-23")
+        let annual = NativeReadingReportCalculator.build(input: many, options: .init(template: .annual, period: .year))
+        precondition(annual.displayedBooks.isEmpty)
+
         // 3. Privacy mode hides books, listening, words, and annotations
         let privateAnnual = NativeReadingReportCalculator.build(
             input: input,

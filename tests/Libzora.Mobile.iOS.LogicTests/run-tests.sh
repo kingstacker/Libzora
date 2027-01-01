@@ -174,3 +174,9 @@ xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
   "$root/tests/Libzora.Mobile.iOS.LogicTests/ReaderImageDismissGestureTests.swift" \
   -o "$output/reader-image-dismiss-gesture-tests"
 "$output/reader-image-dismiss-gesture-tests"
+
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+  "$root/src/Libzora.Mobile.iOS/NativeUI/NativeReadingReportModel.swift" \
+  "$root/tests/Libzora.Mobile.iOS.LogicTests/NativeReadingReportModelTests.swift" \
+  -o "$output/native-reading-report-model-tests"
+"$output/native-reading-report-model-tests"

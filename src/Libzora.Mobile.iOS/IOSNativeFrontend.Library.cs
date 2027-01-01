@@ -112,6 +112,9 @@ internal sealed partial class IOSNativeFrontend
                     ("streak", Math.Max(dashboard.StreakDays, ReadingMedalCatalog.ComputeStreakDays(dashboard.DailyReading))),
                     ("period", (int)period), ("today", today.ToString("yyyy-MM-dd")),
                     ("buckets", range.BuildBuckets(dashboard.DailyReading, today).ToArray()));
+            case "dashboard.exportCsv":
+                await ExportDashboardCsvAsync(token);
+                break;
             case "trash.get":
                 return (await library.GetTrashItemsAsync(token)).Select(item => Data(
                     ("id", item.Id), ("title", item.DisplayTitle), ("detail", UiText.Localize(item.KindLabel) + " · " + UiText.Localize(item.SizeLabel)),

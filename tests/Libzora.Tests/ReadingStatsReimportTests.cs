@@ -36,6 +36,7 @@ public sealed class ReadingStatsReimportTests
         var row = Assert.Single(dashboard.MostReadBooks);
         Assert.True(row.IsInLibrary);
         Assert.Equal(imported.Id, row.BookId);
+        Assert.Equal(imported.Authors, row.Author);
         Assert.Equal(imported.Files[0].Id, row.BookFileId);
         Assert.Equal(2280, row.CumulativeSeconds);
         Assert.Equal(780, row.ListeningSeconds);

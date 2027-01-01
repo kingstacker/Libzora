@@ -121,5 +121,19 @@ internal sealed partial class IOSNativeFrontend
         if (await share.ShareAsync(name, content))
             PublishSuccessToast(UiText.Get("导出完成，共 {0} 条阅读资料。", count));
     }
+
+    private async Task ExportDashboardCsvAsync(CancellationToken token)
+    {
+        var share = _shell.Services.FileShare ?? throw new InvalidOperationException(UiText.Get("此设备不支持分享文件。"));
+        var dashboard = await _shell.Modules.Reader.Data.GetReadingDashboardAsync(100, token, 366);
+        var csv = ReadingReportCsvBuilder.Build(dashboard);
+        var bytes = new System.Text.UTF8Encoding(true).GetBytes(csv);
+        var name = UiText.Get("Libzora-阅读数据-{0}.csv", DateTime.Now.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
+        if (await share.ShareAsync(name, bytes))
+        {
+            var count = dashboard.Books.Count > 0 ? dashboard.Books.Count : dashboard.RecentBooks.Count;
+            PublishSuccessToast(UiText.Get("已导出 {0} 条阅读数据。", count));
+        }
+    }
 }
 #endif

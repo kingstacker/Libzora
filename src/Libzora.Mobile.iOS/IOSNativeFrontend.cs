@@ -768,7 +768,7 @@ internal sealed partial class IOSNativeFrontend
                     || command.StartsWith("trash.", StringComparison.Ordinal)
                     || command.StartsWith("backup.", StringComparison.Ordinal)
                     || command.StartsWith("txt.", StringComparison.Ordinal)
-                    || command == "dashboard.get")
+                    || command.StartsWith("dashboard.", StringComparison.Ordinal))
                     return await DispatchLibraryAsync(command, args, token);
                 if (command.StartsWith("settings.", StringComparison.Ordinal)
                     || command.StartsWith("dictionary.", StringComparison.Ordinal))

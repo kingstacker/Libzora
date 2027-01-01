@@ -96,6 +96,32 @@ public sealed class ReaderImageZoomTests(SettingsUiSession session)
         Assert.Null(scope.Get<Image>("ReaderImageZoomImage").Source);
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task CloseButtonClearsTitleBarAndRespondsToPointer(bool showTitle) => Run(async () =>
+    {
+        await using var scope = await ReaderTestWindow.Create();
+        scope.Get<Control>("LibraryRoot").IsVisible = false;
+        scope.Get<Control>("ReaderRoot").IsVisible = true;
+        scope.Call("ApplyReaderPanelLayout");
+        var bar = scope.Get<Grid>("ReaderWindowTitleBar");
+        bar.IsVisible = showTitle;
+        var overlay = scope.Get<Grid>("ReaderImageZoomOverlay");
+        overlay.IsVisible = true;
+        await Render();
+        var close = scope.Get<Button>("ReaderImageZoomCloseButton");
+        var top = close.TranslatePoint(default, overlay)!.Value.Y;
+        Assert.Equal(16 + (showTitle ? bar.Bounds.Height : 0), top, 1);
+        Assert.True(close.Bounds.Width >= 34 && close.Bounds.Height >= 34);
+        var center = close.TranslatePoint(new Point(close.Bounds.Width / 2, close.Bounds.Height / 2), scope.Window)!.Value;
+        scope.Window.MouseDown(center, MouseButton.Left);
+        Assert.True(close.IsPressed);
+        scope.Window.MouseUp(center, MouseButton.Left);
+        await Render();
+        Assert.False(overlay.IsVisible);
+    });
+
     [Fact]
     public Task ImageZoomBridgeRejectsPathsOutsideActiveBookRoot() => Run(async () =>
     {

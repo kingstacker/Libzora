@@ -388,7 +388,8 @@ public partial class MainWindow
         int Start,
         int Length,
         string Style,
-        string Color);
+        string Color,
+        bool EndsWithNote = false);
 
     private sealed record ReaderLinuxTextFallbackPageItem(
         string Text,

@@ -1,0 +1,57 @@
+{
+  "version": "9.21.0",
+  "revision": 1,
+  "releaseTag": "v1.1.11-dev.1",
+  "releaseId": 506385798,
+  "recipe": {
+    "calibre-bundles.lock.json": "abd0e5f207652ed99aa9dc592caf089764b160466c924672e608a44214be0c7a",
+    "bundle-calibre-converter.py": "0f5788e6280f8a0e4c488f45390eab93068de1407aee6aa25e03cc5e1ec9bd0e",
+    "macos/CalibreConverter.entitlements": "6e9f11f9fb3d5fe23c7b3eb5bcd317f7c5b90ef1704815afbe3171c8186fd1eb"
+  },
+  "files": {
+    "CALIBRE-SHA256SUMS.txt": {
+      "size": 1043,
+      "sha256": "c4a4fa10ac48cffb197d04950c0b8147c37406ab9409aeeb83f9e43b9c36284d"
+    },
+    "calibre-converter-9.21.0-linux-arm64.tar.xz": {
+      "size": 104706472,
+      "sha256": "74b575d5c560602f2be300d70ae97092a7d0fc6e1f2402a5e91b57f9fe46d5cb"
+    },
+    "calibre-converter-9.21.0-linux-x64.tar.xz": {
+      "size": 108293260,
+      "sha256": "16bb4207c6a42fabcce64878083645d2b0a34f4e021771149ec2f7540a5912a8"
+    },
+    "calibre-converter-9.21.0-osx-arm64.tar.xz": {
+      "size": 99434068,
+      "sha256": "ef5a5c2075ec6010b9769f061f8e11e5a85498290589c6fa7f0929b84a217bc2"
+    },
+    "calibre-converter-9.21.0-osx-x64.tar.xz": {
+      "size": 105178216,
+      "sha256": "a40f5cbb5adf9d711bdceb591cee71c486cbabcf4f9cab4b6bcd1f1e6254c4b5"
+    },
+    "calibre-converter-9.21.0-win-x64.zip": {
+      "size": 228935842,
+      "sha256": "51371726d2b33a09c81cfe95262f95433c8d1d0101b39567016e11eec9c25031"
+    },
+    "calibre-source-9.21.0-linux-arm64.zip": {
+      "size": 53355245,
+      "sha256": "027ce140ead4b9b560e0442d06984700f37024f58f504c300747b1a2044a8592"
+    },
+    "calibre-source-9.21.0-linux-x64.zip": {
+      "size": 53355241,
+      "sha256": "470de6e9a3c5c7a2afaf1a9bde99cd9ffc541115023388fd4ac7a96b54b46b80"
+    },
+    "calibre-source-9.21.0-osx-arm64.zip": {
+      "size": 53355733,
+      "sha256": "03849c5d64f37b58ce5600ce7ae63646c6ae8770e33c2ab53e7e063aed74635d"
+    },
+    "calibre-source-9.21.0-osx-x64.zip": {
+      "size": 53355730,
+      "sha256": "f9acfcaf78e2ae297a7d96ced38b08ba55c846947a68d63ec676ca53be3f75bd"
+    },
+    "calibre-source-9.21.0-win-x64.zip": {
+      "size": 53357032,
+      "sha256": "8b19ad7314fbe115c5d9be28a449d18301e18dcc2f05a752f7fc0e3f982c1466"
+    }
+  }
+}

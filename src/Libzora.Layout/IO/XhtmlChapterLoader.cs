@@ -70,6 +70,7 @@ public sealed partial class XhtmlChapterLoader
     private CancellationToken _cancellationToken;
 
     private readonly string? _visibleFootnoteFragment;
+    private bool _hasExpandedFootnote;
 
     public XhtmlChapterLoader(bool paragraphIndent = true, string? visibleFootnoteFragment = null)
     {
@@ -91,6 +92,7 @@ public sealed partial class XhtmlChapterLoader
         _elementsByFragment.Clear();
         _externalElementsByFragment.Clear();
         _inferredFootnoteDefinitions.Clear();
+        _hasExpandedFootnote = false;
         _pending.Clear();
         _plainFootnoteSections.Clear();
         _rubyAnnotationRanges.Clear();
@@ -144,6 +146,7 @@ public sealed partial class XhtmlChapterLoader
         {
             ChapterPath = _chapterPath,
             BodyText = _body.ToString(),
+            HasExpandedFootnote = _hasExpandedFootnote,
             Blocks = _blocks,
             Language = documentLanguage,
             RubyAnnotationRanges = _rubyAnnotationRanges.ToArray(),

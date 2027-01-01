@@ -273,6 +273,9 @@ public sealed partial class TypesetPainter
         // pre-glyph line can be completely hidden by a descender when the
         // font's ink extends beyond the approximate character rectangle.
         PaintAnnotationUnderlines(canvas, page, annotationOverlays);
+        if (annotationOverlays is not null)
+            foreach (var overlay in annotationOverlays)
+                if (overlay.NoteIcon is { } icon) DrawNoteIcon(canvas, icon, _theme.Text);
         if (resumeMarker is not null)
         {
             TypesetResumeMarkerPainter.PaintIndicator(canvas, page, resumeMarker, _theme.Background, _fonts);
@@ -389,6 +392,31 @@ public sealed partial class TypesetPainter
                 }
             }
         }
+    }
+
+    private static void DrawNoteIcon(SKCanvas canvas, SKRect bounds, SKColor ink)
+    {
+        using var pen = new SKPaint { Color = ink, Style = SKPaintStyle.Stroke, IsAntialias = true,
+            StrokeWidth = 1.35f, StrokeJoin = SKStrokeJoin.Round, StrokeCap = SKStrokeCap.Round };
+        using var bubble = new SKPath();
+        bubble.MoveTo(3, 1);
+        bubble.LineTo(9, 1);
+        bubble.QuadTo(11, 1, 11, 3);
+        bubble.LineTo(11, 7);
+        bubble.QuadTo(11, 9, 9, 9);
+        bubble.LineTo(6, 9);
+        bubble.LineTo(3, 11);
+        bubble.LineTo(3, 9);
+        bubble.QuadTo(1, 9, 1, 7);
+        bubble.LineTo(1, 3);
+        bubble.QuadTo(1, 1, 3, 1);
+        bubble.Close();
+        canvas.Save();
+        canvas.Translate(bounds.Left, bounds.Top);
+        canvas.Scale(bounds.Width / 12, bounds.Height / 12);
+        canvas.DrawPath(bubble, pen);
+        canvas.DrawLine(4, 5, 8, 5, pen);
+        canvas.Restore();
     }
 
     private static void DrawHorizontalUnderline(SKCanvas canvas, SKRect band, SKColor color, string style)

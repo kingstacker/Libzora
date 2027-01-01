@@ -146,6 +146,12 @@ public partial class MainWindow
         AutomationProperties.SetName(CalibreDetectionStatusDot, status);
 
         InstallCalibreButton.IsEnabled = !CalibreSetupBusy && !isDetected && NetworkEnabledCheck.IsChecked == true;
+        var managed = isDetected && CalibreSetupService.IsManagedConverter(configuredPath);
+        CheckCalibreUpdateButton.IsVisible = managed;
+        CheckCalibreUpdateButton.IsEnabled = managed && !CalibreSetupBusy && NetworkEnabledCheck.IsChecked == true;
+        RestoreCalibreButton.IsVisible = managed && CalibreSetupService.BundledFallback() is { } fallback
+            && !string.Equals(fallback, configuredPath, StringComparison.Ordinal);
+        RestoreCalibreButton.IsEnabled = !CalibreSetupBusy;
         _calibreDetectionCancellation?.Cancel();
         _calibreDetectionCancellation?.Dispose();
         _calibreDetectionCancellation = null;

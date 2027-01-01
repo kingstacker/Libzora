@@ -309,7 +309,10 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
 
     public int CurrentPage => IsScroll ? VisibleFirstPageIndex : _pageIndex;
 
-    /// <summary>True when the current chapter was reloaded to reveal a hidden footnote fragment.</summary>
+    // Cache and navigation policies conservatively treat every fragment load as special.
+    // Page tabs only need to exclude actual expansions, not ordinary TOC targets.
+    internal bool HasExpandedFootnote => _content?.HasExpandedFootnote == true;
+
     public bool HasLoadedFootnoteFragment => _loadedFootnoteFragment is not null;
 
     /// <summary>

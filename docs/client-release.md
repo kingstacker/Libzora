@@ -29,14 +29,21 @@
 
 ## 可选格式转换组件
 
-主下载清单仍是八个桌面安装包。`Calibre-*` 构建产物与 `Libzora-*` 分开：五个平台架构各有一个转换器压缩包和一个配套源码 ZIP。两次发布核验都要检查完整组件清单、版本、大小、摘要及锁定的源码，审批摘要同时覆盖主包和组件。自 1.1.10 之后，`publish` 先在 [Libzora-components](https://github.com/kingstacker/Libzora-components/releases) 创建与客户端同名的版本标签和 Release（开发版标记为预发行），发布 5 份转换器、5 份对应源码和 `CALIBRE-SHA256SUMS.txt`。核验 GitHub 返回的 11 个文件大小、摘要和渠道后，才预留主仓库标签并发布 8 个安装包、`SHA256SUMS.txt` 与 `update-manifest.json`。组件不进入自动更新清单。
+桌面应用和 Calibre 分别发版。`scripts/calibre-components.lock.json` 锁定最终成品，`scripts/calibre-bundles.lock.json` 锁定制作输入，两者不能混用。现有 **9.21.0-r1** 直接复用 [v1.1.11-dev.1](https://github.com/kingstacker/Libzora-components/releases/tag/v1.1.11-dev.1) 的 11 个附件：保留原标签、预发行标记、签名和下载地址，不复制、不改名、不清理。此标签仅代表这批组件的存放位置，不决定客户端发布渠道。
 
-- 在主仓库的 `client-production` 与 `client-beta` 环境配置 `COMPONENTS_RELEASE_TOKEN`，使用只授权 `kingstacker/Libzora-components` 的细粒度令牌（Contents 读写，Metadata 只读）。不要使用管理员令牌或在 PR、打包、镜像步骤传递令牌。到期前轮换。组件仓库以自己的 `main` 提交打标签，发布说明链接到客户端的构建提交。
-- 若发现已有组件标签、同版草稿或发布内容不符，停止并核查两个仓库。两仓发布并非原子操作；不要覆盖或删除已有资产。1.1.10 的客户端仍引用主仓库同版本附件，保留该版原文件和地址，镜像重试也从原位置核验。
+- 平时只运行 `Release` 或 `Development Build`。桌面包写入锁定的组件标签、文件名、大小、SHA-256，附带 KFX Input 和许可证，不下载或生成转换器和源码包。正式发布前后两次核验同一个组件 Release 的 ID、状态、地址及全部附件摘要，纳入审批摘要。若不匹配，先排查，不能直接改用 latest、重建或覆盖旧标签。客户端自身的签名、公证和发布审批不变。
+- 用户主动安装时，先取 `https://dl.libzora.org/calibre/<转换器版本>/<最终压缩包 SHA-256>/<文件名>`，不可用时回退到 `Libzora-components` 中锁定的组件标签。相同摘要复用每用户已有的安装目录；本机安装、启动、导入、普通阅读不发起下载。1.1.10 仍使用历史地址，不移动原资产。
 
-用户主动选择下载时，优先从 `https://dl.libzora.org/calibre/<转换器版本>/<最终压缩包 SHA-256>/<文件名>` 获取。R2 缺失、超时、重定向或校验不符时，只回退一次到应用内清单锁定的同版本 GitHub Release 附件。两源使用相同的大小与摘要校验。用户取消、签名或解压失败不重试。
+### 已安装转换器的独立更新
 
-未发布的 Actions 构建没有可用的 GitHub 组件地址，不能把本地拆包测试视为线上下载验收。发布后应逐个平台验证下载、签名、首次安装、取消重试、离线复用，以及源码 ZIP 可访问。旧版本保持原标签，不在旧标签下替换文件。
+支持此功能的桌面版本可在 Calibre 设置中手动检查更新。仅应用管理的转换器显示入口，手动指定的外部安装不受影响。检查仅请求固定的 [公开签名清单](https://raw.githubusercontent.com/kingstacker/Libzora-components/main/calibre-manifest.json)，不带书籍或账号信息。客户端以内置公钥核验 ECDSA P-256 / SHA-256 签名后，再检查版本、最低兼容版本、平台和存档摘要；不接受远程指定的下载地址。用户确认后才下载，启动、导入和阅读不触发更新。新旧组件独立存放，通过启动探测才切换路径，可离线恢复仍在本机的原版。尚无此功能的旧客户端须先升级一次。
+
+### 仅在更换组件时
+
+1. 仅当 Calibre 升级、裁剪规则、签名或安全修复需要新成品时，按[构建输入指南](cross-platform.md#calibre-build-inputs)审核输入。版本不变则增加修订号（如 `v9.21.0-r2`），升级版本从 `-r1` 开始。先核对下载域名防刷规则是否允许新版本路径及两个架构的正式签名档，不用预签名包替代。不得将密钥或二进制提交到源码库。
+2. 所有者在已审核的 `dev` 上手动运行 [Calibre component revision](../.github/workflows/calibre-components.yml)，填写组件标签，填写最低兼容客户端版本（例如 `1.1.11`），确认栏填写 `PUBLISH ` 加完整标签。只有这条工作流创建组件发行版；不发布桌面应用。`client-beta` 的 `COMPONENTS_RELEASE_TOKEN` 仅允许写入 `kingstacker/Libzora-components` 的 Contents，Metadata 只读，到期前轮换。macOS 使用临时 Developer ID 和公证凭据，不导入 iCloud 描述文件。
+3. 工作流先复核五对转换器和对应源码，再发布 11 个附件，导出 `Reviewed-component-lock` 供维护者审核。确认 R2 和 GitHub 可读、签名、公证、安装、离线复用和源码完整性后，将候选锁通过 PR 加入 `scripts/calibre-components.lock.json`。合并锁只用于更新后续客户端的首次安装基线，不是已安装用户独立升级的前提。不要重新发布已有标签；镜像失败只补镜像。
+4. `component-signing` 环境只允许 `dev`，要求所有者审批，不允许管理员跳过。核对组件、来源提交、最低兼容版本和摘要后再审批。密钥 `CALIBRE_FEED_SIGNING_KEY` 只进入签名步骤，私钥不得归档。签名步骤和写入组件仓库的步骤分别复核候选清单及公开发行记录。更新 `main/calibre-manifest.json` 时检查旧签名、版本单调递增和文件 SHA；不允许覆盖同版或降级。后续更换签名公钥需先发布信任新公钥的客户端。
 
 ## 桌面下载双源（按需启用）
 
@@ -56,7 +63,7 @@ GitHub Releases 是永久归档。原始 `update-manifest.json` 只写 GitHub，
 - 在受保护的 `client-production` 和 `client-beta` 环境分别配置专用 S3 凭据，仅能对下载桶列举、读、写和删除对象。环境 Secrets：`DOWNLOAD_R2_ACCOUNT_ID`、`DOWNLOAD_R2_BUCKET`、`DOWNLOAD_R2_ACCESS_KEY_ID`、`DOWNLOAD_R2_SECRET_ACCESS_KEY`。环境变量 `DOWNLOAD_R2_BUCKET_SHA256` 为桶名原始 UTF-8 字节的 SHA-256 小写十六进制（无换行、无前缀）。不要把真实桶名或密钥提交到仓库、打印到日志或传给 VPS。两个环境均可写此公开桶，须保护两个分支和工作流，禁止不受信任的代码使用发布环境。
 - 发布端需要 Python 3.9+ 和支持 `s3api put-object --if-none-match` 的 AWS CLI v2。上传前对照 GitHub Release API 的 `digest`、大小和 `SHA256SUMS.txt` 核实八个安装包；只补缺失对象，同名不覆盖。用公开域名流式复核 SHA-256，检查 `bytes=0-0` 返回 206、正确总长和范围；全部通过后才上传 `SHA256SUMS.txt` 作为完成标记。历史版本缺少 GitHub SHA-256 元数据时不绕过校验。
 
-[Calibre 预制包](cross-platform.md#calibre-build-inputs)使用独立的 `calibre/` 前缀，按摘要寻址，构建输入仍由维护者单独发布。只有发布后的镜像步骤在启用 `DOWNLOAD_R2_ENABLED` 时同步五个已发布的最终转换器，按摘要复用已有对象；macOS 使用已签名和公证的最终档，绝不分发 `pretrimmed` 中间包。PR 和仅打包流程不写入 R2，安装包的版本清理不处理此前缀。重试时在原 `publish` 命令中追加 `--components <独立组件目录>`，该目录需包含五组已发布的转换器和源码附件以及 `CALIBRE-SHA256SUMS.txt`。
+[Calibre 预制包](cross-platform.md#calibre-build-inputs)使用独立的 `calibre/` 前缀。只有独立组件工作流在启用 `DOWNLOAD_R2_ENABLED` 时同步五个已发布的成品，按摘要复用已有对象。桌面版不重新上传组件，版本清理不处理此前缀。组件镜像修复：在可信发布机备齐该批 11 个原始附件后执行 `python3 -I scripts/download-mirror.py mirror-components --tag "$COMPONENT_TAG" --directory "$COMPONENTS"`，只补缺失对象并校验完整下载，不创建标签或清理其他版本。`publish --components` 仅适用于历史同标签布局。
 
 ### 2. 历史方案：VPS 刷新（Pages 方案不启用）
 

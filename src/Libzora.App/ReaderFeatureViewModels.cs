@@ -482,7 +482,7 @@ public sealed class ReaderAiMessageViewModel : ObservableObject, IDisposable
 
     public bool IsAssistant => !IsUser;
 
-    public string RoleLabel => IsUser ? UiText.Get("你") : "Kreader AI";
+    public string RoleLabel => IsUser ? UiText.Get("你") : "Zora AI";
 
     public IBrush BubbleBackground => IsUser ? new SolidColorBrush(Color.FromRgb(245, 245, 245)) : Brushes.Transparent;
 

@@ -90,7 +90,7 @@ public sealed partial class CalibreSetupService : IDisposable
     private static Uri GetReleaseAssetUri(string? releaseTag, CalibreMirrorFile file)
     {
         // SelectFile has already matched the entire file name to the local
-        // Calibre version and process RID. The tag is the desktop app version.
+        // Calibre version and process RID. The tag identifies the component release, not the desktop app.
         if (releaseTag is not { Length: <= 64 }
             || !Regex.IsMatch(releaseTag, @"\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"))
             throw new InvalidDataException(InvalidManifestMessage);

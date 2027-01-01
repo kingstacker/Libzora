@@ -263,6 +263,7 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             overlays.Add(new TypesetAnnotationOverlay
             {
                 Bands = bands,
+                NoteIcon = NoteIconBounds(page, bands, annotation, end, _content!.BodyText),
                 Style = annotation.UnderlineStyle,
                 Color = ParseAnnotationColor(annotation.Color, annotation.UnderlineStyle == "marker"),
             });
@@ -306,12 +307,29 @@ public sealed partial class NativeReaderHost : Control, IReaderHost, IReaderPage
             overlays.Add(new TypesetAnnotationOverlay
             {
                 Bands = bands,
+                NoteIcon = NoteIconBounds(page, bands, annotation, end, content.BodyText),
                 Style = annotation.UnderlineStyle,
                 Color = ParseAnnotationColor(annotation.Color, annotation.UnderlineStyle == "marker"),
             });
         }
 
         return overlays.Count > 0 ? overlays : null;
+    }
+
+    private static SKRect? NoteIconBounds(LayoutPage page, IReadOnlyList<SKRect> bands,
+        ReaderAnnotation annotation, int end, string body)
+    {
+        if (bands.Count == 0 || string.IsNullOrWhiteSpace(annotation.Note)) return null;
+        while (end > 0 && char.IsWhiteSpace(body[end - 1])) end--;
+        if (end <= page.TextStartOffset || end > page.TextEndOffset) return null;
+        var tail = bands[^1];
+        var vertical = page.WritingMode == TypesetWritingMode.VerticalRl;
+        var size = Math.Clamp((vertical ? tail.Width : tail.Height) * 0.5f, 9f, 13f);
+        // Stay in the inter-line gap at the end of the selection. Never move glyphs or offsets.
+        var x = vertical ? tail.Right - 1 : tail.Right + 1;
+        var y = vertical ? tail.Bottom + 1 : tail.Bottom - size * 0.15f;
+        return SKRect.Create(Math.Clamp(x, 0, Math.Max(0, page.Width - size)),
+            Math.Clamp(y, 0, Math.Max(0, page.Height - size)), size, size);
     }
 
     private SKColor ParseAnnotationColor(string? value, bool isMarker)

@@ -269,9 +269,10 @@ public sealed class ReaderLinuxTextFallbackTextBlock : SelectableTextBlock
             try { color = Color.Parse(annotation.Color); }
             catch { color = Colors.Black; }
             var brush = new SolidColorBrush(color);
+            Rect lineRect = default;
             foreach (var rect in layout.HitTestTextRange(start, length))
             {
-                var lineRect = new Rect(
+                lineRect = new Rect(
                     rect.X + origin.X,
                     rect.Y + origin.Y,
                     rect.Width,
@@ -324,7 +325,20 @@ public sealed class ReaderLinuxTextFallbackTextBlock : SelectableTextBlock
                         new Point(lineRect.Right, y - 2.5));
                 }
             }
+            if (annotation.EndsWithNote && lineRect.Width > 0)
+                DrawNoteBadge(context, lineRect, Bounds.Size, Foreground);
         }
+    }
+
+    internal static void DrawNoteBadge(DrawingContext context, Rect tail, Size bounds, IBrush? ink)
+    {
+        const double size = 10;
+        var x = Math.Clamp(tail.Right + 1, 0, Math.Max(0, bounds.Width - size - 1));
+        var y = Math.Clamp(tail.Bottom - 2, 0, Math.Max(0, bounds.Height - size - 1));
+        var pen = new Pen(ink ?? Brushes.Black, 1.2);
+        context.DrawRectangle(null, pen, new Rect(x, y, size, 7), 2, 2);
+        context.DrawLine(pen, new Point(x + 3, y + 3.5), new Point(x + 7, y + 3.5));
+        context.DrawLine(pen, new Point(x + 5, y + 7), new Point(x + 2, y + size));
     }
 
     private static void DrawDottedAnnotationLine(

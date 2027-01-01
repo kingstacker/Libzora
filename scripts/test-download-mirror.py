@@ -149,6 +149,20 @@ class MirrorTests(unittest.TestCase):
                 m.verify_components(folder, {**self.component_release, **change}, self.tag)
         self.store.put.assert_not_called()
 
+    def test_independent_mirror_repair_never_publishes_desktop_assets(self):
+        folder = self.converter_files()
+        for tag in ('v1.1.11', 'v9.21.0-r1/other', 'latest'):
+            with self.assertRaises(ValueError):
+                m.mirror_components(self.store, folder, tag)
+        m.read_json.assert_not_called()
+        for tag in ('v1.1.11-dev.1', 'v9.21.0-r2'):
+            m.read_json.side_effect = {f'{m.COMPONENT_API}/tags/{tag}': dict(
+                self.component_release, tag_name=tag, prerelease='-dev.' in tag)}.__getitem__
+            m.mirror_components(self.store, folder, tag)
+        self.assertEqual(self.store.put.call_count, 5)
+        self.assertTrue(all(k.startswith('calibre/') for k in self.remote))
+        self.store.keys.assert_not_called()
+
     def test_existing_1_1_10_mirror_retry_uses_original_combined_release(self):
         self.tag = 'v1.1.10'
         self.release, files = fixture(self.tag)
@@ -160,38 +174,46 @@ class MirrorTests(unittest.TestCase):
         m.read_json.assert_called_once_with(f'{m.API}/tags/{self.tag}')
         self.assertEqual(self.store.put.call_count, 14)
 
-    def test_component_publisher_only_uploads_reviewed_assets_and_checks_remote(self):
+    def test_only_explicit_new_component_revisions_can_publish(self):
         folder = self.converter_files()
-        sums = self.root / m.SUMS
-        digest = hashlib.sha256(sums.read_bytes() + (folder / m.COMPONENT_SUMS).read_bytes()).hexdigest()
+        sums = (folder / m.COMPONENT_SUMS).read_bytes()
+        (folder / m.COMPONENT_SUMS).unlink()
+        tag = 'v9.21.0-r2'
         env = dict(GH_TOKEN='fixture', GITHUB_REPOSITORY=m.REPO, GITHUB_EVENT_NAME='workflow_dispatch',
-                   RELEASE_SOURCE_SHA='a' * 40, GITHUB_SHA='a' * 40, REVIEWED_DIGEST=digest)
-        for tag, ref, dev in [('v2.1.0', 'master', False), ('v2.1.0-dev.1', 'dev', True)]:
-            env.update(RELEASE_TAG=tag, GITHUB_REF='refs/heads/' + ref)
-            release = dict(self.component_release, tag_name=tag, prerelease=dev)
-            with patch.dict(os.environ, env, clear=True), patch.object(publisher, 'gh') as gh, \
-                    patch.object(publisher, 'check_destination', return_value='b' * 40), \
-                    patch.object(publisher, 'api') as api:
-                api.side_effect = [{}, {'object': {'sha': 'b' * 40}}, release]
-                publisher.publish(folder, sums)
-                args = gh.call_args.args
-                self.assertEqual(args[:6], ('release', 'create', tag, '--repo', m.COMPONENT_REPO, '--verify-tag'))
-                self.assertEqual('--prerelease' in args, dev)
-                self.assertEqual(set(args[-11:]), {str(p) for p in folder.iterdir()})
-                self.assertEqual(api.call_args.args, (f'/releases/tags/{tag}',))
-                self.assertIn('sha=' + 'b' * 40, api.call_args_list[0].args)
-                api.side_effect = [{}, {'object': {'sha': 'b' * 40}}, dict(release, assets=release['assets'][:-1])]
-                with self.assertRaises(ValueError):
-                    publisher.publish(folder, sums)
-        with patch.dict(os.environ, env, clear=True), patch.object(publisher, 'gh') as gh:
+                   GITHUB_REF='refs/heads/dev', GITHUB_ACTOR='kingstacker', GITHUB_SHA='a' * 40,
+                   COMPONENT_TAG=tag, COMPONENT_CONFIRMATION='PUBLISH ' + tag,
+                   REVIEWED_DIGEST=hashlib.sha256(sums).hexdigest())
+        release = dict(self.component_release, id=99, tag_name=tag, prerelease=False)
+        lock = dict(files={p['name']: {} for p in release['assets']})
+        with patch.dict(os.environ, env, clear=True), patch.object(publisher, 'gh') as gh, \
+                patch.object(publisher, 'check_destination', return_value='b' * 40), \
+                patch.object(publisher, 'api') as api, \
+                patch.object(publisher, 'candidate', return_value=(lock, sums)), \
+                patch.dict(publisher.COMPONENTS, validate=lambda v: v):
             for override in [dict(GH_TOKEN=''), dict(GITHUB_EVENT_NAME='pull_request'),
-                             dict(REVIEWED_DIGEST='bad'), dict(GITHUB_REF='refs/heads/master')]:
+                             dict(REVIEWED_DIGEST='bad'), dict(GITHUB_REF='refs/heads/master'),
+                             dict(GITHUB_ACTOR='other'), dict(COMPONENT_CONFIRMATION='')]:
                 with patch.dict(os.environ, override), self.assertRaises(ValueError):
-                    publisher.publish(folder, sums)
-            next(folder.glob('calibre-source-*')).write_bytes(b'changed')
-            with self.assertRaises(ValueError):
-                publisher.publish(folder, sums)
+                    publisher.publish(folder)
             gh.assert_not_called()
+            api.assert_not_called()
+            api.side_effect = [{}, {'object': {'sha': 'b' * 40}}, release]
+            self.assertEqual(publisher.publish(folder)['releaseId'], 99)
+            args = gh.call_args.args
+            self.assertEqual(args[:6], ('release', 'create', tag, '--repo', m.COMPONENT_REPO, '--verify-tag'))
+            self.assertNotIn('--prerelease', args)
+            self.assertEqual(set(args[-11:]), {str(p) for p in folder.iterdir()})
+            self.assertEqual(api.call_args.args, (f'/releases/tags/{tag}',))
+            self.assertIn('sha=' + 'b' * 40, api.call_args_list[0].args)
+            with self.assertRaises(ValueError):
+                m.inventory(release, tag, set(lock['files']))  # Not a desktop release.
+            with self.assertRaises(ValueError):
+                m.verify_components(folder, dict(release, prerelease=True), tag)
+            with self.assertRaises(ValueError):
+                m.verify_components(folder, dict(release, assets=release['assets'][:-1]), tag)
+        for invalid in ['v1.1.11', 'v1.1.11-dev.1', 'v9.21.0-r1', 'v9.21.0-r02', 'v9.21.0-r2/extra']:
+            with self.assertRaises(ValueError):
+                publisher.revision(invalid)
 
     def test_component_destination_refuses_collisions_and_wrong_repo(self):
         repo = dict(id=publisher.REPO_ID, full_name=m.COMPONENT_REPO, private=False, archived=False,

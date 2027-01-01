@@ -191,7 +191,7 @@ test('only the unified release publisher can write, after review and inventory c
   assert.match(publish, /needs: \[prepare, review\]/);
   assert.match(publish, /inputs.mode == 'publish'/);
   assert.match(publish, /inputs.deployment == 'beta' && 'client-beta' \|\| 'client-production'/);
-  const steps = ['Recheck reviewed inventory', 'Create update manifest', 'verify-ci', 'Recheck desktop gate', 'scripts/publish-components.py', 'reserve a new tag', 'gh release create'];
+  const steps = ['Recheck reviewed inventory', 'scripts/calibre-components.py --check-release', 'Create update manifest', 'verify-ci', 'reserve a new tag', 'gh release create'];
   let last = -1;
   for (const step of steps) {assert(publish.indexOf(step) > last, step); last = publish.indexOf(step);}
   assert.doesNotMatch(workflow, /--clobber|gh release (edit|upload)|--generate-notes/);
@@ -214,7 +214,7 @@ test('optional R2 sync is only after reviewed publication, never in preview or p
   const step = workflow.slice(start, workflow.indexOf('\n      - name:', start));
   assert.match(step, /github.repository == 'kingstacker\/Libzora' && vars.DOWNLOAD_R2_ENABLED == 'true'/);
   assert.match(step, /continue-on-error: true/);
-  assert.match(step, /python3 -I scripts\/download-mirror.py publish --tag "\$RELEASE_TAG" --packages artifacts --components obj\/release-components --prune/);
+  assert.match(step, /python3 -I scripts\/download-mirror.py publish --tag "\$RELEASE_TAG" --packages artifacts --prune/);
   assert.doesNotMatch(step, /GH_TOKEN|github\.token|APPLE_/);
   assert.match(step, /secrets\.DOWNLOAD_R2_SECRET_ACCESS_KEY/);
   for (const other of [workflow.replace(step, ''), developmentWorkflow, windowsWorkflow]) {
@@ -330,28 +330,37 @@ test('only stable releases extract both prepared changelog sections', () => {
 });
 
 
-test('component archives stay out of the desktop inventory and are bound to both review passes', () => {
+test('desktop releases verify the same locked component inventory twice without publishing it', () => {
   for (const source of [workflow, developmentWorkflow, windowsWorkflow]) {
-    assert.match(source, /name: Calibre-/);
-    assert.match(source, /\/components\/\*/);
+    assert.doesNotMatch(source, /Calibre-\*|name: Calibre-|\/components\/\*|obj\/release-components/);
+    assert.doesNotMatch(source, /COMPONENTS_RELEASE_TOKEN|publish-components\.py|bundle-calibre-converter\.py/);
     assert.doesNotMatch(source, /path: artifacts\/(development-)?linux\/\*\s*\n/);
   }
-  assert.equal((workflow.match(/pattern: Calibre-\*/g) || []).length, 2);
-  assert.equal((workflow.match(/--components obj\/release-components > "\$RUNNER_TEMP\/components\.sha256"/g) || []).length, 2);
+  assert.equal((workflow.match(/calibre-components\.py --check-release > "\$RUNNER_TEMP\/components\.sha256"/g) || []).length, 2);
   assert.equal((workflow.match(/components\.sha256" \| sha256sum/g) || []).length, 2);
-  assert(workflow.includes('components/CALIBRE-SHA256SUMS.txt'));
+  for (const source of [workflow, developmentWorkflow]) {
+    assert.match(source, /calibre-components\.py --rid [^\n]+\n\s+--verify-manifest/);
+  }
 });
 
-
-test('only the protected publisher passes a separate token to the component step', () => {
-  const start = workflow.indexOf('- name: Publish and verify optional components');
-  const block = workflow.slice(start, workflow.indexOf('\n      - name:', start));
-  assert(start > workflow.indexOf('environment: ${{ inputs.deployment'));
-  assert.match(block, /GH_TOKEN: \$\{\{ secrets\.COMPONENTS_RELEASE_TOKEN \}\}/);
-  assert.match(block, /REVIEWED_DIGEST: \$\{\{ needs\.review\.outputs\.digest \}\}/);
-  assert.match(block, /run: python3 -I scripts\/publish-components\.py/);
-  assert.doesNotMatch(block, /continue-on-error|github\.token|DOWNLOAD_R2_|APPLE_/);
-  for (const source of [workflow.replace(block, ''), developmentWorkflow, windowsWorkflow]) {
-    assert.doesNotMatch(source, /COMPONENTS_RELEASE_TOKEN|publish-components\.py/);
-  }
+test('new component revisions require a separate manual owner dispatch and isolated credentials', () => {
+  const source = readFileSync(new URL('../.github/workflows/calibre-components.yml', import.meta.url), 'utf8');
+  assert.match(source, /workflow_dispatch:/);
+  assert.doesNotMatch(source, /workflow_call:|pull_request|push:|contents: write|ICLOUD_PROVISIONING|gh release create|git push/);
+  assert.match(source, /github\.actor == github\.repository_owner/);
+  assert.match(source, /github\.ref == 'refs\/heads\/dev'/);
+  assert.match(source, /if: always\(\) && runner\.os == 'macOS'/);
+  assert.equal((source.match(/secrets\.COMPONENTS_RELEASE_TOKEN/g) || []).length, 2);
+  assert.equal((source.match(/secrets\.CALIBRE_FEED_SIGNING_KEY/g) || []).length, 1);
+  const signing = source.slice(source.indexOf('  sign-feed:'), source.indexOf('  promote-feed:'));
+  assert.match(signing, /environment: component-signing/);
+  assert.match(signing, /secrets\.CALIBRE_FEED_SIGNING_KEY/);
+  assert.doesNotMatch(signing, /COMPONENTS_RELEASE_TOKEN|DOWNLOAD_R2_|APPLE_/);
+  assert.doesNotMatch(workflow, /CALIBRE_FEED_SIGNING_KEY/);
+  const sequence = ['publish-components.py check', 'ci-signing.py components', 'bundle-calibre-converter.py',
+    'ci-signing.py cleanup', 'publish-components.py review', 'environment: client-beta',
+    'secrets.COMPONENTS_RELEASE_TOKEN', 'publish-components.py publish', 'Reviewed-component-lock',
+    'secrets.DOWNLOAD_R2_SECRET_ACCESS_KEY', 'publish-components.py mirror'];
+  let last = -1;
+  for (const step of sequence) {assert(source.indexOf(step) > last, step); last = source.indexOf(step);}
 });

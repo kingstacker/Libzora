@@ -42,7 +42,7 @@ public sealed partial class XhtmlChapterLoader
         }
         if (ResolveHints(element).VisibilityHidden == true && local is "img" or "svg" or "hr" or "br") return;
 
-        if (IsFootnoteDefinition(element) && !ContainsVisibleFootnoteTarget(element))
+        if (IsFootnoteDefinition(element) && !ShouldRevealFootnote(element))
         {
             FlushParagraph(ctx);
             PreserveFootnoteDefinition(element);

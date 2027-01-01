@@ -74,7 +74,7 @@ public sealed partial class XhtmlChapterLoader
         // the cell text collected so far; keep the note inline instead.
         if (!_buildingTableCells
             && IsFootnoteDefinition(element)
-            && !ContainsVisibleFootnoteTarget(element))
+            && !ShouldRevealFootnote(element))
         {
             FlushParagraph(ctx);
             PreserveFootnoteDefinition(element);
@@ -398,9 +398,14 @@ public sealed partial class XhtmlChapterLoader
         }
     }
 
-    private bool ContainsVisibleFootnoteTarget(XElement element) =>
-        !string.IsNullOrEmpty(_visibleFootnoteFragment)
-        && element.DescendantsAndSelf().Any(node => FragmentIds(node).Contains(_visibleFootnoteFragment));
+    private bool ShouldRevealFootnote(XElement element)
+    {
+        if (string.IsNullOrEmpty(_visibleFootnoteFragment)
+            || !element.DescendantsAndSelf().Any(node => FragmentIds(node).Contains(_visibleFootnoteFragment)))
+            return false;
+        _hasExpandedFootnote = true;
+        return true;
+    }
 
     private void PreserveFootnoteDefinition(XElement element)
     {

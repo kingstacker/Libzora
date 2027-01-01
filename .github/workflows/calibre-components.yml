@@ -1,0 +1,211 @@
+name: Calibre component revision
+run-name: "Calibre ${{ inputs.tag }} @ ${{ github.ref_name }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New Calibre component revision, e.g. v9.21.0-r2 (not a desktop version)'
+        type: string
+        required: true
+      minimum_libzora:
+        description: 'Minimum compatible desktop release (X.Y.Z)'
+        type: string
+        required: true
+        default: '1.1.11'
+      confirmation:
+        description: 'PUBLISH followed by a space and the exact component tag'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: calibre-component-revision
+  cancel-in-progress: false
+
+env:
+  COMPONENT_TAG: ${{ inputs.tag }}
+  MINIMUM_LIBZORA: ${{ inputs.minimum_libzora }}
+  COMPONENT_CONFIRMATION: ${{ inputs.confirmation }}
+
+jobs:
+  prepare:
+    if: github.repository == 'kingstacker/Libzora' && github.ref == 'refs/heads/dev' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check revision and repository before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "${{ github.workflow_sha }}"
+          test "$GITHUB_SHA" = "$(gh api repos/kingstacker/Libzora/branches/dev --jq .commit.sha)"
+          python3 -I scripts/publish-components.py check
+
+  build:
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, os: windows-2025 }
+          - { rid: linux-x64, os: ubuntu-24.04 }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm }
+          - { rid: osx-x64, os: macos-15-intel }
+          - { rid: osx-arm64, os: macos-26 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure temporary macOS signing and notarization
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: python3 -I scripts/macos/ci-signing.py components
+      - name: Build one final converter and its corresponding source
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$APPLE_REQUIRE_NOTARIZATION" = 1
+            test -n "$APPLE_SIGNING_IDENTITY"
+          fi
+          mkdir obj-candidate
+          "$py" -I scripts/bundle-calibre-converter.py --rid "$RID" --output obj-bundle
+          "$py" -I scripts/split-calibre-components.py --rid "$RID" --version "${COMPONENT_TAG#v}" \
+            --bundle obj-bundle --payload obj-candidate --output-root obj-output
+      - name: Remove temporary Apple credentials
+        if: always() && runner.os == 'macOS'
+        run: python3 -I scripts/macos/ci-signing.py cleanup
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Calibre-${{ matrix.rid }}
+          path: obj-output/components/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  review:
+    needs: build
+    runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.review.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Calibre-*
+          path: obj/release-components
+          merge-multiple: true
+      - id: review
+        run: python3 -I scripts/publish-components.py review >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: review
+    environment: client-beta
+    runs-on: ubuntu-24.04
+    if: github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/dev'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Calibre-*
+          path: obj/release-components
+          merge-multiple: true
+      - name: Require current reviewed dev commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$GITHUB_SHA" = "$(gh api repos/kingstacker/Libzora/branches/dev --jq .commit.sha)"
+      - name: Publish independent revision and prepare a lock for review
+        env:
+          GH_TOKEN: ${{ secrets.COMPONENTS_RELEASE_TOKEN }}
+          REVIEWED_DIGEST: ${{ needs.review.outputs.digest }}
+        run: python3 -I scripts/publish-components.py publish
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Reviewed-component-lock
+          path: obj/calibre-components.lock.json
+          if-no-files-found: error
+      - name: Mirror final converters only
+        if: vars.DOWNLOAD_R2_ENABLED == 'true'
+        env:
+          DOWNLOAD_R2_ACCOUNT_ID: ${{ secrets.DOWNLOAD_R2_ACCOUNT_ID }}
+          DOWNLOAD_R2_BUCKET: ${{ secrets.DOWNLOAD_R2_BUCKET }}
+          DOWNLOAD_R2_BUCKET_SHA256: ${{ vars.DOWNLOAD_R2_BUCKET_SHA256 }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DOWNLOAD_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DOWNLOAD_R2_SECRET_ACCESS_KEY }}
+        run: python3 -I scripts/publish-components.py mirror
+
+  sign-feed:
+    needs: [review, publish]
+    if: github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    environment: component-signing
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: Reviewed-component-lock
+          path: obj
+      - name: Sign verified component metadata after owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_DIGEST: ${{ needs.review.outputs.digest }}
+          CALIBRE_FEED_SIGNING_KEY: ${{ secrets.CALIBRE_FEED_SIGNING_KEY }}
+        run: python3 -I scripts/calibre-update-feed.py sign
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Signed-component-feed
+          path: obj/calibre-manifest.json
+          if-no-files-found: error
+
+  promote-feed:
+    needs: [review, sign-feed]
+    if: github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    environment: client-beta
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: Reviewed-component-lock
+          path: obj
+      - uses: actions/download-artifact@v8
+        with:
+          name: Signed-component-feed
+          path: obj
+      - name: Verify signature and advance the independent feed
+        env:
+          GH_TOKEN: ${{ secrets.COMPONENTS_RELEASE_TOKEN }}
+          REVIEWED_DIGEST: ${{ needs.review.outputs.digest }}
+        run: python3 -I scripts/calibre-update-feed.py publish

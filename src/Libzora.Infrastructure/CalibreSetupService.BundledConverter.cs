@@ -116,6 +116,16 @@ public sealed partial class CalibreSetupService
     {
         cancellationToken.ThrowIfCancellationRequested();
         var (file, version, releaseTag) = ReadBundledConverterFile(bundleDirectory, operatingSystem, architecture);
+        return await InstallPinnedAsync(bundleDirectory, managedRoot, operatingSystem, verifyMacOsSignature,
+            file, version, releaseTag, progress, cancellationToken, allowDownload).ConfigureAwait(false);
+    }
+
+    private async Task<CalibreSetupResult> InstallPinnedAsync(
+        string bundleDirectory, string managedRoot, DesktopOperatingSystem operatingSystem, bool verifyMacOsSignature,
+        CalibreMirrorFile file, string version, string? releaseTag, IProgress<CalibreSetupProgress>? progress,
+        CancellationToken cancellationToken, bool allowDownload, byte[]? signedReceipt = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var destination = BundledInstallDirectory(managedRoot, file);
         var executable = InstalledExecutable(destination, operatingSystem);
         var result = new CalibreSetupResult(executable, UiText.Get("Calibre 转换器已就绪。"));
@@ -182,6 +192,13 @@ public sealed partial class CalibreSetupService
             // Copying a subtree can change where relative links resolve.
             if (operatingSystem != DesktopOperatingSystem.Windows)
                 ValidateExtractedDirectoryContainment(staging, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (signedReceipt is not null)
+            {
+                var receipt = Path.Combine(staging, ComponentReceipt);
+                await using var output = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await output.WriteAsync(signedReceipt, cancellationToken).ConfigureAwait(false);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
             progress?.Report(new CalibreSetupProgress(result.Message, file.Size, file.Size));

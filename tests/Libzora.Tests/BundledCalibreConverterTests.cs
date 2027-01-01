@@ -170,6 +170,7 @@ public sealed class BundledCalibreConverterTests
     [InlineData("v1.1.11", false)]
     [InlineData("v1.1.11", true)]
     [InlineData("v1.1.11-dev.1", true)]
+    [InlineData("v9.21.0-r2", true)]
     public async Task ExplicitInstallFetchesOnlyPinnedAssetAndReusesInstallation(string tag, bool redirect)
     {
         using var bundle = new SlimBundle();

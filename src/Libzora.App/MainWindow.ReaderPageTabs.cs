@@ -24,6 +24,7 @@ public partial class MainWindow
     private DispatcherTimer? _pageTabTimer;
     private bool _pageTabsCollapsed;
     private int _pageTabGutter;
+    private int _pageTabExtraInset;
     private bool _jumpingToPageTab;
 
     private bool SupportsReaderPageTabs => !_readerIsPdf && !IsReaderMangaMode && !IsLinuxReaderTextFallbackActive()
@@ -40,6 +41,7 @@ public partial class MainWindow
         ReaderPageTabRail.IsVisible = false;
         ReaderPageTabRows.Children.Clear();
         ReaderPageTabRail.Offset = default;
+        SetPageTabInset(0);
     }
 
     private async Task UpdateReaderPageTabsAsync(Guid fileId, CancellationToken token,
@@ -112,6 +114,7 @@ public partial class MainWindow
             || CurrentReaderHost is not NativeReaderHost host)
         {
             ReaderPageTabRail.IsVisible = false;
+            SetPageTabInset(0);
             return;
         }
         if (!ReferenceEquals(document, _pageTabSpine))
@@ -128,22 +131,36 @@ public partial class MainWindow
         }
         ReaderPageTabRail.IsVisible = true;
         var current = _pageTabVisibility.Current(host, GetReaderChapterPath(host) ?? string.Empty, _readerPageTabs);
-        // Stay in the existing type area margin, including during live window resizing.
-        // The 2 px gap belongs to ReaderWebViewHost; never change the page layout.
-        var gutter = Math.Clamp((int)host.HorizontalPageInset + 2, 26, 46);
+        // Size short tabs from the configured gutter, not the extra space reserved for long labels.
+        var gutter = Math.Clamp((int)host.HorizontalPageInset + 2, 26, 52);
         if (ReferenceEquals(current, _currentPageTabs) && gutter == _pageTabGutter) return;
         _pageTabGutter = gutter;
         _currentPageTabs = current;
+        var required = 0;
         foreach (var button in ReaderPageTabRows.Children.OfType<Button>())
-            if (button.Tag is LocalPageTab tab && button.Content is PageTabPaper paper)
-                paper.SetShape(current.Contains(tab.Id), _pageTabsCollapsed, gutter);
+        {
+            if (button.Tag is not LocalPageTab tab || button.Content is not PageTabPaper paper) continue;
+            paper.SetShape(current.Contains(tab.Id), _pageTabsCollapsed, gutter);
+            required = Math.Max(required, paper.ExpandedWidth);
+        }
+        // Never reflow on hover, automatic collapse or page turns. Reserve only the
+        // space missing from the book's minimum margin for the widest title.
+        SetPageTabInset(_appSettings.ReaderPageTabs == ReaderPageTabMode.Strips ? 0
+            : Math.Max(0, required - (int)_readerLayout.BodyPadding - 2));
+    }
+
+    private void SetPageTabInset(int inset)
+    {
+        if (_pageTabExtraInset == inset) return;
+        _pageTabExtraInset = inset;
+        UpdateReaderBookmarkCornerSurface();
     }
 
     private Button CreateReaderPageTab(LocalPageTab tab)
     {
         var button = new Button
         {
-            Width = 48, Height = 76, MinWidth = 0, Padding = default, Tag = tab,
+            HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 0, Padding = default, Tag = tab,
             Content = new PageTabPaper(tab), Cursor = new Cursor(StandardCursorType.Hand)
         };
         button.Classes.Add("pageTab");
@@ -158,53 +175,154 @@ public partial class MainWindow
         return button;
     }
 
-    // The caption stays centered on the rectangular part. Neither the pointer nor
-    // retraction changes the button's bounds or the scroll position of the rail.
+    // Let the rail measure the widest title. Keep each label and its hit area flush right.
     private sealed class PageTabPaper : Grid
     {
         private readonly PaperPath _paper = new() { Stroke = new SolidColorBrush(0x30000000), StrokeThickness = 1 };
-        private readonly TextBlock _caption = new()
+        private const int MaxRows = 6;
+        private const int RowHeight = 17;
+        private readonly StackPanel _label = new()
         {
-            Foreground = new SolidColorBrush(0xFF302923), FontSize = 15, FontWeight = FontWeight.Medium,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false
+        };
+        private readonly int _labelWidth;
+        public int ExpandedWidth => _labelWidth + 6;
+
+        private static TextBlock Caption(string text) => new()
+        {
+            Text = text, Foreground = new SolidColorBrush(0xFF302923), FontSize = 15,
+            FontWeight = FontWeight.Medium, TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
 
         public PageTabPaper(LocalPageTab tab)
         {
-            Width = 48;
-            Height = 76;
             _paper.Fill = new SolidColorBrush(Color.TryParse(tab.Color, out var color) ? color : Colors.LightYellow);
             Children.Add(_paper);
-            if (tab.Title.All(char.IsAscii))
+            Children.Add(_label);
+            foreach (var column in LayoutTitle(tab.Title).Columns.AsEnumerable().Reverse())
+                _label.Children.Add(column);
+            _label.Measure(Size.Infinity);
+            Height = Math.Max(76, Math.Ceiling(_label.DesiredSize.Height) + 8);
+            _labelWidth = Math.Max(20, (int)Math.Ceiling(_label.DesiredSize.Width) + 3);
+        }
+
+        private const int ColumnLength = MaxRows * RowHeight;
+        private const int MaxColumns = 3;
+
+        // One Han glyph occupies a cell; a non-Han word occupies its measured advance.
+        // Neither the title suggestion nor the renderer splits a word to fill a column.
+        private static bool Upright(string element) => char.ConvertToUtf32(element, 0) is
+            >= 0x3400 and <= 0x9fff or >= 0xf900 and <= 0xfaff or >= 0x20000 and <= 0x323af
+            or >= 0x3000 and <= 0x303f or >= 0xff01 and <= 0xff60;
+
+        private static IEnumerable<(string Text, bool Upright, int End)> Units(string text)
+        {
+            var elements = StringInfo.GetTextElementEnumerator(text);
+            var start = -1;
+            while (elements.MoveNext())
             {
-                _caption.Text = tab.Title;
-                _caption.MaxWidth = 68;
-                Children.Add(new LayoutTransformControl
+                var glyph = elements.GetTextElement();
+                var index = elements.ElementIndex;
+                var upright = Upright(glyph);
+                if (!upright && !string.IsNullOrWhiteSpace(glyph))
                 {
-                    Child = _caption, LayoutTransform = new RotateTransform(90)
-                });
+                    if (start < 0) start = index;
+                    continue;
+                }
+                if (start >= 0) yield return (text[start..index], false, index);
+                start = -1;
+                if (upright) yield return (glyph, true, index + glyph.Length);
             }
-            else
+            if (start >= 0) yield return (text[start..], false, text.Length);
+        }
+
+        private static Canvas RotatedRun(string text)
+        {
+            var run = Caption(text);
+            run.Measure(Size.Infinity);
+            var width = Math.Ceiling(run.DesiredSize.Width) + 2;
+            var height = Math.Ceiling(run.DesiredSize.Height) + 2;
+            run.Width = width;
+            run.Height = height;
+            run.RenderTransformOrigin = RelativePoint.Center;
+            run.RenderTransform = new RotateTransform(90);
+            Canvas.SetLeft(run, (height - width) / 2);
+            Canvas.SetTop(run, (width - height) / 2);
+            return new Canvas { Width = height, Height = width, Children = { run },
+                VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center };
+        }
+
+        public static (List<StackPanel> Columns, string Title) LayoutTitle(string text)
+        {
+            text = text.Trim();
+            var columns = new List<StackPanel>();
+            StackPanel? column = null;
+            var end = 0;
+            var uprightCount = 0;
+            var used = 0d;
+            var words = "";
+            foreach (var unit in Units(text))
             {
-                var elements = StringInfo.GetTextElementEnumerator(tab.Title);
-                var glyphs = new List<string>();
-                while (glyphs.Count < 4 && elements.MoveNext())
-                    if (!string.IsNullOrWhiteSpace(elements.GetTextElement())) glyphs.Add(elements.GetTextElement());
-                _caption.Text = string.Join('\n', glyphs);
-                _caption.LineHeight = 17;
-                Children.Add(_caption);
+                if (unit.Upright && ++uprightCount > LocalPageTab.MaxTitleElements) break;
+                var joined = words.Length == 0 ? unit.Text : words + " " + unit.Text;
+                Canvas? run = unit.Upright ? null : RotatedRun(joined);
+                var previous = words.Length > 0 && run is not null ? column!.Children[^1].Height : 0;
+                var advance = run?.Height ?? RowHeight;
+                if (column is null || used + advance - previous > ColumnLength)
+                {
+                    if (columns.Count == MaxColumns) break;
+                    column = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+                    columns.Add(column);
+                    used = 0;
+                    previous = 0;
+                    joined = unit.Text;
+                    if (!unit.Upright) run = RotatedRun(joined);
+                }
+                if (run is null)
+                {
+                    var glyph = Caption(unit.Text);
+                    glyph.Width = glyph.Height = glyph.LineHeight = RowHeight;
+                    column.Children.Add(glyph);
+                    words = "";
+                    used += RowHeight;
+                }
+                else
+                {
+                    if (previous > 0) column.Children.RemoveAt(column.Children.Count - 1);
+                    // A single long word stays intact and scales only when it cannot fit alone.
+                    if (run.Height > ColumnLength)
+                    {
+                        column.Children.Add(new Viewbox { Width = run.Width, Height = ColumnLength,
+                            Stretch = Stretch.Uniform, Child = run });
+                        used = ColumnLength;
+                        words = "";
+                    }
+                    else
+                    {
+                        column.Children.Add(run);
+                        used += run.Height - previous;
+                        words = joined;
+                    }
+                }
+                end = unit.End;
             }
+            return (columns, text[..end]);
         }
 
         public void SetShape(bool current, bool collapsed, int gutter)
         {
-            _caption.IsVisible = !collapsed;
-            var head = collapsed ? 9 : 6 + (gutter - 26) * 6 / 20;
-            var left = collapsed ? 34 : 48 - Math.Min(34, gutter - head);
-            Children[1].Margin = new Thickness(left, 0, 0, 0);
+            _label.IsVisible = !collapsed;
+            var head = collapsed ? 9 : Math.Min(12, 6 + (gutter - 26) * 6 / 20);
+            var body = collapsed ? 14 : Math.Max(_labelWidth, Math.Min(34, gutter - head));
+            head = Math.Min(head, Math.Max(6, gutter - body));
+            Width = Math.Max(48, body + head + 2);
+            var left = Width - body;
+            _label.Margin = new Thickness(left, 4, 0, 4);
             var tip = current ? left - head : left;
-            _paper.Data = Geometry.Parse($"M {left},1 H 48 V 75 H {left} L {tip},38 Z");
+            _paper.Data = Geometry.Parse(FormattableString.Invariant(
+                $"M {left},1 H {Width} V {Height - 1} H {left} L {tip},{Height / 2} Z"));
         }
     }
 

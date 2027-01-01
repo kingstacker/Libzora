@@ -47,6 +47,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="ThirdParty/G2PW/bert-base-chinese_s2t_dict.txt" />
+    <EmbeddedResource Include="../../scripts/calibre-update-public.txt" LogicalName="Libzora.CalibreUpdatePublicKey" />
     <EmbeddedResource Include="../../website/terms.html" LogicalName="Libzora.Legal.terms.html" />
     <EmbeddedResource Include="../../website/privacy.html" LogicalName="Libzora.Legal.privacy.html" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -26,7 +26,7 @@ PLACEHOLDER = re.compile(r"(?<!\{)\{([0-9]+)(?:,[+-]?[0-9]+)?(?::[^{}]+)?\}(?!\}
 HAN = re.compile(r"[㐀-鿿]")
 # Terms the app and brand keep in English in every language.
 GLOSSARY = (
-    "Libzora, Kindle, Kreader, GitHub, GitHub Issues, S3, WebDAV, iCloud, "
+    "Libzora, Kindle, Zora Reader, Zora AI, GitHub, GitHub Issues, S3, WebDAV, iCloud, "
     "Calibre, KFX, EPUB, PDF, MOBI, AZW3, TXT, SQLite, API, URL, TLS, SHA-256, "
     "Amazon, Apple, macOS, Windows, Linux, iOS, Android, QQ, AI, TTS, UUID"
 )
@@ -180,7 +180,7 @@ def main() -> int:
         # AI system prompts are instructions, not interface copy; keep the
         # English source instead of translating model behaviour. Long consent
         # and help text is still translated, because users read it directly.
-        if ("Kreader AI" in source or source.startswith("你是")
+        if ("Zora AI" in source or source.startswith("你是")
                 or source.startswith("当前任务") or source.startswith("优先结合相关书籍片段")
                 or source.startswith("请根据抽样原文") or source.startswith("请使用")):
             continue

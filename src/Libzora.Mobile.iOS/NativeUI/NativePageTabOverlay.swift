@@ -137,10 +137,10 @@ private struct NativePageTabButton: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
             .accessibilityLabel(Text(verbatim: tab.title))
-            .accessibilityHint(L("跳转到原文"))
+            .accessibilityHint(layout.tapExpands ? L("展开全部") : L("跳转到原文"))
             .accessibilityAction { onJump(tab) }
             .accessibilityAction(named: Text(L("编辑页边贴"))) { onEdit(tab) }
-            .accessibilityIdentifier("reader.pageTab.jump")
+            .accessibilityIdentifier(layout.tapExpands ? "reader.pageTab.expand" : "reader.pageTab.jump")
     }
 
     private var paper: some View {

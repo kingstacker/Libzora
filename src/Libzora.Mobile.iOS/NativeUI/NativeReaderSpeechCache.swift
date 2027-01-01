@@ -527,9 +527,13 @@ struct NativeReaderSpeechCache: View {
     private func jobControls(_ status: NativeSpeechCacheStatus) -> some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                if status.total > 0 {
-                    ProgressView(value: Double(min(max(status.completed, 0), status.total)), total: Double(status.total)) {
-                        Text(L("正在缓存：{0} / {1} 章", status.completed, status.total))
+                if status.total > 0, let fraction = status.meter.fraction {
+                    ProgressView(value: fraction) {
+                        HStack {
+                            Text(L("正在缓存：{0} / {1} 章", status.completed, status.total))
+                            Spacer(minLength: 4)
+                            Text(status.meter.label).monospacedDigit()
+                        }
                     }
                 } else { ProgressView(L("正在准备章节缓存…")) }
             }

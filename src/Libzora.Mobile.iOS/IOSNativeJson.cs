@@ -326,12 +326,12 @@ internal static class IOSNativeJson
 
     internal static Dictionary<string, object?> SpeechCacheJob(NativeSpeechCacheJobState job) =>
         Data(("jobId", job.JobId), ("running", job.Running), ("completed", job.Completed),
-            ("total", job.Total), ("error", job.Error), ("cancelled", job.Cancelled));
+            ("total", job.Total), ("audioFraction", job.AudioFraction), ("error", job.Error), ("cancelled", job.Cancelled));
 
     internal static Dictionary<string, object?> SpeechCacheProgress(string configurationId, NativeSpeechCacheJobState job) =>
         Data(("configurationId", configurationId), ("running", job.Running), ("completed", job.Completed),
             ("total", job.Total), ("workingChapterId", job.WorkingChapterId), ("error", job.Error),
-            ("chapters", job.Chapters));
+            ("audioFraction", job.AudioFraction), ("chapters", job.Chapters));
 
     internal static Dictionary<string, object?> MembershipSnapshot(DeviceFeatureStatus status, DateTimeOffset now)
     {

@@ -24,7 +24,6 @@ struct NativeStoragePage: View {
     @State private var breakdown: StorageBreakdown?
     @State private var loading = true
     @State private var clearing = false
-    @State private var managingAudio = false
     @State private var message: String?
 
     private var cardOuterInset: CGFloat {
@@ -72,25 +71,6 @@ struct NativeStoragePage: View {
                 if let breakdown {
                     sectionLabel(L("可清理缓存"))
                     cacheCard(breakdown)
-                    if let audio = breakdown.categories.first(where: { $0.key == "audio" }), audio.bytes > 0 {
-                        card {
-                            Button { managingAudio = true } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "headphones")
-                                    Text(L("听书缓存"))
-                                    Spacer()
-                                    Text(audio.sizeText).foregroundStyle(secondaryColor).monospacedDigit()
-                                    Image(systemName: "chevron.right").foregroundStyle(detailColor)
-                                }
-                                .font(NativeTheme.font(14))
-                                .padding(.horizontal, 16).padding(.vertical, 14)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).disabled(clearing || loading)
-                            .accessibilityLabel(L("管理听书缓存")).accessibilityValue(audio.sizeText)
-                            .accessibilityIdentifier("storage.audio.manage")
-                        }.padding(.top, 14)
-                    }
 
                     if let message {
                         Text(message)
@@ -113,10 +93,6 @@ struct NativeStoragePage: View {
             }
         }
         .nativePageBar(title: L("存储占用"))
-        .sheet(isPresented: $managingAudio, onDismiss: {
-            message = nil
-            Task { await loadBreakdown() }
-        }) { NativeAudioStorage(store: store, configuration: nil) }
         .task { await loadBreakdown() }
         .refreshable { await loadBreakdown() }
     }

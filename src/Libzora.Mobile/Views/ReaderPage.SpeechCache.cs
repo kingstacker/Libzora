@@ -13,6 +13,7 @@ public sealed record NativeSpeechCacheChapter(int Id, string Title, bool Cached,
 public sealed record NativeSpeechCacheJobState(bool Running, int Completed, int Total, string? Error, int? WorkingChapterId = null)
 {
     public string? JobId { get; init; }
+    public double? AudioFraction { get; init; }
     public bool Cancelled { get; init; }
     public NativeSpeechCacheChapter[] Chapters { get; init; } = [];
 }
@@ -27,6 +28,7 @@ public partial class ReaderPage
     // A quick job can finish before the reader's first poll. Keep its identity
     // and cancellation outcome independent of the live cancellation source.
     private string? _speechCacheJobId;
+    private double? _speechCacheAudioFraction;
     private bool _speechCacheCancelled;
     // Only the latest batch is polled. Keep earlier rows for the full picker
     // until the reader starts a job for a different document or configuration.
@@ -191,6 +193,7 @@ public partial class ReaderPage
             return new(running, rows.Count(row => row.Cached), rows.Length, error, working?.Id)
             {
                 JobId = _speechCacheJobId,
+                AudioFraction = running ? _speechCacheAudioFraction : null,
                 Cancelled = _speechCacheCancellation?.IsCancellationRequested ?? _speechCacheCancelled,
                 Chapters = rows
             };
@@ -273,6 +276,7 @@ public partial class ReaderPage
             var job = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _speechCacheCancellation = job;
             _speechCacheJobId = Guid.NewGuid().ToString("N");
+            _speechCacheAudioFraction = null;
             _speechCacheCancelled = false;
             _speechCacheExclusive = !shared;
             if (_speechCacheScope != scope || !ReferenceEquals(_speechCacheDocument, document)) _speechCacheRows.Clear();
@@ -425,6 +429,13 @@ public partial class ReaderPage
                 }
                 synthesizing = id;
                 Update(id, "caching", completed, total);
+            }, segmentProgress: (ready, total) =>
+            {
+                lock (_speechCacheGate)
+                {
+                    if (ReferenceEquals(_speechCacheCancellation, job) && !token.IsCancellationRequested && total > 0)
+                        _speechCacheAudioFraction = (double)ready / total;
+                }
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

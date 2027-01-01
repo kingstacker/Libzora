@@ -127,7 +127,7 @@ internal sealed partial class IOSNativeFrontend
             ("chapters", chapters),
             ("playbackActive", reader.NativeSpeechCacheIsPlaybackActive),
             ("canSelect", canSelect), ("requiresStop", canStart && reader.NativeSpeechCacheRequiresStop(config.Provider)),
-            ("workingChapterId", job.WorkingChapterId),
+            ("workingChapterId", job.WorkingChapterId), ("audioFraction", job.AudioFraction),
             ("cachedBytes", job.Running ? (long?)null : await reader.NativeBookAudioBytesAsync(token)),
             ("maxChapters", TtsService.OfflineMaximumChapters),
             ("currentChapterId", reader.NativeSpeechCacheCurrentChapter),

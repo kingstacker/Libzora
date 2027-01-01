@@ -32,7 +32,16 @@ struct NativePageTabLayoutTests {
             }
         }
         check(countdown(chrome: true) == nil && countdown(assisted: true) == nil,
-              "Chrome, VoiceOver and Switch Control keep automatic titles expanded")
+              "Chrome and assistive controls pause the timer, not the current folded state")
+        for mode in [0, 1, 2] {
+            let folded = layout(4, mode: mode, collapsed: true)!
+            check(folded.tapExpands == (mode == 0), "Only a retracted smart rail consumes the first tap")
+            check(!layout(4, mode: mode, collapsed: false)!.tapExpands, "A visible title or fixed strip jumps directly")
+        }
+        let withToolbar = NativePageTabLayout(count: 4, in: CGSize(width: 390, height: 844), mode: 0,
+                                             collapsed: true, margin: 24, top: 119, bottom: 174)!
+        check(!withToolbar.showsTitle && withToolbar.tapExpands,
+              "Showing reader chrome cannot turn a collapsed strip into a jump target")
         check(countdown(touching: true) == nil && countdown(scrolling: true) == nil,
               "A touch or continued scrolling suspends retraction")
         check(countdown() == countdown() && countdown() != countdown(revision: 1),

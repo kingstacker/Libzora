@@ -21,8 +21,6 @@ struct NativeSpeechCacheObserver: ViewModifier {
         let activeID = suspended || !appActive ? nil : pendingID
         return content.task(id: activeID) {
             guard let id = activeID else { return }
-            // Allow the dismissal animation to reveal the reader's toast layer.
-            try? await Task.sleep(nanoseconds: 400_000_000)
             while !Task.isCancelled, pendingID == id, store.session.appearanceSessionId == sessionID {
                 do {
                     let current: NativeSpeechCacheJob = try await store.request(
@@ -32,9 +30,7 @@ struct NativeSpeechCacheObserver: ViewModifier {
                     if outcome != .running {
                         job = nil
                         pendingID = nil
-                        if outcome == .completed {
-                            store.showToast(L("听书缓存完成，共 {0} 章", current.total), success: true)
-                        } else if outcome == .failed {
+                        if outcome == .failed {
                             store.showToast(L("听书缓存未完成，请查看缓存列表。"))
                         }
                         return
@@ -44,7 +40,7 @@ struct NativeSpeechCacheObserver: ViewModifier {
                     // A transient bridge timeout does not mean the reader's job failed.
                     if Task.isCancelled { return }
                 }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
         .onAppear { appActive = UIApplication.shared.applicationState == .active }
@@ -362,11 +358,11 @@ struct NativeReaderSpeechControls: View {
             .modifier(NativeSpeechPicker(isPresented: $showingTimer, title: L("睡眠定时"), options: timerOptions))
             if let offline {
                 Button(action: offline) {
-                    toolLabel(cacheJob.map { "\($0.completed)/\($0.total)" } ?? L("缓存"),
-                              highlighted: cacheJob != nil) {
-                        if let cacheJob {
-                            NativeSpeechCacheRingIcon(fraction: NativeReaderSpeechFormatting.cacheFraction(
-                                completed: cacheJob.completed, total: cacheJob.total))
+                    toolLabel(cacheJob?.meter.label ?? L("缓存"), highlighted: cacheJob != nil) {
+                        if let fraction = cacheJob?.meter.fraction {
+                            NativeSpeechCacheRingIcon(fraction: fraction)
+                        } else if cacheJob != nil {
+                            ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "arrow.down.circle")
                         }
@@ -569,7 +565,7 @@ private struct NativeSpeechCacheRingIcon: View {
             Circle()
                 .stroke(NativeTheme.ink.opacity(0.16), lineWidth: 2)
             Circle()
-                .trim(from: 0, to: CGFloat(max(0.06, fraction)))
+                .trim(from: 0, to: CGFloat(fraction))
                 .stroke(NativeTheme.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Image(systemName: "arrow.down")

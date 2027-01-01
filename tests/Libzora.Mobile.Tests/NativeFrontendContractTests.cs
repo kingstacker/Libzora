@@ -354,9 +354,14 @@ public sealed class NativeFrontendContractTests
     {
         var job = new NativeSpeechCacheJobState(true, 0, 2, null, 4)
         {
+            AudioFraction = 0.125,
             Chapters = [new(4, "Chapter A", false, "caching", 2, 8), new(7, "Chapter B", false, "queued")]
         };
+        using var summary = JsonDocument.Parse(Serialize(SpeechCacheJob(job)));
+        Assert.Equal(0.125, summary.RootElement.GetProperty("audioFraction").GetDouble());
+        Assert.False(summary.RootElement.TryGetProperty("chapters", out _));
         using var document = JsonDocument.Parse(Serialize(SpeechCacheProgress("fixture", job)));
+        Assert.Equal(0.125, document.RootElement.GetProperty("audioFraction").GetDouble());
         var root = document.RootElement;
         Assert.Equal("fixture", root.GetProperty("configurationId").GetString());
         Assert.Equal(4, root.GetProperty("workingChapterId").GetInt32());

@@ -393,11 +393,6 @@ final class NativeFrontendTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["reader.speech.cache.voice"].firstMatch.exists)
     }
 
-    private func assertCacheToast(_ message: String, timeout: TimeInterval = 12) {
-        let toast = app.staticTexts["feedback.toast.message"]
-        XCTAssertTrue(waitUntil(timeout: timeout) { toast.exists && toast.label.contains(message) })
-    }
-
     /// Opt-in, isolated preview with a short uncached first chapter, an installed
     /// system voice and prior local listening consent. Unlike the tests below,
     /// this runs the actual AVSpeech -> WAV -> chapter manifest pipeline.
@@ -455,7 +450,10 @@ final class NativeFrontendTests: XCTestCase {
         confirm.tap()
         assertCacheListOpened()
         app.navigationBars.buttons["关闭"].tap()
-        assertCacheToast("听书缓存完成，共 1 章")
+        let cache = app.buttons["reader.speech.cache"]
+        XCTAssertTrue(waitUntil { (cache.value as? String ?? "").contains("%") })
+        XCTAssertTrue(waitUntil(timeout: 12) { cache.exists && (cache.value as? String ?? "").isEmpty })
+        XCTAssertFalse(app.staticTexts["feedback.toast.message"].waitForExistence(timeout: 2))
     }
 
     func testReaderOfflineCacheListShowsProgressAndCancellation() throws {

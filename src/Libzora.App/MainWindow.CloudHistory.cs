@@ -46,13 +46,13 @@ public partial class MainWindow
         }
         var scroll = new ScrollViewer { Content = panel };
         void Clear() { panel.Children.Clear(); scroll.Offset = default; }
-        async Task Run(Func<Task> action)
+        async Task Run(Func<Task> action, string? status = null)
         {
             if (busy || restartRequired) return;
             busy = true;
             panel.IsEnabled = false;
             if (refreshButton is not null) refreshButton.IsEnabled = false;
-            SetMessage(T("正在处理…"));
+            SetMessage(status ?? T("正在处理…"));
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -125,10 +125,47 @@ public partial class MainWindow
             }));
         }
 
+        var title = new TextBlock
+        {
+            Text = T("历史快照"), FontSize = 22, FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        Task Preview(CloudVersions page, CloudVersion entry, string date, string kind) => Run(async () =>
+        {
+            Clear();
+            title.Text = T("回退预览");
+            CloudHistorySummary? summary;
+            try
+            {
+                summary = await service.PreviewCloudRestoreAsync(target, entry.Id, page.Cursor, page.Epoch, token);
+            }
+            catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))
+            {
+                // Never expose raw storage/decoding errors or enable restore without a preview.
+                summary = null;
+            }
+            panel.Children.Add(CreateHistoryPreview(date, kind, summary, () => ShowList(page),
+                () => Preview(page, entry, date, kind), () => Run(async () =>
+                {
+                    // Even a failed attempt may have changed the remote head. Never reuse this preview.
+                    Clear();
+                    title.Text = T("历史快照");
+                    await Restore(page, entry.Id, CloudRestoreMode.Replace);
+                })));
+        }, T("正在分析快照…"));
+
         async Task List()
         {
-            var page = await service.CloudVersionsAsync(target, token);
             Clear();
+            title.Text = T("历史快照");
+            ShowList(await service.CloudVersionsAsync(target, token));
+        }
+
+        void ShowList(CloudVersions page)
+        {
+            Clear();
+            title.Text = T("历史快照");
             if (page.NeedsLocalRestore)
             {
                 panel.Children.Add(new TextBlock
@@ -181,14 +218,7 @@ public partial class MainWindow
                     "protection" => T("恢复前快照"),
                     _ => T("自动快照")
                 };
-                var row = CreateCloudHistoryRow(
-                    dateLabel,
-                    kindLabel,
-                    () => Confirm(
-                        T("回退到 {0} 的快照？", dateLabel),
-                        T("本机和云端书库将回退到此时的状态，系统会保留回退前的快照，回退完成后请点击重启应用。其他设备在下次同步时会收到提示，需在历史快照中应用云端版本。"),
-                        T("回退"),
-                        () => Run(() => Restore(page, entry.Id, CloudRestoreMode.Replace))));
+                var row = CreateCloudHistoryRow(dateLabel, kindLabel, () => Preview(page, entry, dateLabel, kindLabel));
                 listStack.Children.Add(new Border
                 {
                     Padding = new Thickness(14, 12),
@@ -261,13 +291,7 @@ public partial class MainWindow
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
         DockPanel.SetDock(refreshButton, Dock.Right);
         header.Children.Add(refreshButton);
-        header.Children.Add(new TextBlock
-        {
-            Text = T("历史快照"),
-            FontSize = 22,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+        header.Children.Add(title);
         DockPanel.SetDock(header, Dock.Top);
         content.Children.Add(header);
         DockPanel.SetDock(message, Dock.Bottom);
@@ -284,6 +308,95 @@ public partial class MainWindow
         {
             _backupBusy = false;
         }
+    }
+
+    private static TextBlock HistoryCaption(string text) => new()
+    {
+        Text = text, FontSize = 12, Foreground = AppAppearanceResources.GetBrush("MutedInkBrush"),
+        TextWrapping = TextWrapping.Wrap
+    };
+
+    internal static StackPanel CreateHistoryPreview(string date, string kind, CloudHistorySummary? summary,
+        Action cancel, Func<Task> retry, Func<Task> restore)
+    {
+        var panel = new StackPanel { Spacing = 14 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{date}  ·  {kind}", FontSize = 15, FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap
+        });
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10
+        };
+        actions.Children.Add(CloudHistoryActionButton(T("取消"), () => { cancel(); return Task.CompletedTask; }));
+        if (summary is null)
+        {
+            panel.Children.Add(HistoryCaption(T("无法预览此快照。请重试，或同步书库后刷新历史快照。")));
+            actions.Children.Add(CloudHistoryActionButton(T("重试"), retry));
+        }
+        else
+        {
+            panel.Children.Add(CreateHistoryComparison(summary));
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("本机和云端书库将一起回退，包括阅读进度和已同步的偏好设置。回退前会自动保存一份快照。"),
+                FontSize = 13, TextWrapping = TextWrapping.Wrap
+            });
+            panel.Children.Add(HistoryCaption(T("完成后请重启应用。其他设备下次同步时会提示你在历史快照中应用云端版本。")));
+            actions.Children.Add(CloudHistoryActionButton(T("确认回退"), restore, destructive: true));
+        }
+        panel.Children.Add(actions);
+        return panel;
+    }
+
+    private static StackPanel CreateHistoryComparison(CloudHistorySummary summary)
+    {
+        var panel = new StackPanel();
+        var ink = AppAppearanceResources.GetBrush("InkBrush");
+        var muted = AppAppearanceResources.GetBrush("MutedInkBrush");
+        void Line(string label, string before, string after, string changes, bool header = false, bool unchanged = false)
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("1.2*,1*,1.25*,2.55*") };
+            var values = new[] { label, before, after, changes };
+            for (var i = 0; i < values.Length; i++)
+            {
+                var cell = new TextBlock
+                {
+                    Text = values[i], TextAlignment = i == 0 ? TextAlignment.Left : TextAlignment.Right,
+                    Foreground = header || i == 3 && unchanged ? muted : ink,
+                    FontSize = header || i == 3 ? 12 : 14,
+                    FontWeight = !header && i == 2 ? FontWeight.SemiBold : FontWeight.Normal,
+                    TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(i == 0 ? 0 : 6, 0, 0, 0)
+                };
+                Grid.SetColumn(cell, i);
+                row.Children.Add(cell);
+            }
+            panel.Children.Add(new Border
+            {
+                Padding = new Thickness(0, 8), BorderBrush = AppAppearanceResources.GetBrush("HairlineBrush"),
+                BorderThickness = new Thickness(0, 0, 0, 1), Child = row
+            });
+        }
+        void Counts(string label, CloudHistoryCounts counts)
+        {
+            var changes = new List<string>();
+            if (counts.Restored > 0) changes.Add(T("恢复 {0}", counts.Restored));
+            if (counts.Removed > 0) changes.Add(T("移出 {0}", counts.Removed));
+            if (counts.Changed > 0) changes.Add(T("覆盖 {0}", counts.Changed));
+            Line(label, counts.Current.ToString(), counts.After.ToString(),
+                changes.Count == 0 ? T("无变化") : string.Join(" · ", changes), unchanged: changes.Count == 0);
+        }
+        Line(T("项目"), T("当前"), T("回退后"), T("变动明细"), header: true);
+        Counts(T("书籍"), summary.Books);
+        Counts(T("批注"), summary.Annotations);
+        Counts(T("书签"), summary.Bookmarks);
+        Counts(T("页边贴"), summary.PageTabs);
+        var privacy = HistoryCaption(T("仅在本机解密和分析，统计结果不会上传。"));
+        privacy.Margin = new Thickness(0, 12, 0, 0);
+        panel.Children.Add(privacy);
+        return panel;
     }
 
     internal static DockPanel CreateCloudHistoryRow(string dateLabel, string kindLabel, Func<Task> onRestore)

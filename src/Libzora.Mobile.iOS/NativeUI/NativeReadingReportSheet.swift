@@ -152,6 +152,7 @@ struct NativeReadingReportSheet: View {
                                 .padding(.vertical, 8)
                         }
                         .font(NativeTheme.font(14))
+                        .tint(NativeTheme.systemSwitchTint)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 4)
                         .background(NativeTheme.sunk, in: RoundedRectangle(cornerRadius: 14))

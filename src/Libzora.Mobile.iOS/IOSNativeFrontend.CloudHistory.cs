@@ -68,6 +68,9 @@ internal sealed partial class IOSNativeFrontend
             });
             return Data();
         }
+        if (command == "settings.sync.history.preview")
+            return await service.PreviewCloudRestoreAsync(target, Guid.Parse(Text(args, "id")),
+                args.GetProperty("cursor").GetInt64(), args.GetProperty("epoch").GetInt64(), token);
         if (command != "settings.sync.history.restore" || args.TryGetProperty("bookId", out _))
             throw new InvalidOperationException();
         var mode = Text(args, "mode") switch

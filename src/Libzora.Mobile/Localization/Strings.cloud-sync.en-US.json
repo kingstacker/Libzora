@@ -84,5 +84,16 @@
   "恢复已完成，请完全关闭并重新打开应用。": "Restore complete. Fully close and reopen the app.",
   "请先返回书库": "Return to the library first",
   "正在检查云端清理…": "Checking cloud cleanup…",
-  "此页面使用合成数据，仅供界面预览。": "This page uses synthetic data for interface preview only."
+  "此页面使用合成数据，仅供界面预览。": "This page uses synthetic data for interface preview only.",
+  "恢复 {0}": "Restore {0}",
+  "移出 {0}": "Remove {0}",
+  "覆盖 {0}": "Overwrite {0}",
+  "无变化": "No changes",
+  "仅在本机解密和分析，统计结果不会上传。": "Decrypted and compared on this device. Counts are not uploaded.",
+  "回退预览": "Restore preview",
+  "本机和云端书库将一起回退，包括阅读进度和已同步的偏好设置。回退前会自动保存一份快照。": "This restores both the local and cloud libraries, including reading progress and synced preferences. A snapshot will be saved first.",
+  "正在分析快照…": "Comparing snapshot…",
+  "无法预览此快照。请重试，或同步书库后刷新历史快照。": "Unable to preview this snapshot. Try again, or sync your library and refresh version history.",
+  "当前 → 回退后": "Current → After restore",
+  "当前 {0}，回退后 {1}": "Current: {0}, after restore: {1}"
 }

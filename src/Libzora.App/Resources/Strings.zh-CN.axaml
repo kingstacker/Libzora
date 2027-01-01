@@ -4452,4 +4452,18 @@
     <x:String x:Key="Ui.Auto.CB08701430DB7F8C">阅读简报</x:String>
     <x:String x:Key="Ui.Auto.C468DC04539C2C54">阅读高峰 {0} – {1}</x:String>
     <x:String x:Key="Ui.Auto.8D5273FC3F1D8CF9">隐匿书目版</x:String>
+    <x:String x:Key="Ui.Auto.1DC56CB617C0F1FF">恢复 {0}</x:String>
+    <x:String x:Key="Ui.Auto.25CA011048FE6C5B">移出 {0}</x:String>
+    <x:String x:Key="Ui.Auto.175E93D9D550F8C5">覆盖 {0}</x:String>
+    <x:String x:Key="Ui.Auto.31DC5048EE2C334C">无变化</x:String>
+    <x:String x:Key="Ui.Auto.16D22607E6BC4B2F">仅在本机解密和分析，统计结果不会上传。</x:String>
+    <x:String x:Key="Ui.Auto.2DEA91F9E9B0C3C2">回退预览</x:String>
+    <x:String x:Key="Ui.Auto.C501482D136C28DB">本机和云端书库将一起回退，包括阅读进度和已同步的偏好设置。回退前会自动保存一份快照。</x:String>
+    <x:String x:Key="Ui.Auto.81F3C66984E96871">正在分析快照…</x:String>
+    <x:String x:Key="Ui.Auto.EE3B524923C08571">无法预览此快照。请重试，或同步书库后刷新历史快照。</x:String>
+    <x:String x:Key="Ui.Auto.79F326BE4409D51F">项目</x:String>
+    <x:String x:Key="Ui.Auto.CB62EBD689EE8F20">当前</x:String>
+    <x:String x:Key="Ui.Auto.776AFE8EF6F73A83">回退后</x:String>
+    <x:String x:Key="Ui.Auto.AC1037670B24B795">变动明细</x:String>
+    <x:String x:Key="Ui.Auto.A0B322CA0AC15FF1">完成后请重启应用。其他设备下次同步时会提示你在历史快照中应用云端版本。</x:String>
 </ResourceDictionary>

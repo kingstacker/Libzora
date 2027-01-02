@@ -82,7 +82,7 @@ iOS 仅在主应用的 `Assets/Fonts` 保留完整京华老宋和许可，主应
     "id": "…", "title": "…", "authors": "…",
     "progress": 68.2, "cover": "covers/….jpg", "updatedAt": "…"
   },
-  "continueBooks": [ "…最近在读的 4 本，按阅读时间倒序…" ],
+  "continueBooks": [ "…最多 4 本，当前在读优先，其余按阅读时间倒序…" ],
   "books": [ "…最近 9 本…" ],
   "reading": {
     "todaySeconds": 334, "streakDays": 3, "weekSeconds": 3822,
@@ -99,9 +99,11 @@ iOS 仅在主应用的 `Assets/Fonts` 保留完整京华老宋和许可，主应
 }
 ```
 
-`WidgetSnapshotCoordinator` 负责 700 ms 防抖、串行化发布并在成功后通知系统
-刷新。iOS 在书库加载、偏好保存、阅读器关闭、应用退到后台以及书库/阅读数据
-变更时调度快照；macOS 在初始书库加载与 `HandleLocalDataChanged` 变化时调度。
+`WidgetSnapshotCoordinator` 串行发布快照，成功后通知系统刷新。iOS 在书库加载、
+偏好保存、阅读器关闭以及书库或阅读数据变更时默认防抖 700 ms。正文就绪后立即
+调度刷新，将当前符合条件的书排在首位，`continueReading` 与 `continueBooks` 首项
+保持一致。阅读器退到后台时，保存进度后直接写入快照并请求刷新，再结束后台任务。
+macOS 在初始书库加载与 `HandleLocalDataChanged` 变化时调度。
 
 ## iOS 构建与签名
 

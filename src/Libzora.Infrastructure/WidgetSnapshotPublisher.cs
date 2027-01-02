@@ -145,7 +145,8 @@ public static class WidgetSnapshotPublisher
         int themeMode,
         string sharedRoot,
         CancellationToken cancellationToken = default,
-        int uiFont = 0)
+        int uiFont = 0,
+        Guid? activeReaderBookId = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(library);
@@ -171,35 +172,24 @@ public static class WidgetSnapshotPublisher
             .Take(RecentBookLimit)
             .ToArray();
 
-        var continueBook = dashboard.Books
-            .Where(book => book.IsInLibrary && book.ProgressPercent < 99.5 && byId.ContainsKey(book.BookId))
-            .OrderByDescending(book => book.UpdatedAt)
-            .Select(book => byId[book.BookId])
-            .FirstOrDefault()
-            ?? recentBooks.FirstOrDefault();
-        // The medium continue widget lists several books. Reading statistics
-        // order them by the moment they were actually read, which the library
-        // list's update time does not track.
+        // A reader can already be showing a different book before its first
+        // progress save. Promote it only among eligible in-progress books.
         var continueBooks = dashboard.Books
             .Where(book => book.IsInLibrary && book.ProgressPercent < 99.5 && byId.ContainsKey(book.BookId))
-            .OrderByDescending(book => book.UpdatedAt)
+            .OrderByDescending(book => book.BookId == activeReaderBookId)
+            .ThenByDescending(book => book.UpdatedAt)
             .Select(book => byId[book.BookId])
             .DistinctBy(book => book.Id)
             .Take(WidgetContinueBookLimit)
             .ToList();
-        if (continueBook is not null && continueBooks.All(book => book.Id != continueBook.Id))
-        {
-            continueBooks.Insert(0, continueBook);
-            if (continueBooks.Count > WidgetContinueBookLimit)
-                continueBooks.RemoveAt(continueBooks.Count - 1);
-        }
+        if (continueBooks.Count == 0 && recentBooks.FirstOrDefault() is { } fallback)
+            continueBooks.Add(fallback);
+        var continueBook = continueBooks.FirstOrDefault();
 
         var coverDirectory = Path.Combine(sharedRoot, CoversFolderName);
         Directory.CreateDirectory(coverDirectory);
         var publishedCovers = new Dictionary<Guid, string?>();
-        foreach (var book in recentBooks
-                     .Concat(continueBooks)
-                     .Concat(continueBook is null ? [] : [continueBook]))
+        foreach (var book in recentBooks.Concat(continueBooks))
         {
             if (publishedCovers.ContainsKey(book.Id)) continue;
             publishedCovers[book.Id] = await WriteCoverAsync(

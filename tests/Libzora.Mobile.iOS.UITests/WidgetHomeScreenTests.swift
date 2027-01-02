@@ -43,22 +43,22 @@ final class WidgetHomeScreenTests: XCTestCase {
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         app.terminate()
         showWidgetPage(home)
-        let books = home.buttons.matching(NSPredicate(format: "label CONTAINS '已读'"))
-            .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.width < 120 }
+        let books = continueWidgetBooks(home)
         XCTAssertGreaterThanOrEqual(books.count, 2, "The real 4×2 widget needs multiple covered books")
         let titles = books.suffix(2).map { $0.label.components(separatedBy: ", 已读")[0] }
         XCTAssertEqual(Set(titles).count, 2)
         capture("小组件换书-4×2桌面")
         for (index, title) in [titles[0], titles[1], titles[0]].enumerated() {
-            if index > 0 { showWidgetPage(home) }
-            let book = home.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-            XCTAssertTrue(book.waitForExistence(timeout: 20) && book.isHittable, home.debugDescription)
+            let book = try XCTUnwrap(continueWidgetBooks(home).first {
+                $0.label.components(separatedBy: ", 已读")[0] == title
+            })
             capture("小组件换书-点击前-\(index)")
             book.tap()
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
             let page = app.descendants(matching: .any)["reader.page"]
             let loading = app.descendants(matching: .any)["reader.loading"]
-            XCTAssertTrue(waitUntil(timeout: 50) { app.staticTexts["reader.position"].exists && !loading.exists }, app.debugDescription)
+            // Manga and readers with a hidden footer do not expose reader.position.
+            XCTAssertTrue(waitUntil(timeout: 50) { page.exists && !loading.exists }, app.debugDescription)
             capture("小组件换书-正文已就绪-\(index)")
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
             XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 10))
@@ -69,6 +69,13 @@ final class WidgetHomeScreenTests: XCTestCase {
                 if waitUntil(timeout: 2, { !app.buttons["reader.close"].exists }) { break }
             }
             XCTAssertFalse(app.buttons["reader.close"].exists)
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(home.wait(for: .runningForeground, timeout: 15))
+            XCTAssertTrue(waitUntil(timeout: 20) {
+                let columns = self.continueWidgetBooks(home)
+                return columns.count >= 2 && columns.first?.label.components(separatedBy: ", 已读")[0] == title
+            }, "The book just opened must move to the leftmost widget slot: \(title)")
+            capture("小组件换书-返回首位-\(index)")
         }
         app.terminate()
     }
@@ -432,17 +439,22 @@ final class WidgetHomeScreenTests: XCTestCase {
         app.terminate()
     }
 
+    private func continueWidgetBooks(_ home: XCUIApplication) -> [XCUIElement] {
+        home.buttons.matching(NSPredicate(format: "label CONTAINS '已读'"))
+            .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.width < 120 }
+            .sorted { $0.frame.minX < $1.frame.minX }
+    }
+
     private func showWidgetPage(_ home: XCUIApplication) {
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(home.wait(for: .runningForeground, timeout: 15))
         XCUIDevice.shared.press(.home)
         for _ in 0..<7 {
-            let widget = home.icons.matching(NSPredicate(format: "label == 'Libzora'"))
+            let widget = home.icons.matching(NSPredicate(format: "label IN {'Libzora', 'Libzora Beta'}"))
                 .allElementsBoundByIndex.first { $0.frame.width > home.windows.firstMatch.frame.width * 0.7 }
             if let widget, widget.isHittable {
                 XCTAssertTrue(waitUntil(timeout: 20) {
-                    home.buttons.matching(NSPredicate(format: "label CONTAINS '已读'"))
-                        .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.width < 120 }.count >= 2
+                    self.continueWidgetBooks(home).count >= 2
                 }, home.debugDescription)
                 return
             }

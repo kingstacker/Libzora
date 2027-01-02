@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Libzora.Infrastructure;
 using Xunit;
 
@@ -13,6 +14,48 @@ public sealed class WidgetSnapshotPublisherTests : IDisposable
     {
         if (Directory.Exists(_root))
             Directory.Delete(_root, recursive: true);
+    }
+
+    [Fact]
+    public async Task ContinueWidgetsFollowReaderSwitchesBeforeProgressIsSaved()
+    {
+        var paths = new AppPaths(_root);
+        var library = new SqliteBookLibraryService(paths, new BookMetadataService());
+        await library.InitializeAsync();
+        var reader = new ReaderDataService(paths);
+        await reader.InitializeAsync();
+        for (var i = 0; i < 6; i++)
+        {
+            var source = Path.Combine(_root, $"Book {i}.txt");
+            await File.WriteAllTextAsync(source, $"Chapter One\nBook number {i}.");
+            Assert.True(Assert.Single((await library.ImportAsync([source])).Items).Succeeded);
+        }
+        var books = (await library.SearchAsync()).ToArray();
+        Assert.Equal(6, books.Length);
+        var now = DateTimeOffset.UtcNow;
+        for (var i = 0; i < books.Length; i++)
+            await reader.AddReadingTimeAsync(books[i].Id, books[i].Files[0].Id, 0,
+                i == 5 ? 100 : 10 + i, 1, 10, 0, [], now.AddMinutes(-i));
+
+        var shared = Path.Combine(_root, "widgets");
+        async Task CheckAsync(Guid? active, params int[] order)
+        {
+            await WidgetSnapshotPublisher.PublishAsync(paths, library, reader, false, 0, shared,
+                activeReaderBookId: active);
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(
+                Path.Combine(shared, WidgetSnapshotPublisher.SnapshotFileName)));
+            var first = json.RootElement.GetProperty("continueReading");
+            Assert.Equal(books[order[0]].Id, first.GetProperty("id").GetGuid());
+            Assert.Equal(10 + order[0], first.GetProperty("progress").GetDouble());
+            var columns = json.RootElement.GetProperty("continueBooks").EnumerateArray();
+            Assert.Equal(order.Select(i => books[i].Id), columns.Select(item => item.GetProperty("id").GetGuid()));
+        }
+
+        await CheckAsync(null, 0, 1, 2, 3);
+        await CheckAsync(books[2].Id, 2, 0, 1, 3);
+        await CheckAsync(books[4].Id, 4, 0, 1, 2);
+        await CheckAsync(books[5].Id, 0, 1, 2, 3); // Already finished.
+        await CheckAsync(Guid.NewGuid(), 0, 1, 2, 3);
     }
 
     [Fact]

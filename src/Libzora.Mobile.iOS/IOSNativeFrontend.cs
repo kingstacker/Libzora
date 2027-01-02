@@ -31,6 +31,7 @@ internal sealed partial class IOSNativeFrontend
     private readonly MobileShell _shell;
     private readonly IOSDiagnosticLog _diagnostics;
     private readonly WidgetSnapshotCoordinator _widgetSnapshots;
+    private volatile Book? _widgetReaderBook;
     private readonly AvaloniaView _readerSurface;
     private readonly UIWindow _window;
     private readonly Dictionary<long, CancellationTokenSource> _requests = [];
@@ -221,7 +222,10 @@ internal sealed partial class IOSNativeFrontend
         }
         finally
         {
-            _widgetSnapshots.Schedule();
+            // Keep the iOS background task alive through the App Group write
+            // and timeline reload. A debounced write may never run after suspension.
+            try { await _widgetSnapshots.FlushAsync(); }
+            catch { _widgetSnapshots.Schedule(); } // Best-effort retry on resume.
         }
     }
 
@@ -238,7 +242,8 @@ internal sealed partial class IOSNativeFrontend
             themeMode,
             IOSWidgetPaths.Resolve(_shell.Modules.Paths),
             cancellationToken,
-            uiFont: uiFont), cancellationToken);
+            uiFont: uiFont,
+            activeReaderBookId: _widgetReaderBook?.Id), cancellationToken);
     }
 
     private static void ReloadWidgets()
@@ -652,8 +657,15 @@ internal sealed partial class IOSNativeFrontend
                     page.NativePageTabsChanged += UpdatePageTabs;
                     _reader.NativeStateChanged += state =>
                     {
-                        if (_reader is { } active && string.Equals(_readerSessionId, sessionId, StringComparison.Ordinal))
-                            _nowPlaying.Update(active, state, _shell.Modules.Paths);
+                        if (_reader == page && string.Equals(_readerSessionId, sessionId, StringComparison.Ordinal))
+                        {
+                            _nowPlaying.Update(page, state, _shell.Modules.Paths);
+                            if (state.Ready && state.Error is null && _widgetReaderBook is null)
+                            {
+                                _widgetReaderBook = book;
+                                _widgetSnapshots.Schedule(immediate: true);
+                            }
+                        }
                         UpdatePageTabs();
                         Publish(Data(("type", "reader"), ("sessionId", sessionId), ("reader", state)));
                     };
@@ -818,6 +830,7 @@ internal sealed partial class IOSNativeFrontend
         _readerSurface.Content = null;
         _speechCacheProgressConfiguration = null;
         _reader = null;
+        _widgetReaderBook = null;
         // Clear after detach: TTS can advance while PauseAsync saves progress.
         _nowPlaying.Clear();
         _shell.SetActiveReaderPage(null);
